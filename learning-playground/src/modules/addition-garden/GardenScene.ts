@@ -50,7 +50,7 @@ export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface
   let cameraY = 0;
   let facing = 1;
   let message = 'Bear has 2 apples. Bring him 3 more!';
-  let counted = new Set<number>();
+  const counted = new Map<number, number>();
   const controller = new AbortController();
   const signal = controller.signal;
   const root = document.createElement('section');
@@ -294,7 +294,7 @@ export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface
         clearHandoffArt();
         paint();
         if (state.phase === 'counting') {
-          say('Thank you! I had two, and you gave me three. How many altogether?');
+          say('Thank you! Let’s count our apples. How many altogether?');
           showCounting();
         } else say('Thank you! Give me another apple.');
       }
@@ -334,38 +334,54 @@ export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface
     destination.hidden = true;
     player.classList.remove('is-walking');
   }
-  function showCounting(): void {
+  function showCounting(celebrate = false): void {
     stopMoving();
     const done = state.phase === 'complete';
     counting.innerHTML = `<section class="garden-picnic-panel" aria-label="Our apple picnic">
       <button class="garden-panel-close garden-utility" aria-label="Back to the garden">×</button>
-      <span class="garden-picnic-flower" aria-hidden="true">✿</span>
-      <h1 id="garden-picnic-title">${done ? 'We made a picnic!' : 'How many altogether?'}</h1>
-      <p>${done ? 'Two from Bear. Three from you. Five to share.' : 'Bear’s apples + your apples'}</p>
-      <div class="garden-count-fruit" aria-label="Picnic apples"></div>
+      <img class="garden-picnic-bear" src="${bear}" alt="">
+      <h1 id="garden-picnic-title" tabindex="-1">${done ? 'We made a picnic!' : 'How many altogether?'}</h1>
+      <div class="garden-count-fruit${done ? ' is-complete' : ''}${celebrate ? ' is-joining' : ''}">
+        <div class="garden-count-group" role="group" aria-labelledby="garden-count-bear">
+          <p id="garden-count-bear">Bear’s apples</p><div class="garden-count-apples"></div>
+        </div>
+        ${done ? '' : '<span class="garden-count-plus" aria-hidden="true">+</span>'}
+        <div class="garden-count-group" role="group" aria-labelledby="garden-count-yours">
+          <p id="garden-count-yours">Your apples</p><div class="garden-count-apples"></div>
+        </div>
+      </div>
       <div class="garden-equation" aria-live="polite">${BEAR_APPLES} + ${fruitAt(state, 'table').length} = <span>${done ? totalOnTable(state) : '?'}</span></div>
       <div class="garden-answer-row"></div>
       <p class="garden-answer-hint" role="status">${done ? 'Choose a cloth for our picnic.' : 'Tap each apple if you want to count.'}</p>
       <div class="garden-cloth-row" aria-label="Choose a picnic cloth"></div>
       <div class="garden-finish-row"></div></section>`;
     counting.querySelector('.garden-panel-close')!.addEventListener('click', () => { counting.close(); }, { signal });
-    const fruit = counting.querySelector('.garden-count-fruit')!;
+    const [bearApples, yourApples] = counting.querySelectorAll('.garden-count-apples');
     for (let i = 0; i < totalOnTable(state); i++) {
-      const el = button(`Count picnic apple ${i + 1}`, appleImage(), () => {
-        counted.add(i);
-        el.classList.add('is-counted');
-        void speech.speak(String(counted.size));
+      const el = button(`Count picnic apple ${i + 1}`, `${appleImage()}<span class="garden-count-number" aria-hidden="true"></span>`, () => {
+        const number = counted.get(i) ?? counted.size + 1;
+        counted.set(i, number);
+        paintCount();
+        void speech.speak(String(number));
       });
-      el.className = `garden-count-apple${i < BEAR_APPLES ? ' garden-count-apple--bear' : ''}`;
-      if (counted.has(i)) el.classList.add('is-counted');
-      fruit.append(el);
+      const badge = el.querySelector('.garden-count-number')!;
+      function paintCount(): void {
+        const number = counted.get(i);
+        el.classList.toggle('is-counted', number !== undefined);
+        el.setAttribute('aria-description', number === undefined ? '' : `Counted as ${number}`);
+        badge.textContent = number === undefined ? '' : String(number);
+      }
+      el.className = 'garden-count-apple';
+      paintCount();
+      (i < BEAR_APPLES ? bearApples : yourApples)!.append(el);
     }
     if (!done) {
       for (const value of [4, 5, 6]) counting.querySelector('.garden-answer-row')!.append(button(`Answer ${value}`, String(value), () => {
         if (answer(state, value)) {
           say('Two plus three makes five. We made a picnic!');
           paint();
-          showCounting();
+          showCounting(true);
+          counting.querySelector<HTMLElement>('#garden-picnic-title')!.focus();
         } else {
           counting.querySelector('.garden-answer-hint')!.textContent = 'Let’s touch each apple and count together.';
           void speech.speak('Let’s touch each apple and count together.');
@@ -396,7 +412,7 @@ export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface
   function replay(): void {
     stopActivity();
     state = newGarden();
-    counted = new Set();
+    counted.clear();
     position = START;
     facing = 1;
     counting.close();
