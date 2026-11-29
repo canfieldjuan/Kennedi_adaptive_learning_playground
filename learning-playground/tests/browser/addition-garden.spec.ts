@@ -38,16 +38,51 @@ test('wide short viewport keeps the tree and Bear framed', async ({ page }, test
 test('walk, carry, combine, recover a wrong answer, choose a cloth, and replay', async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => {
+    const uttered: string[] = [];
+    Object.assign(window, { picnicUtterances: uttered });
+    window.speechSynthesis.speak = utterance => {
+      uttered.push(utterance.text);
+      queueMicrotask(() => utterance.dispatchEvent(new Event('end')));
+    };
+  });
   await deliverThree(page);
   await expect(page.getByLabel('0 apples in your basket', { exact: true })).toBeAttached();
   await expect(page.getByRole('button', { name: /Count picnic apple/ })).toHaveCount(5);
   await page.getByRole('button', { name: 'Answer 4', exact: true }).click();
   await expect(page.getByText('Let’s touch each apple and count together.', { exact: true })).toBeVisible();
-  for (let i = 1; i <= 5; i++) await page.getByRole('button', { name: `Count picnic apple ${i}`, exact: true }).click();
+  const bear = page.getByRole('group', { name: 'Bear’s apples' });
+  const yours = page.getByRole('group', { name: 'Your apples' });
+  await expect(bear.getByRole('button')).toHaveCount(2);
+  await expect(yours.getByRole('button')).toHaveCount(3);
+  const apple = (slot: number) => page.getByRole('button', { name: `Count picnic apple ${slot}`, exact: true });
+  const tapped = apple(4);
+  await tapped.click();
+  await expect(tapped).toHaveAccessibleDescription('Counted as 1');
+  await apple(1).press('Space');
+  await expect(apple(1)).toHaveAccessibleDescription('Counted as 2');
+  await tapped.click();
+  await expect(tapped.locator('.garden-count-number')).toHaveText('1');
+  await expect(page.locator('.is-counted')).toHaveCount(2);
+  const lastCounts = await page.evaluate(() => {
+    const { picnicUtterances } = window as unknown as { picnicUtterances: string[] };
+    return picnicUtterances.slice(-3);
+  });
+  expect(lastCounts).toEqual(['1', '2', '1']);
+  await page.getByRole('button', { name: 'Back to the garden' }).click();
+  await page.getByRole('button', { name: 'Count the picnic apples', exact: true }).click();
+  await expect(tapped).toHaveAccessibleDescription('Counted as 1');
+  await apple(5).click();
+  await expect(apple(5)).toHaveAccessibleDescription('Counted as 3');
+  for (const slot of [2, 3]) await apple(slot).click();
   await expect(page.locator('.is-counted')).toHaveCount(5);
   await page.getByRole('button', { name: 'Answer 5', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'We made a picnic!' })).toBeVisible();
   await expect(page.locator('.garden-equation')).toHaveText('2 + 3 = 5');
+  await expect(page.locator('.garden-count-fruit')).toHaveCSS('animation-name', 'garden-join-apples');
+  await expect(page.getByRole('heading', { name: 'We made a picnic!' })).toBeFocused();
+  await expect(page.locator('.garden-count-plus')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('garden-picnic.png') });
   await page.getByRole('button', { name: 'Sky picnic cloth', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Sky picnic cloth', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -58,6 +93,10 @@ test('walk, carry, combine, recover a wrong answer, choose a cloth, and replay',
   await page.getByRole('button', { name: 'Play again', exact: true }).click();
   await expect(page.getByLabel('0 apples in your basket', { exact: true })).toBeVisible();
   await expect(page.locator('.garden-scene')).toHaveAttribute('data-phase', 'collecting');
+  await deliverThree(page);
+  await expect(page.locator('.is-counted')).toHaveCount(0);
+  await apple(1).click();
+  await expect(apple(1)).toHaveAccessibleDescription('Counted as 1');
   expect(errors).toEqual([]);
 });
 
@@ -101,10 +140,26 @@ test('retargeting cancels pending fruit and leaving during travel tears down the
 
 test('touch-sized portrait scene completes without overflow', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.screenshot({ path: testInfo.outputPath('garden-mobile.png') });
   await deliverThree(page);
+  await page.getByRole('button', { name: 'Count picnic apple 1', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Count picnic apple 1', exact: true })).toHaveAccessibleDescription('Counted as 1');
+  await page.screenshot({ path: testInfo.outputPath('garden-table-counting-portrait.png') });
+  await page.setViewportSize({ width: 320, height: 700 });
+  const table = page.locator('.garden-count-fruit');
+  const tableFits = await table.evaluate(el => ({
+    screen: innerWidth,
+    panelRight: el.getBoundingClientRect().right,
+    panelLeft: el.getBoundingClientRect().left,
+    fitsContents: el.scrollWidth <= el.clientWidth,
+  }));
+  expect(tableFits.panelRight).toBeLessThanOrEqual(tableFits.screen);
+  expect(tableFits.panelLeft).toBeGreaterThanOrEqual(0);
+  expect(tableFits.fitsContents).toBe(true);
   await page.getByRole('button', { name: 'Answer 5', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'We made a picnic!' })).toBeVisible();
+  await expect(table).toHaveCSS('animation-name', 'none');
   await page.screenshot({ path: testInfo.outputPath('garden-mobile-picnic.png') });
   const size = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight, viewportWidth: innerWidth, viewportHeight: innerHeight }));
   expect(size.width).toBe(size.viewportWidth);
