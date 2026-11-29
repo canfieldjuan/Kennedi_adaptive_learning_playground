@@ -10,7 +10,7 @@ import table from '../../../design-source/addition-garden/table.svg?raw';
 import {
   APPLE_IDS, BEAR_APPLES, REQUESTED_APPLES, START, TREE_STOP, BEAR_STOP, WALK_SPEED,
   newGarden, fruitAt, near, pickApple, returnApple, deliver, answer, totalOnTable,
-  beginHandoff, finishHandoff, cancelHandoff, pathTo, walk, type Point, type AppleId, type Cloth,
+  beginHandoff, finishHandoff, cancelHandoff, countPicnicApple, pathTo, walk, type Point, type AppleId, type Cloth,
 } from './garden-model';
 import './garden.css';
 
@@ -27,9 +27,10 @@ export function renderMathGardenMenu(parent: HTMLElement, speech: SpeechServiceI
   root.innerHTML = `<a class="garden-utility garden-menu-home" href="#home" aria-label="Return home">${HOME}</a>
     <h1>What shall we play?</h1><p>A little adventure with numbers.</p>
     <nav aria-label="Math games"><a class="garden-menu-card garden-menu-card--garden" href="#garden"><img src="${tree}" alt=""><span>Apple garden</span><small>Pick, carry & add</small></a>
+    <a class="garden-menu-card garden-menu-card--takeaway" href="#garden-takeaway"><img src="${bear}" alt=""><span>Bear’s take-away picnic</span><small>Pack & subtract</small></a>
     <a class="garden-menu-card garden-menu-card--train" href="#activity/number-train"><span class="garden-train-icon" aria-hidden="true">${HOME_CARD_ICONS['home-math']}</span><span>Number Train</span><small>All aboard!</small></a></nav>`;
   parent.append(root);
-  void speech.speak('What shall we play? Apple garden, or Number Train?');
+  void speech.speak('What shall we play? Apple garden, Bear’s take-away picnic, or Number Train?');
 }
 
 export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface): void {
@@ -354,13 +355,14 @@ export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface
       <div class="garden-answer-row"></div>
       <p class="garden-answer-hint" role="status">${done ? 'Choose a cloth for our picnic.' : 'Tap each apple if you want to count.'}</p>
       <div class="garden-cloth-row" aria-label="Choose a picnic cloth"></div>
-      <div class="garden-finish-row"></div></section>`;
+      <div class="garden-finish-row"></div>
+      ${done ? '<a class="garden-takeaway-link" href="#garden-takeaway">Play Bear’s take-away picnic</a>' : ''}
+      </section>`;
     counting.querySelector('.garden-panel-close')!.addEventListener('click', () => { counting.close(); }, { signal });
     const [bearApples, yourApples] = counting.querySelectorAll('.garden-count-apples');
     for (let i = 0; i < totalOnTable(state); i++) {
       const el = button(`Count picnic apple ${i + 1}`, `${appleImage()}<span class="garden-count-number" aria-hidden="true"></span>`, () => {
-        const number = counted.get(i) ?? counted.size + 1;
-        counted.set(i, number);
+        const number = countPicnicApple(counted, i);
         paintCount();
         void speech.speak(String(number));
       });

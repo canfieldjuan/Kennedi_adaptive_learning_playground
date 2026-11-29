@@ -10,6 +10,7 @@ export type Route =
   | { view: 'story-stage' }
   | { view: 'math' }
   | { view: 'garden' }
+  | { view: 'garden-takeaway' }
   | { view: 'activity'; activityId: string };
 
 type RouteChangeHandler = (route: Route) => void;
@@ -22,7 +23,7 @@ let _handler: RouteChangeHandler | null = null;
 export function parseRoute(): Route {
   const hash = window.location.hash.replace('#', '') || 'home';
 
-  if (hash === 'math' || hash === 'garden') return { view: hash };
+  if (hash === 'math' || hash === 'garden' || hash === 'garden-takeaway') return { view: hash };
 
   if (hash === 'parent') {
     return { view: 'parent' };
@@ -50,6 +51,7 @@ export function navigate(route: Route): void {
       break;
     case 'math':
     case 'garden':
+    case 'garden-takeaway':
       window.location.hash = `#${route.view}`;
       break;
     case 'parent':

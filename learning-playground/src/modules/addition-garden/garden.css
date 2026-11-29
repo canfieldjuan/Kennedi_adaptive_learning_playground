@@ -108,3 +108,57 @@
   .garden-answer-row .garden-action { min-width: 64px; }
 }
 @media (prefers-reduced-motion: reduce) { .garden-scene *, .garden-scene *::before, .garden-scene *::after { animation: none !important; transition: none !important; } }
+
+.garden-menu nav { flex-wrap: wrap; justify-content: center; }
+.garden-menu-card--takeaway { background: #f1dbde; border-color: #d8b4b3; }
+.garden-menu-card--takeaway img { object-fit: contain; }
+.garden-menu-card--takeaway > span { text-align: center; }
+.garden-takeaway-link, .takeaway-back { color: #4e6536; font-weight: 800; text-decoration: underline; text-underline-offset: .2em; }
+.garden-takeaway-link { display: inline-grid; min-height: 44px; place-items: center; }
+
+.garden-scene.takeaway {
+  min-height: 100dvh;
+  height: auto;
+  display: grid;
+  place-items: center;
+  padding: 24px 12px;
+  background: linear-gradient(#ecf2d985, #537a3d6e), var(--takeaway-garden) center / cover;
+}
+.takeaway-panel { max-width: 580px; }
+.takeaway-back { display: inline-grid; min-height: 44px; place-items: center; }
+.takeaway-bear { width: 55px; height: 64px; }
+.takeaway-table { flex-direction: row; align-items: stretch; gap: clamp(1px, .5vw, 4px); }
+.takeaway-table-slot {
+  flex: 0 1 68px;
+  min-width: 44px;
+  height: clamp(54px, 12vw, 76px);
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 2px #744f353b;
+  background: #fff7e443;
+}
+.takeaway-table .garden-count-apple { width: 100%; height: 100%; background-color: #fff7e4d9; }
+.takeaway-table .garden-count-apple.is-counted { background-color: #fff1a7; }
+.takeaway-hint { min-height: 2.7em; }
+.takeaway-basket { width: max-content; margin: 18px auto 0; }
+.takeaway-basket-label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-weight: 800; }
+.takeaway-basket-label strong { border-radius: 999px; background: #efe0b3; padding: 3px 9px; font-size: 13px; }
+.takeaway-basket-tray {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 5px;
+  padding: 8px 12px;
+  border: 3px solid #9f6e40;
+  border-radius: 10px 10px 24px 24px;
+  background: repeating-linear-gradient(3deg, #c79158 0 5px, #e3b985 5px 12px);
+}
+.takeaway-basket-slot { display: grid; place-items: center; width: 46px; height: 49px; }
+.takeaway-packed-apple { width: 36px; height: 42px; object-fit: contain; z-index: 1; }
+.takeaway-packing { animation: takeaway-to-basket .52s ease-out; }
+@keyframes takeaway-to-basket {
+  from { transform: translate(var(--pack-x), var(--pack-y)) scale(1.3); }
+  to { transform: translate(0, 0) scale(1); }
+}
+.takeaway-answers { margin-top: 20px; }
+.takeaway-answers .garden-answer-row { margin-bottom: 0; }
+.takeaway-finish { margin-bottom: 0; }
