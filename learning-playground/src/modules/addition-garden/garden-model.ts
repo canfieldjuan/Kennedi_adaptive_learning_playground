@@ -146,3 +146,10 @@ export function walk(position: Point, dx: number, dy: number, seconds: number): 
   }
   return p;
 }
+
+/** Assign a number once so revisiting an apple repeats the same count. */
+export function countPicnicApple(counted: Map<number, number>, slot: number): number {
+  const number = counted.get(slot) ?? counted.size + 1;
+  counted.set(slot, number);
+  return number;
+}

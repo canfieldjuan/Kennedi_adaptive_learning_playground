@@ -306,6 +306,8 @@ test('scheduler orders repeated keys, blur, canceled callbacks and route teardow
 
 test('counting holds movement and a completed picnic remains until the child acts', async ({ page }) => {
   await deliverThree(page);
+  const takeAway = page.getByRole('link', { name: 'Play Bear’s take-away picnic' });
+  await expect(takeAway).toBeHidden();
   const x = await page.getByTestId('garden-player').getAttribute('data-x');
   await page.keyboard.down('ArrowRight');
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -315,6 +317,8 @@ test('counting holds movement and a completed picnic remains until the child act
   await page.getByRole('button', { name: 'See our picnic in the garden', exact: true }).click();
   await page.getByRole('button', { name: 'Walk to Bear and bring the apples', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'We made a picnic!' })).toBeVisible();
+  await takeAway.click();
+  await expect(page.getByRole('heading', { name: 'Pack 2 apples for Bear' })).toBeVisible();
 });
 
 test('counting keeps keyboard focus on the picnic instead of background actions', async ({ page }) => {

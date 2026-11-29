@@ -6,6 +6,7 @@
  */
 
 import { renderGarden, destroyGarden, renderMathGardenMenu } from '../modules/addition-garden/GardenScene';
+import { renderBearTakeaway, destroyBearTakeaway } from '../modules/addition-garden/BearTakeaway';
 import '../styles/base.css';
 import '../styles/child-ui.css';
 import '../styles/parent-ui.css';
@@ -110,6 +111,7 @@ sessionTimer.start();
 function handleRoute(route: Route): void {
   // Destroy existing views
   destroyGarden();
+  destroyBearTakeaway();
   destroyHomeScreen();
   destroyParentGate();
   destroyParentPanel();
@@ -133,6 +135,9 @@ function handleRoute(route: Route): void {
       break;
     case 'garden':
       renderGarden(app, speech);
+      break;
+    case 'garden-takeaway':
+      renderBearTakeaway(app, speech);
       break;
     case 'parent': {
       const parentGateSettings = storage.getSettings();
