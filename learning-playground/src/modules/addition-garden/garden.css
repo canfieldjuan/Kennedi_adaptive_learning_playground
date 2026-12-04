@@ -127,9 +127,16 @@
 .takeaway-panel { max-width: 580px; }
 .takeaway-back { display: inline-grid; min-height: 44px; place-items: center; }
 .takeaway-bear { width: 55px; height: 64px; }
-.takeaway-table { flex-direction: row; align-items: stretch; gap: clamp(1px, .5vw, 4px); }
+.takeaway-table {
+  display: grid;
+  grid-template-columns: repeat(var(--takeaway-columns), minmax(44px, 68px));
+  align-items: stretch;
+  gap: clamp(1px, .5vw, 4px);
+}
+@media (max-width: 352px) {
+  .takeaway-table:has(.takeaway-table-slot:nth-child(6)) { grid-template-columns: repeat(3, minmax(44px, 68px)); }
+}
 .takeaway-table-slot {
-  flex: 0 1 68px;
   min-width: 44px;
   height: clamp(54px, 12vw, 76px);
   border-radius: 12px;

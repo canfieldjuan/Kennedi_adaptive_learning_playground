@@ -61,7 +61,7 @@ test('pack two distinct apples from Math, count what is left, and play again', a
   await expect(basket).toContainText('0 of 2');
   await expect(page.locator('.is-counted')).toHaveCount(0);
   await expect(page.locator('.takeaway-packed-apple').first()).toHaveCSS('animation-name', 'none');
-  await expect(table.getByRole('button')).toHaveCount(5);
+  await expect(table.getByRole('button')).toHaveCount(6);
   await expect(page.getByRole('button', { name: 'Answer 3' })).toBeHidden();
   await table.getByRole('button', { name: 'Pack apple 1', exact: true }).press('Space');
   await expect(table.getByRole('button', { name: 'Pack apple 2', exact: true })).toBeFocused();
@@ -100,4 +100,84 @@ test('portrait round keeps its apples visible and accepts quick taps in reduced 
   await expect(table.getByRole('button')).toHaveCount(3);
   await page.getByRole('button', { name: 'Answer 3' }).click();
   await expect(page.locator('.garden-equation')).toHaveText('5 − 2 = 3');
+});
+
+test('Play again rotates to a different equation and returns to the first problem', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    const history: string[] = [];
+    Object.assign(window, { variedRoundSpeech: history });
+    window.speechSynthesis.speak = utterance => {
+      history.push(utterance.text);
+      queueMicrotask(() => utterance.dispatchEvent(new Event('end')));
+    };
+  });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 320, height: 830 });
+  await page.goto('/#garden-takeaway');
+
+  const table = page.getByRole('group', { name: 'Apples on the table' });
+  const basket = page.getByRole('group', { name: 'Bear’s basket' });
+  const replay = page.getByRole('button', { name: 'Play again' });
+  const equation = page.locator('.garden-equation');
+  const sequence = [
+    { total: 5, pack: 2, choices: ['2', '3', '4'] },
+    { total: 6, pack: 2, choices: ['4', '5', '3'] },
+    { total: 4, pack: 1, choices: ['4', '2', '3'] },
+    { total: 6, pack: 3, choices: ['3', '4', '2'] },
+  ];
+  let retiredReplay;
+  for (const { total, pack, choices } of sequence) {
+    const totalLeft = total - pack;
+    const prompt = page.getByRole('heading', { name: `Pack ${pack} ${pack === 1 ? 'apple' : 'apples'} for Bear` });
+    await expect(prompt).toBeFocused();
+    await expect(table.getByRole('button')).toHaveCount(total);
+    await expect(basket.locator('.takeaway-basket-slot')).toHaveCount(pack);
+    await expect(basket).toContainText(`0 of ${pack}`);
+    await expect(table.locator('.is-counted')).toHaveCount(0);
+    await expect(equation).toBeHidden();
+    const boxes = await table.getByRole('button').evaluateAll(buttons => buttons.map(button => {
+      const box = button.getBoundingClientRect();
+      return { left: box.left, right: box.right, width: box.width };
+    }));
+    expect(boxes.every(box => box.width >= 44 && box.left >= 0 && box.right <= 320)).toBe(true);
+
+    for (let step = 1; step <= pack; step++) {
+      await table.getByRole('button', { name: `Pack apple ${total - step + 1}`, exact: true }).click();
+      await expect(basket).toContainText(`${step} of ${pack}`);
+      await expect(basket.locator('img:visible')).toHaveCount(step);
+      await expect(table.getByRole('button')).toHaveCount(total - step);
+      if (step < pack) await expect(equation).toBeHidden();
+      if (retiredReplay && step === 1) {
+        await retiredReplay.evaluate(button => (button as HTMLButtonElement).click());
+        await expect(basket).toContainText(`1 of ${pack}`);
+      }
+    }
+    await expect(equation).toHaveText(`${total} − ${pack} = ?`);
+    await expect(page.getByRole('button', { name: /Answer / })).toHaveText(choices);
+    await table.getByRole('button', { name: 'Count apple 1', exact: true }).click();
+    await expect(table.getByRole('button', { name: 'Count apple 1', exact: true })).toHaveAccessibleDescription('Counted as 1');
+    await page.getByRole('button', { name: `Answer ${totalLeft}`, exact: true }).click();
+    await expect(equation).toHaveText(`${total} − ${pack} = ${totalLeft}`);
+    if (total === 6 && pack === 3) {
+      await page.screenshot({ path: testInfo.outputPath('takeaway-six-pack-three.png'), animations: 'disabled' });
+    }
+    retiredReplay = await replay.elementHandle();
+    if (!retiredReplay) throw new Error('Could not capture the completed board’s replay button');
+    await replay.click();
+  }
+  await expect(table.getByRole('button')).toHaveCount(5);
+  await expect(basket).toContainText('0 of 2');
+  const spoken = () => page.evaluate(() => {
+    const { variedRoundSpeech } = window as unknown as { variedRoundSpeech: string[] };
+    return variedRoundSpeech;
+  });
+  await expect.poll(async () => (await spoken()).filter(text => text.endsWith('You helped Bear!')))
+    .toEqual(sequence.map(({ total, pack }) => `${total} take away ${pack} leaves ${total - pack}. You helped Bear!`));
+  const retiredApple = await table.getByRole('button', { name: 'Pack apple 1', exact: true }).elementHandle();
+  if (!retiredApple) throw new Error('Could not capture the apple before leaving the board');
+  await page.getByRole('link', { name: 'Math games' }).click();
+  await expect(page.getByRole('heading', { name: 'What shall we play?' })).toBeVisible();
+  const narrationAfterExit = await spoken();
+  await retiredApple.evaluate(button => (button as HTMLButtonElement).click());
+  expect(await spoken()).toEqual(narrationAfterExit);
 });
