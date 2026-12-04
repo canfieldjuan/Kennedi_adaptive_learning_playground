@@ -11,6 +11,7 @@ export type Route =
   | { view: 'math' }
   | { view: 'garden' }
   | { view: 'garden-takeaway' }
+  | { view: 'garden-linked-picnic' }
   | { view: 'activity'; activityId: string };
 
 type RouteChangeHandler = (route: Route) => void;
@@ -23,7 +24,7 @@ let _handler: RouteChangeHandler | null = null;
 export function parseRoute(): Route {
   const hash = window.location.hash.replace('#', '') || 'home';
 
-  if (hash === 'math' || hash === 'garden' || hash === 'garden-takeaway') return { view: hash };
+  if (hash === 'math' || hash === 'garden' || hash === 'garden-takeaway' || hash === 'garden-linked-picnic') return { view: hash };
 
   if (hash === 'parent') {
     return { view: 'parent' };
@@ -52,6 +53,7 @@ export function navigate(route: Route): void {
     case 'math':
     case 'garden':
     case 'garden-takeaway':
+    case 'garden-linked-picnic':
       window.location.hash = `#${route.view}`;
       break;
     case 'parent':

@@ -28,9 +28,10 @@ export function renderMathGardenMenu(parent: HTMLElement, speech: SpeechServiceI
     <h1>What shall we play?</h1><p>A little adventure with numbers.</p>
     <nav aria-label="Math games"><a class="garden-menu-card garden-menu-card--garden" href="#garden"><img src="${tree}" alt=""><span>Apple garden</span><small>Pick, carry & add</small></a>
     <a class="garden-menu-card garden-menu-card--takeaway" href="#garden-takeaway"><img src="${bear}" alt=""><span>Bear’s take-away picnic</span><small>Pack & subtract</small></a>
+    <a class="garden-menu-card garden-menu-card--linked" href="#garden-linked-picnic"><img src="${apple}" alt=""><span>One picnic, two stories</span><small>Add &amp; take away</small></a>
     <a class="garden-menu-card garden-menu-card--train" href="#activity/number-train"><span class="garden-train-icon" aria-hidden="true">${HOME_CARD_ICONS['home-math']}</span><span>Number Train</span><small>All aboard!</small></a></nav>`;
   parent.append(root);
-  void speech.speak('What shall we play? Apple garden, Bear’s take-away picnic, or Number Train?');
+  void speech.speak('What shall we play? Apple garden, Bear’s take-away picnic, One picnic, two stories, or Number Train?');
 }
 
 export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface): void {
