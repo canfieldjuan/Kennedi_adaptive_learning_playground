@@ -169,3 +169,25 @@
 .takeaway-answers { margin-top: 20px; }
 .takeaway-answers .garden-answer-row { margin-bottom: 0; }
 .takeaway-finish { margin-bottom: 0; }
+
+.garden-menu-card--linked { background: #fff1c0; border-color: #d8ba72; text-align: center; }
+.garden-menu-card--linked img { padding: 20px; }
+.linked-picnic .takeaway-table .linked-your-apple,
+.linked-picnic .linked-basket-slot .linked-your-apple {
+  background: #ffefa9;
+  box-shadow: inset 0 0 0 2px #a57831;
+}
+.linked-basket-slot { width: 48px; height: 54px; }
+.linked-basket-slot .garden-count-apple { width: 100%; height: 100%; }
+.linked-picnic .garden-count-apple:disabled { cursor: default; opacity: 1; }
+.linked-picnic .linked-your-apple.takeaway-packing { position: relative; z-index: 1; }
+.linked-picnic .takeaway-basket-label { justify-content: center; }
+.linked-equation { font-size: clamp(25px, 5vw, 35px); margin: 10px 0; }
+.linked-finish { margin-bottom: 0; }
+@media (max-height: 760px) {
+  .garden-scene.linked-picnic { padding-block: 12px; }
+  .linked-picnic .takeaway-panel { padding-block: 16px 20px; }
+  .linked-picnic .takeaway-table { margin-top: 12px; }
+  .linked-picnic .takeaway-basket { margin-top: 12px; }
+  .linked-equation { line-height: 1.2; margin-block: 8px; }
+}

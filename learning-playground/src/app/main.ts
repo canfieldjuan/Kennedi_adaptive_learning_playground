@@ -7,6 +7,7 @@
 
 import { renderGarden, destroyGarden, renderMathGardenMenu } from '../modules/addition-garden/GardenScene';
 import { renderBearTakeaway, destroyBearTakeaway } from '../modules/addition-garden/BearTakeaway';
+import { renderLinkedPicnic, destroyLinkedPicnic } from '../modules/addition-garden/LinkedPicnic';
 import '../styles/base.css';
 import '../styles/child-ui.css';
 import '../styles/parent-ui.css';
@@ -112,6 +113,7 @@ function handleRoute(route: Route): void {
   // Destroy existing views
   destroyGarden();
   destroyBearTakeaway();
+  destroyLinkedPicnic();
   destroyHomeScreen();
   destroyParentGate();
   destroyParentPanel();
@@ -138,6 +140,9 @@ function handleRoute(route: Route): void {
       break;
     case 'garden-takeaway':
       renderBearTakeaway(app, speech);
+      break;
+    case 'garden-linked-picnic':
+      renderLinkedPicnic(app, speech);
       break;
     case 'parent': {
       const parentGateSettings = storage.getSettings();
