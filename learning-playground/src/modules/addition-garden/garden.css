@@ -172,6 +172,9 @@
 
 .garden-menu-card--linked { background: #fff1c0; border-color: #d8ba72; text-align: center; }
 .garden-menu-card--linked img { padding: 20px; }
+.garden-picnic-walk :is(.garden-tree-apple, .garden-carried, .garden-basket-fruit) img {
+  filter: drop-shadow(0 0 2px #ffe492) drop-shadow(0 0 2px #a86818);
+}
 .linked-picnic .takeaway-table .linked-your-apple,
 .linked-picnic .linked-basket-slot .linked-your-apple {
   background: #ffefa9;
