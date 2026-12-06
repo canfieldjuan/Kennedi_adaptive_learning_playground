@@ -2,10 +2,10 @@ import background from '../../../design-source/addition-garden/garden.svg';
 import bear from '../../../design-source/addition-garden/bear.svg';
 import apple from '../../../design-source/addition-garden/apple.svg';
 import type { SpeechServiceInterface } from '../../types/runtime';
-import { countPicnicApple, LINKED_BEAR_APPLES, type AppleId } from './garden-model';
+import { countPicnicApple, type AppleId } from './garden-model';
 import {
   answerLinkedPicnic, isOnPicnicTable, isYourApple, movePicnicApple, newLinkedPicnic,
-  picnicTotal, startPackingYourApples, type LinkedPicnic,
+  picnicTotal, startPackingYourApples, type LinkedPicnic, type LinkedPicnicDelivery,
 } from './linked-picnic-model';
 import './garden.css';
 
@@ -19,15 +19,16 @@ export function destroyLinkedPicnic(): void {
 export function renderLinkedPicnic(
   parent: HTMLElement,
   speech: SpeechServiceInterface,
-  brought: readonly AppleId[],
+  delivery: LinkedPicnicDelivery,
   replay: () => void,
 ): void {
   destroyLinkedPicnic();
   const controller = new AbortController();
   const { signal } = controller;
-  let round = newLinkedPicnic(brought);
-  const bearCount = LINKED_BEAR_APPLES.length;
-  const fruit = [...LINKED_BEAR_APPLES, ...brought];
+  let round = newLinkedPicnic(delivery);
+  const { bearApples, brought } = delivery;
+  const bearCount = bearApples.length;
+  const fruit = [...bearApples, ...brought];
   const copy: Record<LinkedPicnic['phase'], { title: string; hint: string }> = {
     bring: { title: `Bring ${brought.length} apples to Bear`, hint: `Bear has ${bearCount}. Tap your gold apples to add them to the table.` },
     'count-total': { title: 'How many apples altogether?', hint: 'Tap the apples to count, then choose a number.' },
@@ -178,7 +179,9 @@ export function renderLinkedPicnic(
     announce();
   }, { signal });
 
-  replayButton.addEventListener('click', replay, { signal });
+  replayButton.addEventListener('click', () => {
+    if (round.phase === 'complete') replay();
+  }, { signal });
 
   teardown = () => {
     controller.abort();
