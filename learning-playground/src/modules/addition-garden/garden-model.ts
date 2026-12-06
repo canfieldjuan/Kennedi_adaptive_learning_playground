@@ -7,22 +7,36 @@ export type GardenPhase = 'collecting' | 'sharing' | 'counting' | 'complete';
 export type Cloth = 'rose' | 'sky' | 'honey';
 export interface GardenState {
   phase: GardenPhase;
-  apples: Record<AppleId, AppleLocation>;
+  readonly setup: typeof GARDEN_SETUPS[GardenMode];
+  apples: Partial<Record<AppleId, AppleLocation>>;
   cloth: Cloth;
 }
 export const BEAR_APPLES = 2;
 export const REQUESTED_APPLES = 3;
+export const LINKED_BEAR_APPLES = ['a', 'b', 'c'] as const;
+const LINKED_ORCHARD_APPLES = ['d', 'e'] as const;
+const GARDEN_SETUPS = {
+  addition: { orchard: APPLE_IDS, bearCount: BEAR_APPLES, requested: REQUESTED_APPLES },
+  'linked-picnic': {
+    orchard: LINKED_ORCHARD_APPLES,
+    bearCount: LINKED_BEAR_APPLES.length,
+    requested: LINKED_ORCHARD_APPLES.length,
+  },
+} as const;
+type GardenMode = keyof typeof GARDEN_SETUPS;
 export const START: Point = { x: 510, y: 650 };
 export const TREE_STOP: Point = { x: 360, y: 460 };
 export const BEAR_STOP: Point = { x: 700, y: 530 };
 export const REACH = 85;
 export const WALK_SPEED = 210;
 
-export function newGarden(): GardenState {
-  return { phase: 'collecting', apples: { a: 'tree', b: 'tree', c: 'tree', d: 'tree', e: 'tree' }, cloth: 'rose' };
+export function newGarden(mode: GardenMode = 'addition'): GardenState {
+  const setup = GARDEN_SETUPS[mode];
+  const apples = Object.fromEntries(setup.orchard.map(id => [id, 'tree' as const]));
+  return { phase: 'collecting', setup, apples, cloth: 'rose' };
 }
 export function fruitAt(state: GardenState, location: AppleLocation): AppleId[] {
-  return APPLE_IDS.filter(id => state.apples[id] === location);
+  return state.setup.orchard.filter(id => state.apples[id] === location);
 }
 export function near(position: Point, target: Point): boolean {
   return Math.hypot(position.x - target.x, position.y - target.y) <= REACH;
@@ -48,8 +62,8 @@ export function deliver(state: GardenState, position: Point): Delivery {
   if (state.phase === 'sharing') return 'ready-to-share';
   if (state.phase !== 'collecting') return 'already-delivered';
   const basket = fruitAt(state, 'basket');
-  if (basket.length < REQUESTED_APPLES) return 'need-more';
-  if (basket.length > REQUESTED_APPLES) return 'bring-fewer';
+  if (basket.length < state.setup.requested) return 'need-more';
+  if (basket.length > state.setup.requested) return 'bring-fewer';
   state.phase = 'sharing';
   return 'ready-to-share';
 }
@@ -74,7 +88,7 @@ export function cancelHandoff(state: GardenState): void {
   for (const id of fruitAt(state, 'hand')) state.apples[id] = 'basket';
 }
 export function totalOnTable(state: GardenState): number {
-  return BEAR_APPLES + fruitAt(state, 'table').length;
+  return state.setup.bearCount + fruitAt(state, 'table').length;
 }
 export function answer(state: GardenState, value: number): boolean {
   if (state.phase !== 'counting') return false;

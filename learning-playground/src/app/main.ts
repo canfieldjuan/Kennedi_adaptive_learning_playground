@@ -5,9 +5,9 @@
  * physical interaction and emotional feedback preschool-safe."
  */
 
-import { renderGarden, destroyGarden, renderMathGardenMenu } from '../modules/addition-garden/GardenScene';
+import { renderGarden, destroyGarden, renderLinkedPicnicAdventure, renderMathGardenMenu } from '../modules/addition-garden/GardenScene';
 import { renderBearTakeaway, destroyBearTakeaway } from '../modules/addition-garden/BearTakeaway';
-import { renderLinkedPicnic, destroyLinkedPicnic } from '../modules/addition-garden/LinkedPicnic';
+import { destroyLinkedPicnic } from '../modules/addition-garden/LinkedPicnic';
 import '../styles/base.css';
 import '../styles/child-ui.css';
 import '../styles/parent-ui.css';
@@ -142,7 +142,7 @@ function handleRoute(route: Route): void {
       renderBearTakeaway(app, speech);
       break;
     case 'garden-linked-picnic':
-      renderLinkedPicnic(app, speech);
+      renderLinkedPicnicAdventure(app, speech);
       break;
     case 'parent': {
       const parentGateSettings = storage.getSettings();

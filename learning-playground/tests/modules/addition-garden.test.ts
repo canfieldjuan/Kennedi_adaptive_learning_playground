@@ -9,6 +9,29 @@ function picked(n = 3) {
   return state;
 }
 describe('addition garden fruit owner', () => {
+  test('the linked orchard delivers its two picked identities only when at Bear', () => {
+    const state = newGarden('linked-picnic');
+    const orchard = fruitAt(state, 'tree');
+    expect(orchard).toEqual(['d', 'e']);
+    expect(totalOnTable(state)).toBe(3);
+    expect(pickApple(state, 'a', TREE_STOP)).toBe(false);
+    expect(pickApple(state, 'd', START)).toBe(false);
+    expect(deliver(state, BEAR_STOP)).toBe('need-more');
+    expect(pickApple(state, 'e', TREE_STOP)).toBe(true);
+    expect(pickApple(state, 'e', TREE_STOP)).toBe(false);
+    expect(deliver(state, BEAR_STOP)).toBe('need-more');
+    expect(pickApple(state, 'd', TREE_STOP)).toBe(true);
+    expect(deliver(state, TREE_STOP)).toBe('not-near');
+    expect(returnApple(state, TREE_STOP)).toBe(true);
+    expect(deliver(state, BEAR_STOP)).toBe('need-more');
+    expect(pickApple(state, 'e', TREE_STOP)).toBe(true);
+    expect(deliver(state, BEAR_STOP)).toBe('ready-to-share');
+    expect(fruitAt(state, 'basket')).toEqual(orchard);
+    expect(fruitAt(state, 'tree')).toEqual([]);
+    expect(pickApple(state, 'e', TREE_STOP)).toBe(false);
+    expect(returnApple(state, TREE_STOP)).toBe(false);
+  });
+
   test('exact delivery combines actual fruit and requires the correct total', () => {
     const state = picked();
     expect(deliver(state, BEAR_STOP)).toBe('ready-to-share');

@@ -1,14 +1,17 @@
 import { describe, expect, test } from 'vitest';
 import {
   answerLinkedPicnic, isOnPicnicTable, movePicnicApple, newLinkedPicnic,
-  picnicTotal, PICNIC_APPLES, startPackingYourApples,
+  picnicTotal, startPackingYourApples,
 } from '../../src/modules/addition-garden/linked-picnic-model';
 
-const table = (round: ReturnType<typeof newLinkedPicnic>) => PICNIC_APPLES.filter(id => isOnPicnicTable(round, id));
+import { LINKED_BEAR_APPLES } from '../../src/modules/addition-garden/garden-model';
+
+const table = (round: ReturnType<typeof newLinkedPicnic>) =>
+  [...LINKED_BEAR_APPLES, ...round.brought].filter(id => isOnPicnicTable(round, id));
 
 describe('One picnic, two stories', () => {
   test.each([['d', 'e'], ['e', 'd']] as const)('brings %s then %s and takes them away from the same table', (first, second) => {
-    const initial = newLinkedPicnic();
+    const initial = newLinkedPicnic(['d', 'e']);
     expect(table(initial)).toEqual(['a', 'b', 'c']);
     expect(movePicnicApple(initial, 'a')).toBe(initial);
     const four = movePicnicApple(initial, first);
@@ -42,7 +45,7 @@ describe('One picnic, two stories', () => {
   });
 
   test('neither answer can skip a move or succeed with the wrong number', () => {
-    const initial = newLinkedPicnic();
+    const initial = newLinkedPicnic(['d', 'e']);
     expect(answerLinkedPicnic(initial, 3)).toBe(initial);
     const four = movePicnicApple(initial, 'd');
     expect(answerLinkedPicnic(four, 4)).toBe(four);

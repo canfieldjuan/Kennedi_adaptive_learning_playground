@@ -1,3 +1,4 @@
+import { destroyLinkedPicnic, renderLinkedPicnic } from './LinkedPicnic';
 import { HOME_CARD_ICONS } from '../home/home-icons';
 import type { SpeechServiceInterface } from '../../types/runtime';
 import background from '../../../design-source/addition-garden/garden.svg';
@@ -8,7 +9,7 @@ import apple from '../../../design-source/addition-garden/apple.svg';
 import explorer from '../../../design-source/addition-garden/explorer.svg?raw';
 import table from '../../../design-source/addition-garden/table.svg?raw';
 import {
-  APPLE_IDS, BEAR_APPLES, REQUESTED_APPLES, START, TREE_STOP, BEAR_STOP, WALK_SPEED,
+  APPLE_IDS, BEAR_APPLES, START, TREE_STOP, BEAR_STOP, WALK_SPEED,
   newGarden, fruitAt, near, pickApple, returnApple, deliver, answer, totalOnTable,
   beginHandoff, finishHandoff, cancelHandoff, countPicnicApple, pathTo, walk, type Point, type AppleId, type Cloth,
 } from './garden-model';
@@ -34,9 +35,26 @@ export function renderMathGardenMenu(parent: HTMLElement, speech: SpeechServiceI
   void speech.speak('What shall we play? Apple garden, Bear’s take-away picnic, One picnic, two stories, or Number Train?');
 }
 
-export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface): void {
+export function renderLinkedPicnicAdventure(parent: HTMLElement, speech: SpeechServiceInterface): void {
+  function startWalk(): void {
+    destroyLinkedPicnic();
+    renderGarden(parent, speech, brought => {
+      destroyGarden();
+      renderLinkedPicnic(parent, speech, brought, startWalk);
+    });
+  }
+  startWalk();
+}
+
+export function renderGarden(
+  parent: HTMLElement,
+  speech: SpeechServiceInterface,
+  onDelivery?: (brought: readonly AppleId[]) => void,
+): void {
   destroyGarden();
-  let state = newGarden();
+  const mode = onDelivery ? 'linked-picnic' : 'addition';
+  let state = newGarden(mode);
+  const { bearCount, requested } = state.setup;
   let position: Point = START;
   let route: Point[] = [];
   type Intent = { kind: 'pick'; id: AppleId } | { kind: 'return' } | { kind: 'deliver' } | { kind: 'give' };
@@ -51,16 +69,20 @@ export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface
   let cameraX = 0;
   let cameraY = 0;
   let facing = 1;
-  let message = 'Bear has 2 apples. Bring him 3 more!';
+  const instructions = `Bear has ${bearCount} apples. Bring him ${requested} more!`;
+  const spokenInstructions = onDelivery
+    ? 'Bear has three apples. Pick two more and bring them to the picnic.'
+    : 'Bear has two apples. Pick three more and bring them to the picnic.';
+  let message = instructions;
   const counted = new Map<number, number>();
   const controller = new AbortController();
   const signal = controller.signal;
   const root = document.createElement('section');
-  root.className = 'garden-scene';
-  root.setAttribute('aria-label', 'Apple garden addition game');
+  root.className = onDelivery ? 'garden-scene garden-picnic-walk' : 'garden-scene';
+  root.setAttribute('aria-label', onDelivery ? 'Walk to Bear’s linked picnic' : 'Apple garden addition game');
   root.innerHTML = `<header class="garden-header">
       <a class="garden-utility" href="#math" aria-label="Back to math games">${HOME}</a>
-      <div class="garden-title"><span>Bear’s picnic</span><small>Apple garden</small></div>
+      <div class="garden-title"><span>Bear’s picnic</span><small>${onDelivery ? 'Add &amp; take away' : 'Apple garden'}</small></div>
       <button class="garden-utility" data-repeat aria-label="Hear the instructions again">${SOUND}</button>
     </header>
     <div class="garden-viewport" tabindex="0" aria-label="Walk in the garden. Use arrow keys or tap the ground. Press Space near the tree to pick an apple, or near Bear to deliver.">
@@ -99,10 +121,11 @@ export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface
   const messageNode = get('[data-message]');
   const treeButtons = new Map<AppleId, HTMLButtonElement>();
   const points = [[140, 115], [245, 90], [330, 165], [155, 195], [285, 200]];
-  APPLE_IDS.forEach((id, i) => {
+  for (const [slot, id] of fruitAt(state, 'tree').entries()) {
+    const i = APPLE_IDS.indexOf(id);
     const button = document.createElement('button');
     button.className = 'garden-tree-apple';
-    button.setAttribute('aria-label', `Pick apple ${i + 1}`);
+    button.setAttribute('aria-label', `Pick apple ${slot + 1}`);
     button.dataset.apple = id;
     button.innerHTML = appleImage();
     button.style.left = `${points[i]![0]}px`;
@@ -110,7 +133,7 @@ export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface
     button.addEventListener('click', () => approach(TREE_STOP, { kind: 'pick', id }), { signal });
     orchard.append(button);
     treeButtons.set(id, button);
-  });
+  }
   function say(text: string): void {
     message = text;
     messageNode.textContent = text;
@@ -150,17 +173,20 @@ export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface
     root.dataset.phase = state.phase;
     for (const [id, el] of treeButtons) el.hidden = state.apples[id] !== 'tree';
     const carried = fruitAt(state, 'basket');
-    basket.innerHTML = carried.length ? carried.map(appleImage).join('') : '<span class="garden-empty-basket" aria-hidden="true">⌒</span>';
+    const basketFruit = carried.map(id => `<img data-apple="${id}" src="${apple}" alt="" draggable="false">`).join('');
+    basket.innerHTML = basketFruit || '<span class="garden-empty-basket" aria-hidden="true">⌒</span>';
     basket.setAttribute('aria-label', `${carried.length} apples in your basket`);
     get('.garden-carried').innerHTML = carried.map(appleImage).join('');
-    get('.garden-bear-apples').innerHTML = Array.from({ length: BEAR_APPLES + REQUESTED_APPLES }, (_, i) => `<span data-table-slot="${i}">${i < totalOnTable(state) ? appleImage() : ''}</span>`).join('');
+    get('.garden-bear-apples').innerHTML = Array.from({ length: bearCount + requested }, (_, i) => `<span data-table-slot="${i}">${i < totalOnTable(state) ? appleImage() : ''}</span>`).join('');
     get<HTMLButtonElement>('.garden-bear-target').disabled = !!flight;
     actions.replaceChildren();
     if (state.phase === 'collecting') {
       actions.append(button('Pick an apple from the tree', `${appleImage()}<span>Pick an apple</span>`, () => {
         const id = fruitAt(state, 'tree')[0];
         if (id) approach(TREE_STOP, { kind: 'pick', id });
-        else say('You picked all the apples! Bring three to Bear. You can put the extras back.');
+        else say(onDelivery
+          ? 'Both apples are in your basket. Bring them to Bear!'
+          : 'You picked all the apples! Bring three to Bear. You can put the extras back.');
       }));
       if (carried.length) actions.append(button('Put an apple back on the tree', '↶<span>Put one back</span>', () => approach(TREE_STOP, { kind: 'return' }), true));
       actions.append(button('Bring apples to Bear', `<img src="${bear}" alt=""><span>To Bear</span>`, () => approach(BEAR_STOP, { kind: 'deliver' })));
@@ -180,16 +206,23 @@ export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface
     if (next.kind === 'pick') {
       if (pickApple(state, next.id, position)) {
         const n = fruitAt(state, 'basket').length;
-        say(n === REQUESTED_APPLES ? 'Three apples! Bring your basket to Bear.' : `${n} ${n === 1 ? 'apple' : 'apples'} in your basket.`);
+        say(n === requested
+          ? `${onDelivery ? 'Two' : 'Three'} apples! Bring your basket to Bear.`
+          : `${n} ${n === 1 ? 'apple' : 'apples'} in your basket.`);
       }
     } else if (next.kind === 'return') {
-      if (returnApple(state, position)) say(`${fruitAt(state, 'basket').length} apples in your basket. Bear asked for three.`);
+      if (returnApple(state, position)) say(`${fruitAt(state, 'basket').length} apples in your basket. Bear asked for ${onDelivery ? 'two' : 'three'}.`);
     } else {
       const result = deliver(state, position);
-      const n = fruitAt(state, 'basket').length;
-      if (result === 'need-more') say(`You brought ${n}. Pick ${REQUESTED_APPLES - n} more ${REQUESTED_APPLES - n === 1 ? 'apple' : 'apples'} for Bear.`);
-      if (result === 'bring-fewer') say(`You brought ${n}. Put ${n - REQUESTED_APPLES} back on the tree, then come see Bear.`);
+      const brought = fruitAt(state, 'basket');
+      const n = brought.length;
+      if (result === 'need-more') say(`You brought ${n}. Pick ${requested - n} more ${requested - n === 1 ? 'apple' : 'apples'} for Bear.`);
+      if (result === 'bring-fewer') say(`You brought ${n}. Put ${n - requested} back on the tree, then come see Bear.`);
       if (result === 'ready-to-share') {
+        if (onDelivery) {
+          onDelivery(brought);
+          return;
+        }
         facing = 1;
         paintPosition();
         say('You brought apples! Give me one, and I’ll put it on our table.');
@@ -414,7 +447,7 @@ export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface
   }
   function replay(): void {
     stopActivity();
-    state = newGarden();
+    state = newGarden(mode);
     counted.clear();
     position = START;
     facing = 1;
@@ -422,7 +455,7 @@ export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface
     applyCloth();
     paint();
     paintPosition();
-    say('Bear has two apples. Pick three more and bring them to the picnic.');
+    say(spokenInstructions);
   }
   get('[data-repeat]').addEventListener('click', () => void speech.speak(message), { signal });
   get('.garden-dialogue-repeat').addEventListener('click', () => void speech.speak(message), { signal });
@@ -466,7 +499,7 @@ export function renderGarden(parent: HTMLElement, speech: SpeechServiceInterface
   paint();
   paintPosition();
   messageNode.textContent = message;
-  void speech.speak('Bear has two apples. Pick three more and bring them to the picnic.');
+  void speech.speak(spokenInstructions);
   teardown = () => {
     disposed = true;
     stopActivity();
