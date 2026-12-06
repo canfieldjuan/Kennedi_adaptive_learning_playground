@@ -1,7 +1,8 @@
 /** The garden owns fruit location and spatial movement. Rendering never awards fruit. */
 export type Point = Readonly<{ x: number; y: number }>;
 export const APPLE_IDS = ['a', 'b', 'c', 'd', 'e'] as const;
-export type AppleId = typeof APPLE_IDS[number];
+const LINKED_ORCHARD_APPLES = ['d', 'e', 'f', 'g'] as const;
+export type AppleId = typeof APPLE_IDS[number] | typeof LINKED_ORCHARD_APPLES[number];
 export type AppleLocation = 'tree' | 'basket' | 'hand' | 'table';
 export type GardenPhase = 'collecting' | 'sharing' | 'counting' | 'complete';
 export type Cloth = 'rose' | 'sky' | 'honey';
@@ -14,13 +15,12 @@ export interface GardenState {
 export const BEAR_APPLES = 2;
 export const REQUESTED_APPLES = 3;
 export const LINKED_BEAR_APPLES = ['a', 'b', 'c'] as const;
-const LINKED_ORCHARD_APPLES = ['d', 'e'] as const;
 const GARDEN_SETUPS = {
   addition: { orchard: APPLE_IDS, bearCount: BEAR_APPLES, requested: REQUESTED_APPLES },
   'linked-picnic': {
     orchard: LINKED_ORCHARD_APPLES,
     bearCount: LINKED_BEAR_APPLES.length,
-    requested: LINKED_ORCHARD_APPLES.length,
+    requested: 2,
   },
 } as const;
 type GardenMode = keyof typeof GARDEN_SETUPS;

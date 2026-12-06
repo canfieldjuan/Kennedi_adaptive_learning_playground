@@ -14,12 +14,10 @@ async function bringBasketToBear(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: 'Bring 2 apples to Bear' })).toBeFocused();
 }
 
-async function pickWithControls(page: Page): Promise<void> {
-  const pick = page.getByRole('button', { name: 'Pick an apple from the tree' });
-  await pick.click();
-  await expect(carried(page)).toHaveCount(1);
-  await pick.click();
-  await expect(carried(page)).toHaveCount(2);
+async function walkToTree(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Walk to the apple tree' }).click();
+  await expect(walk(page).getByRole('button', { name: 'Pick apple 1', exact: true })).toBeFocused();
+  await expect(page.getByTestId('garden-player')).toHaveAttribute('data-x', '360');
 }
 
 test('the same two apples move onto the table and back off it', async ({ page }, testInfo) => {
@@ -28,27 +26,38 @@ test('the same two apples move onto the table and back off it', async ({ page },
   await page.getByRole('link', { name: /One picnic, two stories/ }).click();
 
   await expect(walk(page)).toBeVisible({ timeout: 2000 });
+  await expect(walk(page).getByRole('status')).toContainText('Pick any 2');
   const explorer = page.getByTestId('garden-player');
   await expect(explorer).toHaveAttribute('data-x', '510');
   await expect(walk(page).locator('.garden-bear-apples img')).toHaveCount(3);
   const orchard = walk(page).locator('.garden-tree-apple');
-  await expect(orchard).toHaveCount(2);
+  await expect(orchard).toHaveCount(4, { timeout: 2000 });
   await expect(walk(page).getByRole('button', { name: 'Pick apple 1', exact: true })).toBeVisible();
   await expect(walk(page).getByRole('button', { name: 'Pick apple 2', exact: true })).toBeVisible();
   const orchardIds = await orchard.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.apple));
+  expect(orchardIds).toEqual(['d', 'e', 'f', 'g']);
   await expect(page.getByRole('heading', { name: 'Bring 2 apples to Bear' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Bring apples to Bear', exact: true }).click();
   await expect(walk(page).getByRole('status')).toContainText('Pick 2 more apples');
   await expect(explorer).toHaveAttribute('data-x', '700');
-  await pickFromBranch(page, orchardIds[1]!);
+  await pickFromBranch(page, 'f');
   await expect(explorer).toHaveAttribute('data-x', '360');
   await expect(carried(page)).toHaveCount(1);
   await page.getByRole('button', { name: 'Bring apples to Bear', exact: true }).click();
   await expect(walk(page).getByRole('status')).toContainText('Pick 1 more apple');
   await expect(carried(page)).toHaveCount(1);
-  await pickFromBranch(page, orchardIds[0]!);
+  await pickFromBranch(page, 'd');
+  await pickFromBranch(page, 'g');
+  await expect(carried(page)).toHaveCount(3);
+  await page.getByRole('button', { name: 'Bring apples to Bear', exact: true }).click();
+  await expect(walk(page).getByRole('status')).toContainText('Put 1 back');
+  await expect(carried(page)).toHaveCount(3);
+  await expect(page.getByRole('heading', { name: 'Bring 2 apples to Bear' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Put an apple back on the tree' }).click();
+  await expect(walk(page).getByRole('button', { name: 'Pick apple 4', exact: true })).toBeVisible();
+  await expect(carried(page)).toHaveCount(2);
   const picked = await carried(page).evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.apple));
-  expect(picked).toEqual(orchardIds);
+  expect(picked).toEqual(['d', 'f']);
   await page.screenshot({ path: testInfo.outputPath('linked-picnic-garden.png'), animations: 'disabled' });
   await bringBasketToBear(page);
   await expect(walk(page)).toHaveCount(0);
@@ -72,24 +81,24 @@ test('the same two apples move onto the table and back off it', async ({ page },
   await expect(page.getByRole('button', { name: 'Play again' })).toBeHidden();
   await expect(table.getByRole('button', { name: 'Count apple 1', exact: true })).toBeDisabled();
   const beforeD = await yourBasket.getByRole('button', { name: 'Bring your apple 1' }).elementHandle();
-  const beforeE = await yourBasket.getByRole('button', { name: 'Bring your apple 2' }).elementHandle();
+  const beforeF = await yourBasket.getByRole('button', { name: 'Bring your apple 2' }).elementHandle();
   const beforeTable = await table.elementHandle();
-  if (!beforeD || !beforeE || !beforeTable) throw new Error('Could not capture the original table and apples');
+  if (!beforeD || !beforeF || !beforeTable) throw new Error('Could not capture the original table and apples');
   const sameTable = () => beforeTable.evaluate(element => element === document.querySelector('.linked-picnic .takeaway-table'));
 
   await yourBasket.getByRole('button', { name: 'Bring your apple 2' }).press('Enter');
-  expect(await ids()).toEqual(['a', 'b', 'c', 'e']);
-  await expect(table.locator('[data-apple="e"]')).toHaveCSS('animation-name', 'takeaway-to-basket');
+  expect(await ids()).toEqual(['a', 'b', 'c', 'f']);
+  await expect(table.locator('[data-apple="f"]')).toHaveCSS('animation-name', 'takeaway-to-basket');
   await expect(yourBasket.getByRole('button', { name: 'Bring your apple 1' })).toBeFocused();
   await expect(answer(5)).toBeHidden();
   const back = page.getByRole('link', { name: 'Math games' });
   await back.focus();
-  await table.locator('[data-apple="e"]').dispatchEvent('click');
+  await table.locator('[data-apple="f"]').dispatchEvent('click');
   await expect(back).toBeFocused();
-  expect(await ids()).toEqual(['a', 'b', 'c', 'e']);
+  expect(await ids()).toEqual(['a', 'b', 'c', 'f']);
   await yourBasket.getByRole('button', { name: 'Bring your apple 1' }).click();
   await expect(heading).toBeFocused();
-  expect(await ids()).toEqual(['a', 'b', 'c', 'd', 'e']);
+  expect(await ids()).toEqual(['a', 'b', 'c', 'd', 'f']);
   expect(await sameTable()).toBe(true);
   await expect(sum).toHaveText('3 + 2 = ?');
 
@@ -108,14 +117,14 @@ test('the same two apples move onto the table and back off it', async ({ page },
 
   await pack.click();
   await expect(heading).toBeFocused();
-  expect(await ids()).toEqual(['a', 'b', 'c', 'd', 'e']);
+  expect(await ids()).toEqual(['a', 'b', 'c', 'd', 'f']);
   expect(await sameTable()).toBe(true);
   expect(await beforeD.evaluate(element => element === document.querySelector('[data-table-slot="d"] button'))).toBe(true);
-  expect(await beforeE.evaluate(element => element === document.querySelector('[data-table-slot="e"] button'))).toBe(true);
+  expect(await beforeF.evaluate(element => element === document.querySelector('[data-table-slot="f"] button'))).toBe(true);
   await expect(table.locator('.is-counted')).toHaveCount(0);
   await expect(table.getByRole('button', { name: 'Count apple 1', exact: true })).toBeDisabled();
   await table.locator('[data-apple="a"]').dispatchEvent('click');
-  expect(await ids()).toEqual(['a', 'b', 'c', 'd', 'e']);
+  expect(await ids()).toEqual(['a', 'b', 'c', 'd', 'f']);
 
   await table.getByRole('button', { name: 'Pack your apple 1' }).click();
   expect(await ids(bearsBasket)).toEqual(['d']);
@@ -125,7 +134,7 @@ test('the same two apples move onto the table and back off it', async ({ page },
   expect(await ids()).toEqual(['a', 'b', 'c']);
   expect(await ids(bearsBasket)).toEqual(picked);
   expect(await beforeD.evaluate(element => element === document.querySelector('[data-basket-slot="d"] button'))).toBe(true);
-  expect(await beforeE.evaluate(element => element === document.querySelector('[data-basket-slot="e"] button'))).toBe(true);
+  expect(await beforeF.evaluate(element => element === document.querySelector('[data-basket-slot="f"] button'))).toBe(true);
   await expect(difference).toHaveText('5 − 2 = ?');
   await expect(bearsBasket.getByRole('button', { name: 'Count apple 4' })).toBeDisabled();
 
@@ -145,7 +154,7 @@ test('the same two apples move onto the table and back off it', async ({ page },
   await page.getByRole('button', { name: 'Play again' }).click();
   await expect(walk(page)).toBeVisible();
   await expect(explorer).toHaveAttribute('data-x', '510');
-  await expect(walk(page).locator('.garden-tree-apple:visible')).toHaveCount(2);
+  await expect(walk(page).locator('.garden-tree-apple:visible')).toHaveCount(4);
   await expect(carried(page)).toHaveCount(0);
   await expect(table).toHaveCount(0);
 });
@@ -163,14 +172,35 @@ test('portrait and reduced motion preserve the linked table and retire it on exi
   await page.setViewportSize({ width: 320, height: 820 });
   await page.goto('/#garden-linked-picnic');
   await expect(walk(page)).toBeVisible();
-  await pickWithControls(page);
+  await walkToTree(page);
+  await expect(carried(page)).toHaveCount(0);
+  const orchard = walk(page).locator('.garden-tree-apple');
+  const targets = await orchard.evaluateAll(buttons => buttons.map(button => {
+    const { left, width, top, height, right } = button.getBoundingClientRect();
+    const target = document.elementFromPoint(left + width / 2, top + height / 2);
+    return { fits: left >= 0 && right <= window.innerWidth, size: Math.min(width, height), hits: button.contains(target) };
+  }));
+  expect(targets).toHaveLength(4);
+  expect(targets.every(target => target.fits && target.size >= 44 && target.hits)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('choose-any-two-portrait.png'), animations: 'disabled' });
+  for (const number of [2, 3, 4]) {
+    await page.keyboard.press('Tab');
+    await expect(walk(page).getByRole('button', { name: `Pick apple ${number}`, exact: true })).toBeFocused();
+  }
+  await page.keyboard.press('Enter');
+  await expect(carried(page)).toHaveCount(1);
+  await expect(walk(page).getByRole('button', { name: 'Pick apple 1', exact: true })).toBeFocused();
+  await pickFromBranch(page, 'e');
   await bringBasketToBear(page);
   const table = page.getByRole('group', { name: 'Apples on the table' });
   const basket = page.getByRole('group', { name: 'Your basket' });
   const first = basket.getByRole('button', { name: 'Bring your apple 1' });
+  await expect(basket.locator('[data-apple]')).toHaveCount(2);
+  await expect(first).toHaveAttribute('data-apple', 'e');
+  await expect(basket.getByRole('button', { name: 'Bring your apple 2' })).toHaveAttribute('data-apple', 'g');
   await first.click();
   await basket.getByRole('button', { name: 'Bring your apple 2' }).click();
-  await expect(table.locator('[data-apple="d"]')).toHaveCSS('animation-name', 'none');
+  await expect(table.locator('[data-apple="e"]')).toHaveCSS('animation-name', 'none');
   const widths = await table.getByRole('button').evaluateAll(buttons => buttons.map(button => {
     const { left, right, width } = button.getBoundingClientRect();
     return { left, right, width };
@@ -195,10 +225,14 @@ test('portrait and reduced motion preserve the linked table and retire it on exi
 
 test('an interrupted walk cannot open a retired picnic', async ({ page }) => {
   await page.goto('/#garden-linked-picnic');
-  await pickWithControls(page);
-  await page.getByRole('button', { name: 'Put an apple back on the tree' }).click();
-  await expect(carried(page)).toHaveCount(1);
-  await page.getByRole('button', { name: 'Pick an apple from the tree' }).click();
+  await walkToTree(page);
+  for (const id of ['d', 'e', 'f', 'g']) await pickFromBranch(page, id);
+  await expect(carried(page)).toHaveCount(4);
+  await expect(walk(page).locator('.garden-viewport')).toBeFocused();
+  const putBack = page.getByRole('button', { name: 'Put an apple back on the tree' });
+  await putBack.click();
+  await expect(carried(page)).toHaveCount(3);
+  await putBack.click();
   await expect(carried(page)).toHaveCount(2);
 
   const explorer = page.getByTestId('garden-player');

@@ -15,7 +15,7 @@ export function isYourApple(round: LinkedPicnic, id: AppleId): boolean {
 }
 
 export function isOnPicnicTable(round: LinkedPicnic, id: AppleId): boolean {
-  if (!isYourApple(round, id)) return true;
+  if (!isYourApple(round, id)) return LINKED_BEAR_APPLES.some(apple => apple === id);
   switch (round.phase) {
     case 'bring': return round.moved[0] === id;
     case 'pack': return round.moved[0] !== id;

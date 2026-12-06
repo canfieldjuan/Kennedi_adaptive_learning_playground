@@ -12,7 +12,7 @@ describe('addition garden fruit owner', () => {
   test('the linked orchard delivers its two picked identities only when at Bear', () => {
     const state = newGarden('linked-picnic');
     const orchard = fruitAt(state, 'tree');
-    expect(orchard).toEqual(['d', 'e']);
+    expect(orchard).toEqual(['d', 'e', 'f', 'g']);
     expect(totalOnTable(state)).toBe(3);
     expect(pickApple(state, 'a', TREE_STOP)).toBe(false);
     expect(pickApple(state, 'd', START)).toBe(false);
@@ -26,10 +26,23 @@ describe('addition garden fruit owner', () => {
     expect(deliver(state, BEAR_STOP)).toBe('need-more');
     expect(pickApple(state, 'e', TREE_STOP)).toBe(true);
     expect(deliver(state, BEAR_STOP)).toBe('ready-to-share');
-    expect(fruitAt(state, 'basket')).toEqual(orchard);
-    expect(fruitAt(state, 'tree')).toEqual([]);
-    expect(pickApple(state, 'e', TREE_STOP)).toBe(false);
+    expect(fruitAt(state, 'basket')).toEqual(['d', 'e']);
+    expect(fruitAt(state, 'tree')).toEqual(['f', 'g']);
+    expect(pickApple(state, 'f', TREE_STOP)).toBe(false);
     expect(returnApple(state, TREE_STOP)).toBe(false);
+  });
+
+  test.each([3, 4])('linked delivery with %i apples keeps them all until extras are returned', count => {
+    const state = newGarden('linked-picnic');
+    const picked = fruitAt(state, 'tree').slice(-count);
+    for (const id of picked) expect(pickApple(state, id, TREE_STOP)).toBe(true);
+    const before = structuredClone(state);
+    expect(deliver(state, BEAR_STOP)).toBe('bring-fewer');
+    expect(state).toEqual(before);
+    expect(returnApple(state, BEAR_STOP)).toBe(false);
+    while (fruitAt(state, 'basket').length > 2) expect(returnApple(state, TREE_STOP)).toBe(true);
+    expect(deliver(state, BEAR_STOP)).toBe('ready-to-share');
+    expect(fruitAt(state, 'basket')).toEqual(picked.slice(0, 2));
   });
 
   test('exact delivery combines actual fruit and requires the correct total', () => {

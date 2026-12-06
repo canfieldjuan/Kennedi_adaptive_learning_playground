@@ -9,7 +9,7 @@ import apple from '../../../design-source/addition-garden/apple.svg';
 import explorer from '../../../design-source/addition-garden/explorer.svg?raw';
 import table from '../../../design-source/addition-garden/table.svg?raw';
 import {
-  APPLE_IDS, BEAR_APPLES, START, TREE_STOP, BEAR_STOP, WALK_SPEED,
+  BEAR_APPLES, START, TREE_STOP, BEAR_STOP, WALK_SPEED,
   newGarden, fruitAt, near, pickApple, returnApple, deliver, answer, totalOnTable,
   beginHandoff, finishHandoff, cancelHandoff, countPicnicApple, pathTo, walk, type Point, type AppleId, type Cloth,
 } from './garden-model';
@@ -57,7 +57,7 @@ export function renderGarden(
   const { bearCount, requested } = state.setup;
   let position: Point = START;
   let route: Point[] = [];
-  type Intent = { kind: 'pick'; id: AppleId } | { kind: 'return' } | { kind: 'deliver' } | { kind: 'give' };
+  type Intent = { kind: 'pick'; id: AppleId } | { kind: 'choose' | 'return' | 'deliver' | 'give' };
   let intent: Intent | undefined;
   const keys = new Set<string>();
   let frame: number | undefined;
@@ -69,9 +69,11 @@ export function renderGarden(
   let cameraX = 0;
   let cameraY = 0;
   let facing = 1;
-  const instructions = `Bear has ${bearCount} apples. Bring him ${requested} more!`;
+  const instructions = onDelivery
+    ? `Bear has ${bearCount} apples. Pick any ${requested} to bring him!`
+    : `Bear has ${bearCount} apples. Bring him ${requested} more!`;
   const spokenInstructions = onDelivery
-    ? 'Bear has three apples. Pick two more and bring them to the picnic.'
+    ? instructions
     : 'Bear has two apples. Pick three more and bring them to the picnic.';
   let message = instructions;
   const counted = new Map<number, number>();
@@ -120,16 +122,18 @@ export function renderGarden(
   const receivingArm = get<SVGElement & HTMLElement>('.garden-bear-hand');
   const messageNode = get('[data-message]');
   const treeButtons = new Map<AppleId, HTMLButtonElement>();
-  const points = [[140, 115], [245, 90], [330, 165], [155, 195], [285, 200]];
+  const points = onDelivery
+    ? [[205, 100], [320, 100], [205, 208], [320, 208]]
+    : [[140, 115], [245, 90], [330, 165], [155, 195], [285, 200]];
   for (const [slot, id] of fruitAt(state, 'tree').entries()) {
-    const i = APPLE_IDS.indexOf(id);
+    const [x, y] = points[slot]!;
     const button = document.createElement('button');
     button.className = 'garden-tree-apple';
     button.setAttribute('aria-label', `Pick apple ${slot + 1}`);
     button.dataset.apple = id;
     button.innerHTML = appleImage();
-    button.style.left = `${points[i]![0]}px`;
-    button.style.top = `${points[i]![1]}px`;
+    button.style.left = `${x}px`;
+    button.style.top = `${y}px`;
     button.addEventListener('click', () => approach(TREE_STOP, { kind: 'pick', id }), { signal });
     orchard.append(button);
     treeButtons.set(id, button);
@@ -181,13 +185,15 @@ export function renderGarden(
     get<HTMLButtonElement>('.garden-bear-target').disabled = !!flight;
     actions.replaceChildren();
     if (state.phase === 'collecting') {
-      actions.append(button('Pick an apple from the tree', `${appleImage()}<span>Pick an apple</span>`, () => {
-        const id = fruitAt(state, 'tree')[0];
-        if (id) approach(TREE_STOP, { kind: 'pick', id });
-        else say(onDelivery
-          ? 'Both apples are in your basket. Bring them to Bear!'
-          : 'You picked all the apples! Bring three to Bear. You can put the extras back.');
-      }));
+      if (onDelivery) {
+        actions.append(button('Walk to the apple tree', `${appleImage()}<span>To the tree</span>`, () => approach(TREE_STOP, { kind: 'choose' })));
+      } else {
+        actions.append(button('Pick an apple from the tree', `${appleImage()}<span>Pick an apple</span>`, () => {
+          const id = fruitAt(state, 'tree')[0];
+          if (id) approach(TREE_STOP, { kind: 'pick', id });
+          else say('You picked all the apples! Bring three to Bear. You can put the extras back.');
+        }));
+      }
       if (carried.length) actions.append(button('Put an apple back on the tree', '↶<span>Put one back</span>', () => approach(TREE_STOP, { kind: 'return' }), true));
       actions.append(button('Bring apples to Bear', `<img src="${bear}" alt=""><span>To Bear</span>`, () => approach(BEAR_STOP, { kind: 'deliver' })));
     } else if (state.phase === 'sharing') {
@@ -198,7 +204,15 @@ export function renderGarden(
       actions.append(button('Count the picnic apples', `${appleImage()}<span>Our picnic</span>`, () => showCounting()));
     }
   }
+  function focusAvailableApple(): void {
+    const first = fruitAt(state, 'tree')[0];
+    (first === undefined ? viewport : treeButtons.get(first))?.focus({ preventScroll: true });
+  }
   function interact(next: Intent): void {
+    if (next.kind === 'choose') {
+      focusAvailableApple();
+      return;
+    }
     if (next.kind === 'give') {
       giveApple();
       return;
@@ -209,6 +223,9 @@ export function renderGarden(
         say(n === requested
           ? `${onDelivery ? 'Two' : 'Three'} apples! Bring your basket to Bear.`
           : `${n} ${n === 1 ? 'apple' : 'apples'} in your basket.`);
+        paint();
+        if (onDelivery) focusAvailableApple();
+        return;
       }
     } else if (next.kind === 'return') {
       if (returnApple(state, position)) say(`${fruitAt(state, 'basket').length} apples in your basket. Bear asked for ${onDelivery ? 'two' : 'three'}.`);
