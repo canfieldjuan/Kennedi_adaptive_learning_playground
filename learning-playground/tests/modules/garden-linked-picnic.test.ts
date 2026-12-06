@@ -4,12 +4,37 @@ import {
   picnicTotal, startPackingYourApples,
 } from '../../src/modules/addition-garden/linked-picnic-model';
 
-import { LINKED_BEAR_APPLES } from '../../src/modules/addition-garden/garden-model';
+import { BEAR_STOP, deliver, fruitAt, LINKED_BEAR_APPLES, newGarden, pickApple, TREE_STOP } from '../../src/modules/addition-garden/garden-model';
 
 const table = (round: ReturnType<typeof newLinkedPicnic>) =>
   [...LINKED_BEAR_APPLES, ...round.brought].filter(id => isOnPicnicTable(round, id));
 
 describe('One picnic, two stories', () => {
+  test.each([
+    ['d', 'e'], ['d', 'f'], ['d', 'g'], ['e', 'f'], ['e', 'g'], ['f', 'g'],
+  ] as const)('the chosen %s and %s are the only apples that can be added and packed', (first, second) => {
+    const garden = newGarden('linked-picnic');
+    expect(pickApple(garden, second, TREE_STOP)).toBe(true);
+    expect(pickApple(garden, first, TREE_STOP)).toBe(true);
+    expect(deliver(garden, BEAR_STOP)).toBe('ready-to-share');
+    const round = newLinkedPicnic(fruitAt(garden, 'basket'));
+    expect(round.brought).toEqual([first, second]);
+    for (const unpicked of fruitAt(garden, 'tree')) {
+      expect(isOnPicnicTable(round, unpicked)).toBe(false);
+      expect(movePicnicApple(round, unpicked)).toBe(round);
+    }
+    const added = movePicnicApple(movePicnicApple(round, first), second);
+    expect(table(added)).toEqual([...LINKED_BEAR_APPLES, first, second]);
+    const packing = startPackingYourApples(answerLinkedPicnic(added, 5));
+    for (const unpicked of fruitAt(garden, 'tree')) {
+      expect(isOnPicnicTable(packing, unpicked)).toBe(false);
+      expect(movePicnicApple(packing, unpicked)).toBe(packing);
+    }
+    const remaining = movePicnicApple(movePicnicApple(packing, second), first);
+    expect(table(remaining)).toEqual(LINKED_BEAR_APPLES);
+    expect(answerLinkedPicnic(remaining, 3).phase).toBe('complete');
+  });
+
   test.each([['d', 'e'], ['e', 'd']] as const)('brings %s then %s and takes them away from the same table', (first, second) => {
     const initial = newLinkedPicnic(['d', 'e']);
     expect(table(initial)).toEqual(['a', 'b', 'c']);

@@ -208,9 +208,11 @@ test('reduced motion removes gait animation without disabling movement', async (
 
 test('clicking an orchard apple approaches it without the ground stealing the interaction', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 900 });
+  await expect(page.getByRole('button', { name: 'Pick an apple from the tree' })).toBeVisible();
   await page.getByRole('button', { name: 'Pick apple 1', exact: true }).click();
   await expect(page.getByLabel('1 apples in your basket', { exact: true })).toBeVisible({ timeout: 8_000 });
   await expect(page.getByRole('button', { name: 'Pick apple 1', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Pick apple 2', exact: true })).not.toBeFocused();
 });
 
 test('scheduler orders repeated keys, blur, canceled callbacks and route teardown', async ({ page }) => {
