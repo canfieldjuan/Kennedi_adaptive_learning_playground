@@ -257,3 +257,96 @@ test('an interrupted walk cannot open a retired picnic', async ({ page }) => {
   await expect(carried(page)).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'Apples on the table' })).toHaveCount(0);
 });
+
+test('Play again changes Bear’s pile and keeps the two-apple choice', async ({ page }, testInfo) => {
+  await page.goto('/#garden-linked-picnic');
+  const basePile = walk(page).locator('.garden-bear-apples img');
+  const orchard = walk(page).locator('.garden-tree-apple:visible');
+  const table = page.getByRole('group', { name: 'Apples on the table' });
+  const yourBasket = page.getByRole('group', { name: 'Your basket' });
+  const bearsBasket = page.getByRole('group', { name: 'Bear’s basket' });
+  const ids = (scope: typeof table) => scope.getByRole('button').evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.apple));
+  const replay = page.getByRole('button', { name: 'Play again' });
+  const sum = page.locator('[data-sum]');
+  const difference = page.locator('[data-difference]');
+  const answer = (value: number) => page.getByRole('button', { name: `Answer ${value}` });
+
+  async function completeFirstPile(): Promise<void> {
+    await page.getByRole('button', { name: 'Bring your apple 1' }).click();
+    await page.getByRole('button', { name: 'Bring your apple 2' }).click();
+    await answer(5).click();
+    await page.getByRole('button', { name: 'Pack your two apples' }).click();
+    await page.getByRole('button', { name: 'Pack your apple 1' }).click();
+    await page.getByRole('button', { name: 'Pack your apple 2' }).click();
+    await answer(3).click();
+  }
+
+  await expect(basePile).toHaveCount(3);
+  await walkToTree(page);
+  await pickFromBranch(page, 'f');
+  await pickFromBranch(page, 'd');
+  await bringBasketToBear(page);
+  expect(await ids(table)).toEqual(['a', 'b', 'c']);
+  expect(await ids(yourBasket)).toEqual(['d', 'f']);
+  await completeFirstPile();
+  await expect(sum).toHaveText('3 + 2 = 5');
+  await expect(difference).toHaveText('5 − 2 = 3');
+  const retiredReplay = await replay.elementHandle();
+  if (!retiredReplay) throw new Error('Missing first-round replay control');
+  await replay.click();
+
+  await expect(basePile).toHaveCount(2);
+  await expect(walk(page).getByRole('status')).toContainText('Bear has 2 apples. Pick any 2');
+  await expect(orchard).toHaveCount(4);
+  await expect(carried(page)).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 820 });
+  await walkToTree(page);
+  await pickFromBranch(page, 'e');
+  await retiredReplay.evaluate(button => (button as HTMLButtonElement).click());
+  await expect(basePile).toHaveCount(2);
+  await expect(carried(page)).toHaveCount(1);
+  await pickFromBranch(page, 'g');
+  await bringBasketToBear(page);
+  expect(await ids(table)).toEqual(['a', 'b']);
+  expect(await ids(yourBasket)).toEqual(['e', 'g']);
+  // A hidden control must never skip the new round.
+  await expect(replay).toBeHidden();
+  await page.locator('[data-replay]').dispatchEvent('click');
+  await expect(table).toBeVisible();
+  await page.getByRole('button', { name: 'Bring your apple 2' }).click();
+  await page.getByRole('button', { name: 'Bring your apple 1' }).click();
+  expect(await ids(table)).toEqual(['a', 'b', 'e', 'g']);
+  await expect(sum).toHaveText('2 + 2 = ?');
+  await expect(answer(5)).toHaveCount(0);
+  await answer(3).click();
+  await expect(sum).toHaveText('2 + 2 = ?');
+  await answer(4).click();
+  await expect(sum).toHaveText('2 + 2 = 4');
+  await page.getByRole('button', { name: 'Pack your two apples' }).click();
+  await page.getByRole('button', { name: 'Pack your apple 2' }).click();
+  await page.getByRole('button', { name: 'Pack your apple 1' }).click();
+  expect(await ids(table)).toEqual(['a', 'b']);
+  expect(await ids(bearsBasket)).toEqual(['e', 'g']);
+  await expect(difference).toHaveText('4 − 2 = ?');
+  await answer(3).click();
+  await expect(difference).toHaveText('4 − 2 = ?');
+  await answer(2).click();
+  await expect(difference).toHaveText('4 − 2 = 2');
+  await page.screenshot({ path: testInfo.outputPath('bear-two-apple-replay.png'), animations: 'disabled' });
+
+  await replay.click();
+  await expect(basePile).toHaveCount(3);
+  await expect(orchard).toHaveCount(4);
+  await expect(carried(page)).toHaveCount(0);
+  await walkToTree(page);
+  await pickFromBranch(page, 'f');
+  await pickFromBranch(page, 'g');
+  await bringBasketToBear(page);
+  await completeFirstPile();
+  await replay.click();
+  await expect(basePile).toHaveCount(2);
+  await page.getByRole('link', { name: 'Back to math games' }).click();
+  await page.getByRole('link', { name: /One picnic, two stories/ }).click();
+  await expect(basePile).toHaveCount(3);
+  await expect(orchard).toHaveCount(4);
+});

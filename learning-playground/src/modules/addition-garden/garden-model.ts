@@ -12,18 +12,32 @@ export interface GardenState {
   apples: Partial<Record<AppleId, AppleLocation>>;
   cloth: Cloth;
 }
-export const BEAR_APPLES = 2;
+const TWO_BEAR_APPLES = ['a', 'b'] as const;
+export const BEAR_APPLES = TWO_BEAR_APPLES.length;
 export const REQUESTED_APPLES = 3;
-export const LINKED_BEAR_APPLES = ['a', 'b', 'c'] as const;
-const GARDEN_SETUPS = {
-  addition: { orchard: APPLE_IDS, bearCount: BEAR_APPLES, requested: REQUESTED_APPLES },
+const LINKED_ORCHARD = { orchard: LINKED_ORCHARD_APPLES, requested: 2 } as const;
+const LINKED_GARDEN_SETUPS = {
   'linked-picnic': {
-    orchard: LINKED_ORCHARD_APPLES,
-    bearCount: LINKED_BEAR_APPLES.length,
-    requested: 2,
+    ...LINKED_ORCHARD,
+    bearApples: [...TWO_BEAR_APPLES, 'c'],
+    next: 'linked-picnic-small',
+  },
+  'linked-picnic-small': {
+    ...LINKED_ORCHARD,
+    bearApples: TWO_BEAR_APPLES,
+    next: 'linked-picnic',
   },
 } as const;
+export type LinkedGardenMode = keyof typeof LINKED_GARDEN_SETUPS;
+const GARDEN_SETUPS = {
+  addition: { orchard: APPLE_IDS, bearApples: TWO_BEAR_APPLES, requested: REQUESTED_APPLES },
+  ...LINKED_GARDEN_SETUPS,
+} as const;
 type GardenMode = keyof typeof GARDEN_SETUPS;
+
+export function nextLinkedGardenMode(mode: LinkedGardenMode): LinkedGardenMode {
+  return LINKED_GARDEN_SETUPS[mode].next;
+}
 export const START: Point = { x: 510, y: 650 };
 export const TREE_STOP: Point = { x: 360, y: 460 };
 export const BEAR_STOP: Point = { x: 700, y: 530 };
@@ -88,7 +102,7 @@ export function cancelHandoff(state: GardenState): void {
   for (const id of fruitAt(state, 'hand')) state.apples[id] = 'basket';
 }
 export function totalOnTable(state: GardenState): number {
-  return state.setup.bearCount + fruitAt(state, 'table').length;
+  return state.setup.bearApples.length + fruitAt(state, 'table').length;
 }
 export function answer(state: GardenState, value: number): boolean {
   if (state.phase !== 'counting') return false;

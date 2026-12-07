@@ -4,39 +4,66 @@ import {
   picnicTotal, startPackingYourApples,
 } from '../../src/modules/addition-garden/linked-picnic-model';
 
-import { BEAR_STOP, deliver, fruitAt, LINKED_BEAR_APPLES, newGarden, pickApple, TREE_STOP } from '../../src/modules/addition-garden/garden-model';
+import { BEAR_STOP, deliver, fruitAt, newGarden, nextLinkedGardenMode, pickApple, TREE_STOP } from '../../src/modules/addition-garden/garden-model';
 
 const table = (round: ReturnType<typeof newLinkedPicnic>) =>
-  [...LINKED_BEAR_APPLES, ...round.brought].filter(id => isOnPicnicTable(round, id));
+  [...round.delivery.bearApples, ...round.delivery.brought].filter(id => isOnPicnicTable(round, id));
+const firstDelivery = { bearApples: ['a', 'b', 'c'], brought: ['d', 'e'] } as const;
 
 describe('One picnic, two stories', () => {
-  test.each([
-    ['d', 'e'], ['d', 'f'], ['d', 'g'], ['e', 'f'], ['e', 'g'], ['f', 'g'],
-  ] as const)('the chosen %s and %s are the only apples that can be added and packed', (first, second) => {
-    const garden = newGarden('linked-picnic');
-    expect(pickApple(garden, second, TREE_STOP)).toBe(true);
-    expect(pickApple(garden, first, TREE_STOP)).toBe(true);
-    expect(deliver(garden, BEAR_STOP)).toBe('ready-to-share');
-    const round = newLinkedPicnic(fruitAt(garden, 'basket'));
-    expect(round.brought).toEqual([first, second]);
-    for (const unpicked of fruitAt(garden, 'tree')) {
-      expect(isOnPicnicTable(round, unpicked)).toBe(false);
-      expect(movePicnicApple(round, unpicked)).toBe(round);
-    }
-    const added = movePicnicApple(movePicnicApple(round, first), second);
-    expect(table(added)).toEqual([...LINKED_BEAR_APPLES, first, second]);
-    const packing = startPackingYourApples(answerLinkedPicnic(added, 5));
-    for (const unpicked of fruitAt(garden, 'tree')) {
-      expect(isOnPicnicTable(packing, unpicked)).toBe(false);
-      expect(movePicnicApple(packing, unpicked)).toBe(packing);
-    }
-    const remaining = movePicnicApple(movePicnicApple(packing, second), first);
-    expect(table(remaining)).toEqual(LINKED_BEAR_APPLES);
-    expect(answerLinkedPicnic(remaining, 3).phase).toBe('complete');
+  test('replay alternates Bear’s pile while a new garden clears the basket', () => {
+    const first = 'linked-picnic';
+    const replay = nextLinkedGardenMode(first);
+    expect(replay).toBe('linked-picnic-small');
+    expect(nextLinkedGardenMode(replay)).toBe(first);
+    const initial = newGarden(first);
+    expect(pickApple(initial, 'g', TREE_STOP)).toBe(true);
+    const fresh = newGarden(replay);
+    expect(fresh.setup.bearApples).toEqual(['a', 'b']);
+    expect(fresh.setup.requested).toBe(2);
+    expect(fruitAt(fresh, 'tree')).toEqual(['d', 'e', 'f', 'g']);
+    expect(fruitAt(fresh, 'basket')).toEqual([]);
+    expect(fruitAt(initial, 'basket')).toEqual(['g']);
+  });
+
+  describe.each([
+    ['linked-picnic', ['a', 'b', 'c'], 5, 3],
+    ['linked-picnic-small', ['a', 'b'], 4, 2],
+  ] as const)('%s', (mode, bearApples, sum, difference) => {
+    test.each([
+      ['d', 'e'], ['d', 'f'], ['d', 'g'], ['e', 'f'], ['e', 'g'], ['f', 'g'],
+    ] as const)('uses only the chosen %s and %s for both operations', (first, second) => {
+      const garden = newGarden(mode);
+      expect(garden.setup.bearApples).toEqual(bearApples);
+      expect(pickApple(garden, second, TREE_STOP)).toBe(true);
+      expect(pickApple(garden, first, TREE_STOP)).toBe(true);
+      expect(deliver(garden, BEAR_STOP)).toBe('ready-to-share');
+      const round = newLinkedPicnic({ bearApples: garden.setup.bearApples, brought: fruitAt(garden, 'basket') });
+      expect(round.delivery.brought).toEqual([first, second]);
+      expect(table(round)).toEqual(bearApples);
+      const absent = fruitAt(garden, 'tree');
+      if (mode === 'linked-picnic-small') absent.push('c');
+      for (const id of absent) {
+        expect(isOnPicnicTable(round, id)).toBe(false);
+        expect(movePicnicApple(round, id)).toBe(round);
+      }
+      const added = movePicnicApple(movePicnicApple(round, first), second);
+      expect(table(added)).toEqual([...bearApples, first, second]);
+      expect(answerLinkedPicnic(added, sum - 1)).toBe(added);
+      const packing = startPackingYourApples(answerLinkedPicnic(added, sum));
+      for (const id of absent) {
+        expect(isOnPicnicTable(packing, id)).toBe(false);
+        expect(movePicnicApple(packing, id)).toBe(packing);
+      }
+      const remaining = movePicnicApple(movePicnicApple(packing, second), first);
+      expect(table(remaining)).toEqual(bearApples);
+      expect(answerLinkedPicnic(remaining, difference + 1)).toBe(remaining);
+      expect(answerLinkedPicnic(remaining, difference).phase).toBe('complete');
+    });
   });
 
   test.each([['d', 'e'], ['e', 'd']] as const)('brings %s then %s and takes them away from the same table', (first, second) => {
-    const initial = newLinkedPicnic(['d', 'e']);
+    const initial = newLinkedPicnic(firstDelivery);
     expect(table(initial)).toEqual(['a', 'b', 'c']);
     expect(movePicnicApple(initial, 'a')).toBe(initial);
     const four = movePicnicApple(initial, first);
@@ -70,7 +97,7 @@ describe('One picnic, two stories', () => {
   });
 
   test('neither answer can skip a move or succeed with the wrong number', () => {
-    const initial = newLinkedPicnic(['d', 'e']);
+    const initial = newLinkedPicnic(firstDelivery);
     expect(answerLinkedPicnic(initial, 3)).toBe(initial);
     const four = movePicnicApple(initial, 'd');
     expect(answerLinkedPicnic(four, 4)).toBe(four);

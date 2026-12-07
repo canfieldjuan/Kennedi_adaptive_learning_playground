@@ -1,4 +1,5 @@
 import { destroyLinkedPicnic, renderLinkedPicnic } from './LinkedPicnic';
+import type { LinkedPicnicDelivery } from './linked-picnic-model';
 import { HOME_CARD_ICONS } from '../home/home-icons';
 import type { SpeechServiceInterface } from '../../types/runtime';
 import background from '../../../design-source/addition-garden/garden.svg';
@@ -10,8 +11,8 @@ import explorer from '../../../design-source/addition-garden/explorer.svg?raw';
 import table from '../../../design-source/addition-garden/table.svg?raw';
 import {
   BEAR_APPLES, START, TREE_STOP, BEAR_STOP, WALK_SPEED,
-  newGarden, fruitAt, near, pickApple, returnApple, deliver, answer, totalOnTable,
-  beginHandoff, finishHandoff, cancelHandoff, countPicnicApple, pathTo, walk, type Point, type AppleId, type Cloth,
+  newGarden, nextLinkedGardenMode, fruitAt, near, pickApple, returnApple, deliver, answer, totalOnTable,
+  beginHandoff, finishHandoff, cancelHandoff, countPicnicApple, pathTo, walk, type Point, type AppleId, type Cloth, type LinkedGardenMode,
 } from './garden-model';
 import './garden.css';
 
@@ -36,25 +37,30 @@ export function renderMathGardenMenu(parent: HTMLElement, speech: SpeechServiceI
 }
 
 export function renderLinkedPicnicAdventure(parent: HTMLElement, speech: SpeechServiceInterface): void {
-  function startWalk(): void {
+  function startWalk(mode: LinkedGardenMode): void {
     destroyLinkedPicnic();
-    renderGarden(parent, speech, brought => {
-      destroyGarden();
-      renderLinkedPicnic(parent, speech, brought, startWalk);
+    renderGarden(parent, speech, {
+      mode,
+      onDelivery(delivery) {
+        destroyGarden();
+        renderLinkedPicnic(parent, speech, delivery, () => startWalk(nextLinkedGardenMode(mode)));
+      },
     });
   }
-  startWalk();
+  startWalk('linked-picnic');
 }
 
 export function renderGarden(
   parent: HTMLElement,
   speech: SpeechServiceInterface,
-  onDelivery?: (brought: readonly AppleId[]) => void,
+  linked?: { mode: LinkedGardenMode; onDelivery: (delivery: LinkedPicnicDelivery) => void },
 ): void {
   destroyGarden();
-  const mode = onDelivery ? 'linked-picnic' : 'addition';
+  const mode = linked?.mode ?? 'addition';
+  const onDelivery = linked?.onDelivery;
   let state = newGarden(mode);
-  const { bearCount, requested } = state.setup;
+  const { bearApples, requested } = state.setup;
+  const bearCount = bearApples.length;
   let position: Point = START;
   let route: Point[] = [];
   type Intent = { kind: 'pick'; id: AppleId } | { kind: 'choose' | 'return' | 'deliver' | 'give' };
@@ -237,7 +243,7 @@ export function renderGarden(
       if (result === 'bring-fewer') say(`You brought ${n}. Put ${n - requested} back on the tree, then come see Bear.`);
       if (result === 'ready-to-share') {
         if (onDelivery) {
-          onDelivery(brought);
+          onDelivery({ bearApples, brought });
           return;
         }
         facing = 1;
