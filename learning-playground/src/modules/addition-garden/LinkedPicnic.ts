@@ -29,10 +29,11 @@ export function renderLinkedPicnic(
   const { bearApples, brought } = delivery;
   const bearCount = bearApples.length;
   const fruit = [...bearApples, ...brought];
+  const broughtWord = brought.length === 2 ? 'two' : String(brought.length);
   const copy: Record<LinkedPicnic['phase'], { title: string; hint: string }> = {
     bring: { title: `Bring ${brought.length} apples to Bear`, hint: `Bear has ${bearCount}. Tap your gold apples to add them to the table.` },
     'count-total': { title: 'How many apples altogether?', hint: 'Tap the apples to count, then choose a number.' },
-    sum: { title: `Together we have ${fruit.length} apples!`, hint: 'Now Bear wants to pack the two apples you brought.' },
+    sum: { title: `Together we have ${fruit.length} apples!`, hint: `Now Bear wants to pack the ${broughtWord} apples you brought.` },
     pack: { title: `Pack the ${brought.length} apples you brought`, hint: 'Tap your gold apples to put them in Bear’s basket.' },
     'count-left': { title: 'How many apples are left?', hint: 'Tap the apples to count, then choose a number.' },
     complete: { title: `We’re back to Bear’s ${bearCount} apples!`, hint: `You added ${brought.length} apples, then took the same ${brought.length} away.` },
@@ -63,7 +64,7 @@ export function renderLinkedPicnic(
         ${[bearCount, fruit.length - 1, fruit.length].map(value => `<button class="garden-action" type="button" value="${value}" aria-label="Answer ${value}">${value}</button>`).join('')}
       </div>
       <div class="garden-finish-row linked-finish">
-        <button class="garden-action" type="button" data-pack hidden>Pack your two apples</button>
+        <button class="garden-action" type="button" data-pack hidden>Pack your ${broughtWord} apples</button>
         <button class="garden-action" type="button" data-replay hidden>Play again</button>
       </div>
     </section>`;

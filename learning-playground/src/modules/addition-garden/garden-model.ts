@@ -16,6 +16,7 @@ const TWO_BEAR_APPLES = ['a', 'b'] as const;
 export const BEAR_APPLES = TWO_BEAR_APPLES.length;
 export const REQUESTED_APPLES = 3;
 const LINKED_ORCHARD = { orchard: LINKED_ORCHARD_APPLES, requested: 2 } as const;
+const PICNIC_ORDER = { bearApples: TWO_BEAR_APPLES, target: 5 } as const;
 const LINKED_GARDEN_SETUPS = {
   'linked-picnic': {
     ...LINKED_ORCHARD,
@@ -26,6 +27,12 @@ const LINKED_GARDEN_SETUPS = {
     ...LINKED_ORCHARD,
     bearApples: TWO_BEAR_APPLES,
     next: 'linked-picnic',
+  },
+  'picnic-order': {
+    ...LINKED_ORCHARD,
+    ...PICNIC_ORDER,
+    requested: PICNIC_ORDER.target - PICNIC_ORDER.bearApples.length,
+    next: 'picnic-order',
   },
 } as const;
 export type LinkedGardenMode = keyof typeof LINKED_GARDEN_SETUPS;

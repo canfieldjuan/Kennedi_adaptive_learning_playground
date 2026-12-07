@@ -7,7 +7,7 @@ export type LinkedPicnicDelivery = Readonly<{
 
 /** The tabletop transfers only the fruit delivered from the garden. */
 export type LinkedPicnic = Readonly<{ delivery: LinkedPicnicDelivery }> & (
-  | Readonly<{ phase: 'bring' | 'pack'; moved: readonly [] | readonly [AppleId] }>
+  | Readonly<{ phase: 'bring' | 'pack'; moved: readonly AppleId[] }>
   | Readonly<{ phase: 'count-total' | 'sum' | 'count-left' | 'complete' }>
 );
 
@@ -22,8 +22,8 @@ export function isYourApple(round: LinkedPicnic, id: AppleId): boolean {
 export function isOnPicnicTable(round: LinkedPicnic, id: AppleId): boolean {
   if (!isYourApple(round, id)) return round.delivery.bearApples.includes(id);
   switch (round.phase) {
-    case 'bring': return round.moved[0] === id;
-    case 'pack': return round.moved[0] !== id;
+    case 'bring': return round.moved.includes(id);
+    case 'pack': return !round.moved.includes(id);
     case 'count-left':
     case 'complete': return false;
     case 'count-total':
@@ -37,8 +37,9 @@ export function picnicTotal(round: LinkedPicnic): number {
 
 export function movePicnicApple(round: LinkedPicnic, id: AppleId): LinkedPicnic {
   if (round.phase !== 'bring' && round.phase !== 'pack') return round;
-  if (!isYourApple(round, id) || round.moved[0] === id) return round;
-  if (!round.moved.length) return { phase: round.phase, moved: [id], delivery: round.delivery };
+  if (!isYourApple(round, id) || round.moved.includes(id)) return round;
+  const moved = [...round.moved, id];
+  if (moved.length < round.delivery.brought.length) return { phase: round.phase, moved, delivery: round.delivery };
   return { phase: round.phase === 'bring' ? 'count-total' : 'count-left', delivery: round.delivery };
 }
 
