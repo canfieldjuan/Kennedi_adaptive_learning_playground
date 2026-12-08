@@ -8,6 +8,7 @@
 import { renderGarden, destroyGarden, renderLinkedPicnicAdventure, renderMathGardenMenu } from '../modules/addition-garden/GardenScene';
 import { renderBearTakeaway, destroyBearTakeaway } from '../modules/addition-garden/BearTakeaway';
 import { destroyLinkedPicnic } from '../modules/addition-garden/LinkedPicnic';
+import { destroyHungryWorm, renderHungryWorm } from '../modules/hungry-worm/HungryWorm';
 import '../styles/base.css';
 import '../styles/child-ui.css';
 import '../styles/parent-ui.css';
@@ -112,6 +113,7 @@ sessionTimer.start();
 function handleRoute(route: Route): void {
   // Destroy existing views
   destroyGarden();
+  destroyHungryWorm();
   destroyBearTakeaway();
   destroyLinkedPicnic();
   destroyHomeScreen();
@@ -131,6 +133,9 @@ function handleRoute(route: Route): void {
   switch (route.view) {
     case 'home':
       renderHomeScreen(app, speech);
+      break;
+    case 'hungry-worm':
+      renderHungryWorm(app, audio);
       break;
     case 'math':
       renderMathGardenMenu(app, speech);
