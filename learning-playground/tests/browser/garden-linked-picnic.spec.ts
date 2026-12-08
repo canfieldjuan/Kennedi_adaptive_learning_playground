@@ -27,6 +27,7 @@ test('the same two apples move onto the table and back off it', async ({ page },
 
   await expect(walk(page)).toBeVisible({ timeout: 2000 });
   await expect(walk(page).getByRole('status')).toContainText('Pick any 2');
+  await expect(walk(page).locator('.garden-order-pile')).toHaveCount(0);
   const explorer = page.getByTestId('garden-player');
   await expect(explorer).toHaveAttribute('data-x', '510');
   await expect(walk(page).locator('.garden-bear-apples img')).toHaveCount(3);
@@ -349,4 +350,110 @@ test('Play again changes Bear’s pile and keeps the two-apple choice', async ({
   await page.getByRole('link', { name: /One picnic, two stories/ }).click();
   await expect(basePile).toHaveCount(3);
   await expect(orchard).toHaveCount(4);
+});
+
+test('Bear’s picnic order uses the three apples Kennedi works out', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 820 });
+  await page.goto('/#math');
+  const order = page.getByRole('link', { name: /Bear’s picnic order/ });
+  await expect(order).toBeVisible({ timeout: 2000 });
+  await order.click();
+  await expect(page).toHaveURL(/#garden-picnic-order$/);
+  const walk = page.getByRole('region', { name: 'Walk for Bear’s picnic order' });
+  const status = walk.getByRole('status');
+  const orchard = walk.locator('.garden-tree-apple:visible');
+  const carried = walk.locator('.garden-basket-fruit [data-apple]');
+  const basePile = walk.locator('.garden-bear-apples img');
+  const bring = walk.getByRole('button', { name: 'Bring apples to Bear', exact: true });
+  const back = walk.getByRole('link', { name: 'Back to math games' });
+  const table = page.getByRole('group', { name: 'Apples on the table' });
+  const yourBasket = page.getByRole('group', { name: 'Your basket' });
+  const bearsBasket = page.getByRole('group', { name: 'Bear’s basket' });
+  const ids = (scope: typeof table) => scope.getByRole('button').evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.apple));
+  const sum = page.locator('[data-sum]');
+  const difference = page.locator('[data-difference]');
+  const answer = (value: number) => page.getByRole('button', { name: `Answer ${value}` });
+  const pick = async (id: string) => {
+    const control = walk.locator(`.garden-tree-apple[data-apple="${id}"]`);
+    await control.click();
+    await expect(control).toBeHidden();
+  };
+
+  await expect(status).toHaveText('I have 2 apples. I need 5 altogether. How many more should you bring?');
+  await expect(basePile).toHaveCount(2);
+  await expect(orchard).toHaveCount(4);
+  await walk.getByRole('button', { name: 'Walk to the apple tree' }).click();
+  const first = walk.getByRole('button', { name: 'Pick apple 1', exact: true });
+  await expect(first).toBeFocused();
+  await expect(carried).toHaveCount(0);
+  const picturedPile = walk.getByRole('img', { name: '2 of 5 apples on Bear’s table' });
+  await expect(picturedPile).toBeInViewport({ timeout: 2000 });
+  await expect(picturedPile.locator('img')).toHaveCount(2);
+  await page.screenshot({ path: testInfo.outputPath('bears-picnic-order.png'), animations: 'disabled' });
+  await first.press('Enter');
+  await expect(carried).toHaveCount(1);
+  await pick('e');
+  await bring.click();
+  await expect(status).toContainText('Pick 1 more apple');
+  await expect(carried).toHaveCount(2);
+  await expect(picturedPile).toBeInViewport();
+  await expect(table).toHaveCount(0);
+
+  await walk.getByRole('button', { name: 'Walk to the apple tree' }).click();
+  await expect(walk.getByRole('button', { name: 'Pick apple 3', exact: true })).toBeFocused();
+  await pick('f');
+  await pick('g');
+  await bring.click();
+  await expect(status).toContainText('Put 1 back');
+  await expect(carried).toHaveCount(4);
+  await expect(table).toHaveCount(0);
+  const putBack = walk.getByRole('button', { name: 'Put an apple back on the tree' });
+  await putBack.click();
+  await expect(carried).toHaveCount(3);
+  await putBack.click();
+  await expect(carried).toHaveCount(2);
+  await pick('g');
+  await expect(carried).toHaveCount(3);
+  const picked = await carried.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.apple));
+  expect(picked).toEqual(['d', 'e', 'g']);
+  await bring.click();
+
+  await expect(page.getByRole('heading', { name: 'Bring 3 apples to Bear' })).toBeFocused();
+  expect(await ids(table)).toEqual(['a', 'b']);
+  expect(await ids(yourBasket)).toEqual(picked);
+  await page.getByRole('button', { name: 'Bring your apple 3' }).click();
+  await page.getByRole('button', { name: 'Bring your apple 1' }).click();
+  expect(await ids(table)).toEqual(['a', 'b', 'd', 'g']);
+  await expect(sum).toBeHidden();
+  await page.getByRole('button', { name: 'Bring your apple 2' }).click();
+  expect(await ids(table)).toEqual(['a', 'b', 'd', 'e', 'g']);
+  await expect(sum).toHaveText('2 + 3 = ?');
+  await answer(4).click();
+  await expect(sum).toHaveText('2 + 3 = ?');
+  await answer(5).click();
+  await expect(sum).toHaveText('2 + 3 = 5');
+
+  await page.getByRole('button', { name: 'Pack your 3 apples', exact: true }).click();
+  await page.getByRole('button', { name: 'Pack your apple 2' }).click();
+  await page.getByRole('button', { name: 'Pack your apple 3' }).click();
+  expect(await ids(bearsBasket)).toEqual(['e', 'g']);
+  await expect(difference).toBeHidden();
+  await page.getByRole('button', { name: 'Pack your apple 1' }).click();
+  expect(await ids(table)).toEqual(['a', 'b']);
+  expect(await ids(bearsBasket)).toEqual(picked);
+  await expect(difference).toHaveText('5 − 3 = ?');
+  await answer(4).click();
+  await expect(difference).toHaveText('5 − 3 = ?');
+  await answer(2).click();
+  await expect(difference).toHaveText('5 − 3 = 2');
+  await page.screenshot({ path: testInfo.outputPath('bears-picnic-order-complete.png'), animations: 'disabled' });
+
+  await page.getByRole('button', { name: 'Play again' }).click();
+  await expect(basePile).toHaveCount(2);
+  await expect(orchard).toHaveCount(4);
+  await expect(carried).toHaveCount(0);
+  await back.click();
+  await page.goto('/#garden-picnic-order');
+  await expect(status).toContainText('I need 5 altogether');
+  await expect(basePile).toHaveCount(2);
 });

@@ -44,6 +44,9 @@
 .garden-dialogue > img { width: 46px; height: 53px; object-fit: cover; object-position: top; }
 .garden-dialogue p { font-size: 17px; font-weight: 700; line-height: 1.35; }
 .garden-speaker { font-size: 12px; color: #7b8054; font-weight: 800; }
+.garden-order-pile { display: flex; align-items: center; gap: 4px; margin: 3px 0 6px; color: #604627; font-size: 14px; font-weight: 800; }
+.garden-order-pile img { width: 20px; height: 23px; }
+.garden-order-pile span { margin-left: 4px; }
 .garden-dialogue-repeat { pointer-events: auto; width: 44px; min-width: 44px; height: 44px; padding: 10px; color: #79653e; border-radius: 50%; background: #f1e7c8; }
 .garden-tray { min-height: 112px; padding: 16px 32px 10px; display: flex; align-items: center; justify-content: center; gap: 42px; background: #fff6df; border-top: 4px solid #d9c694; z-index: 2100; }
 .garden-basket { width: 190px; flex-shrink: 0; }

@@ -144,6 +144,9 @@ function handleRoute(route: Route): void {
     case 'garden-linked-picnic':
       renderLinkedPicnicAdventure(app, speech);
       break;
+    case 'garden-picnic-order':
+      renderLinkedPicnicAdventure(app, speech, 'picnic-order');
+      break;
     case 'parent': {
       const parentGateSettings = storage.getSettings();
       if (shouldRequireParentGate({
