@@ -322,7 +322,7 @@ Still protected:
 - No `Nature Camera Safari`.
 - No fifth home-screen entry; Cafe replaces Videos in the existing four-slot grid.
 - Activity schema changes are limited to required transfer metadata for existing approved activities.
-- No hidden automatic difficulty changes or routing.
+- Automatic difficulty steps are allowed when a game's contract designs them (owner decision 2026-12-09); no hidden routing outside a game's contract.
 - No coloring or Video Vault difficulty application yet.
 - No rewards, streaks, rankings, or pressure loops.
 

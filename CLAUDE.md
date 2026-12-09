@@ -32,7 +32,7 @@ These are product contracts, not preferences; contract tests in `tests/contract/
 
 - **Safety** (`docs/contracts/safety.contract.md`): child mode never exposes external links, open web/YouTube, ads, chat, uploads, sharing, autoplay chains, infinite scroll, leaderboards, streaks, or random reward loops. Every child activity must set `external_links_allowed: false` and `requires_parent_approval: true`; child content must not contain `http://`/`https://`.
 - **No new game types** — new learning content reuses the existing runtimes (tap-choice, coloring, video vault). Activity schema changes are limited to what approved local activities need.
-- **No automatic difficulty routing** — adaptation is parent-approved only. The child experience never changes without an explicit parent decision recorded locally.
+- **Difficulty** — a game may step up difficulty automatically as its own contract designs it (amended 2026-12-09 by the owner: "I'll be building the game and games as she grows anyway, no need to approve it"). Parent difficulty overrides for tap-choice activities still apply where they exist.
 - **Parent gate** — the `#parent` route is gated behind a local challenge phrase.
 - **No child-facing AI output** — nothing generative appears in child mode without parent approval.
 

@@ -62,12 +62,11 @@ voice settings.
 
 - **D1 (Juan, 2026-12-09):** "Mia pack, made default". Mia is rendered for every
   line in the app and becomes the default voice; Tara, Emma and Dad stay choices.
-- **D2 (needs Juan's acceptance with this contract):** the reached ladder step
-  advances automatically (one kind per finished run) and is remembered locally.
-  The repo's "no automatic difficulty routing" rule is about performance-based
-  difficulty; this ladder adds content kinds on a fixed count and never makes
-  questions harder from her answers. If that reading is wrong, the alternative
-  is a parent-set step in the parent panel, which is its own slice.
+- **D2 (Juan, 2026-12-09):** the ladder advances automatically (one kind per
+  finished run) and is remembered locally; no parent approval. Juan amended the
+  repo rule the same day: "I'll be building the game and games as she grows
+  anyway, no need to approve it". This PR carries that amendment in `CLAUDE.md`
+  and `CURRENT_STATUS_AND_ROADMAP.md`.
 
 ### Correct Fix Must Touch
 
@@ -101,7 +100,7 @@ Delivered as stacked PRs (about 1,000 lines each, tests included):
 
 ### Must Not Change
 
-Other games and modules, curriculum, activity schema and catalog, mastery,
+Apart from the D2 rule amendment above: other games and modules, curriculum, activity schema and catalog, mastery,
 transfer, progress events and storage (beyond the one ladder key), parent gate,
 parent settings other than adding Mia to the voice list, dependencies, existing
 clips of other lines in Tara/Emma/Dad, `storybook/`, `workbook/`, `.github/`,
@@ -117,7 +116,9 @@ LM Studio must be running to render; nothing in the app depends on them.
 
 ## Contract Amendments
 
-None yet.
+- 2026-12-09: D2 decided by Juan; repo difficulty rule amended (see Decisions recorded). Touches
+  `CLAUDE.md` and `learning-playground/CURRENT_STATUS_AND_ROADMAP.md` only; the Art Studio
+  contract's own rule and the historical baseline/roadmap records stay as written.
 
 ## Cold Diff Audit
 
