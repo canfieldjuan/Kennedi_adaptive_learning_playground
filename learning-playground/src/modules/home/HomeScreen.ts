@@ -1,6 +1,6 @@
 /**
  * Home Screen — the child's main landing.
- * Shows exactly 4 large, tappable icons.
+ * Shows four large activity icons and a separate game link.
  * Icon-first. No reading required. Speech on tap.
  */
 
@@ -108,7 +108,13 @@ export function renderHomeScreen(
 
   _container.appendChild(grid);
 
-  // Parent access stays outside the four child activity choices.
+  const worm = document.createElement('a');
+  worm.className = 'home-worm';
+  worm.setAttribute('href', '#hungry-worm');
+  worm.innerHTML = '<span class="home-worm__icon" aria-hidden="true"></span>Hungry Worm';
+  _container.appendChild(worm);
+
+  // Parent access stays outside the child choices.
   const parentGate = document.createElement('button');
   parentGate.className = 'parent-gate-hint';
   parentGate.id = 'parent-gate-trigger';
