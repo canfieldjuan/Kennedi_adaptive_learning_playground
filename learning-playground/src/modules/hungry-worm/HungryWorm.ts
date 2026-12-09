@@ -3,6 +3,7 @@ import type { AudioServiceInterface } from '../../types/runtime';
 import { drawArena } from './worm-art';
 import { advanceArena, startArena, tierFor, tierRules, visibleBody } from './worm-model';
 import type { Point } from './worm-model';
+import { cameraView, easeZoom, screenDirection, turnToward, unitDirection, zoomTarget } from './worm-motion';
 import './hungry-worm.css';
 
 const keyDirection = new Map<string, Point>([
@@ -11,6 +12,8 @@ const keyDirection = new Map<string, Point>([
   ['arrowleft', { x: -1, y: 0 }], ['a', { x: -1, y: 0 }],
   ['arrowright', { x: 1, y: 0 }], ['d', { x: 1, y: 0 }],
 ]);
+
+type PlayPhase = 'ready' | 'playing' | 'paused';
 
 let dispose: (() => void) | undefined;
 
@@ -32,10 +35,11 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
       <div class="worm-arena" role="group" aria-label="Hungry Worm arena" aria-describedby="worm-controls" tabindex="0">
         <canvas aria-hidden="true"></canvas>
         <div class="worm-stick" aria-hidden="true"><span></span></div>
+        <button class="worm-pause" type="button" hidden>Pause</button>
         <div class="worm-boing" role="status"></div>
       </div>
       <footer class="worm-help" id="worm-controls">
-        <span>Arrow keys or drag to steer.</span>
+        <span>Drag, move the mouse, or use arrow keys.</span>
         <span><i class="worm-dot worm-dot--big"></i>Red glow means a bonk.</span>
         <span class="worm-prey-cue" aria-live="polite">Fruit first.</span>
       </footer>
@@ -47,6 +51,7 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const stick = arena.querySelector<HTMLElement>('.worm-stick')!;
+  const pause = arena.querySelector<HTMLButtonElement>('.worm-pause')!;
   const status = arena.querySelector<HTMLElement>('.worm-boing')!;
   const count = game.querySelector<HTMLElement>('.worm-count span')!;
   const cue = game.querySelector<HTMLElement>('.worm-prey-cue')!;
@@ -57,18 +62,27 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
   const { signal } = controller;
   const held = new Set<string>();
   let pointer: { id: number; origin: Point; vector: Point } | undefined;
+  let mouse: Point | undefined;
+  let phase: PlayPhase = 'ready';
   let state = startArena();
-  let size = { width: 1, height: 1 };
+  let size = { width: arena.clientWidth, height: arena.clientHeight };
+  let zoom = zoomTarget(size.width, tierFor(state.growthPoints), motion.matches);
   let previousFrame: number | undefined;
   let frame = 0;
 
-  const observer = new ResizeObserver(() => {
-    size = { width: arena.clientWidth, height: arena.clientHeight };
+  function fitCanvas(): void {
+    const width = arena.clientWidth;
+    const height = arena.clientHeight;
+    if (width !== size.width) zoom *= zoomTarget(width, 1, false) / zoomTarget(size.width, 1, false);
+    size = { width, height };
     const pixelRatio = window.devicePixelRatio;
-    canvas.width = Math.round(size.width * pixelRatio);
-    canvas.height = Math.round(size.height * pixelRatio);
-    ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  });
+    canvas.width = Math.round(width * pixelRatio);
+    canvas.height = Math.round(height * pixelRatio);
+    ctx!.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  }
+
+  fitCanvas();
+  const observer = new ResizeObserver(fitCanvas);
   observer.observe(arena);
 
   function releasePointer(): void {
@@ -76,25 +90,52 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
     stick.classList.remove('worm-stick--held');
   }
 
-  function clearInput(): void {
-    held.clear();
-    releasePointer();
-    previousFrame = undefined;
+  function setPhase(next: PlayPhase): void {
+    phase = next;
+    pause.hidden = phase === 'ready';
+    pause.textContent = phase === 'paused' ? 'Resume' : 'Pause';
+    arena.dataset.phase = phase;
   }
 
+  function pausePlay(): void {
+    held.clear();
+    mouse = undefined;
+    if (pointer && arena.hasPointerCapture(pointer.id)) arena.releasePointerCapture(pointer.id);
+    releasePointer();
+    previousFrame = undefined;
+    if (phase === 'playing') setPhase('paused');
+  }
+
+  pause.addEventListener('click', () => {
+    if (phase === 'playing') {
+      pausePlay();
+    } else if (phase === 'paused') {
+      previousFrame = undefined;
+      setPhase('playing');
+      arena.focus({ preventScroll: true });
+    }
+  }, { signal });
+
   arena.addEventListener('keydown', event => {
+    if (event.target !== arena || phase === 'paused') return;
     const key = event.key.toLowerCase();
     if (keyDirection.has(key)) {
       event.preventDefault();
       held.add(key);
+    } else if (event.key === 'Escape' && phase === 'playing') {
+      pausePlay();
+      pause.focus({ preventScroll: true });
     }
   }, { signal });
   window.addEventListener('keyup', event => held.delete(event.key.toLowerCase()), { signal });
-  window.addEventListener('blur', clearInput, { signal });
-  document.addEventListener('visibilitychange', clearInput, { signal });
+  window.addEventListener('blur', pausePlay, { signal });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pausePlay();
+  }, { signal });
 
   arena.addEventListener('pointerdown', event => {
-    if (pointer || event.button !== 0) return;
+    if (phase === 'paused' || event.target !== canvas || pointer || event.button !== 0 || event.pointerType === 'mouse') return;
+    mouse = undefined;
     arena.focus({ preventScroll: true });
     arena.setPointerCapture(event.pointerId);
     pointer = {
@@ -110,6 +151,11 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
     stick.classList.add('worm-stick--held');
   }, { signal });
   arena.addEventListener('pointermove', event => {
+    if (phase === 'paused') return;
+    if (event.pointerType === 'mouse') {
+      mouse = event.target === canvas ? { x: event.offsetX, y: event.offsetY } : undefined;
+      return;
+    }
     if (pointer?.id !== event.pointerId) return;
     const x = event.clientX - pointer.origin.x;
     const y = event.clientY - pointer.origin.y;
@@ -119,19 +165,37 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
     stick.style.setProperty('--thumb-x', `${x * displayScale}px`);
     stick.style.setProperty('--thumb-y', `${y * displayScale}px`);
   }, { signal });
+  arena.addEventListener('pointerleave', () => { mouse = undefined; }, { signal });
   arena.addEventListener('lostpointercapture', event => {
     if (pointer?.id === event.pointerId) releasePointer();
   }, { signal });
 
+  function steeringTarget(): Point | undefined {
+    if (pointer) return unitDirection(pointer.vector);
+    if (held.size) {
+      return unitDirection(Array.from(held).reduce((sum, key) => {
+        const step = keyDirection.get(key)!;
+        return { x: sum.x + step.x, y: sum.y + step.y };
+      }, { x: 0, y: 0 }));
+    }
+    const head = state.body[0];
+    return mouse ? screenDirection(cameraView(size.width, size.height, head, zoom), mouse, head) : undefined;
+  }
+
   function paint(now: number): void {
-    const input = pointer?.vector ?? Array.from(held).reduce((sum, key) => {
-      const step = keyDirection.get(key)!;
-      return { x: sum.x + step.x, y: sum.y + step.y };
-    }, { x: 0, y: 0 });
     const dt = previousFrame === undefined ? 0 : Math.min((now - previousFrame) / 1000, 0.05);
     previousFrame = now;
     const previous = state;
-    state = advanceArena(state, input, dt);
+    const target = steeringTarget();
+    if (phase === 'ready' && target) {
+      state = { ...state, heading: target };
+      setPhase('playing');
+    }
+    if (phase === 'playing') {
+      const heading = turnToward(state.heading, target, tierFor(state.growthPoints), dt);
+      state = advanceArena(state, heading, dt);
+      zoom = easeZoom(zoom, zoomTarget(size.width, tierFor(state.growthPoints), motion.matches), dt);
+    }
     if (state.touching && !previous.touching && previous.tuckedFor === 0) {
       audio.play('soft_boing');
       status.textContent = 'Boing!';
@@ -156,7 +220,9 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
     arena.dataset.y = String(Math.round(state.body[0].y));
     arena.dataset.snacks = String(state.growthPoints);
     arena.dataset.length = String(visibleBody(state).length);
-    drawArena(ctx!, state, size.width, size.height, meadow, motion.matches);
+    arena.dataset.clock = String(state.clock);
+    arena.dataset.zoom = zoom.toFixed(4);
+    drawArena(ctx!, state, cameraView(size.width, size.height, state.body[0], zoom), meadow, motion.matches);
     frame = requestAnimationFrame(paint);
   }
   dispose = () => {
@@ -164,6 +230,7 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
     controller.abort();
     observer.disconnect();
   };
+  setPhase('ready');
   arena.focus({ preventScroll: true });
   frame = requestAnimationFrame(paint);
 }

@@ -1,5 +1,6 @@
 import { canEatFood, pipSize, rivalPose, rivalRelation, tierFor, tierRules, visibleBody, world } from './worm-model';
 import type { Arena, Point } from './worm-model';
+import type { CameraView } from './worm-motion';
 
 type Style = 'pip' | 'hazard' | 'edible' | 'calm';
 const colors: Record<Style, readonly string[]> = {
@@ -97,13 +98,10 @@ function drawBug(ctx: CanvasRenderingContext2D, bug: Point, edible: boolean): vo
 }
 
 export function drawArena(
-  ctx: CanvasRenderingContext2D, arena: Arena, width: number, height: number,
+  ctx: CanvasRenderingContext2D, arena: Arena, { width, height, zoom, left, top }: CameraView,
   meadow: HTMLImageElement, reducedMotion: boolean,
 ): void {
-  const zoom = Math.min(1.27, Math.max(.86, width / 700));
   const head = arena.body[0];
-  const left = Math.max(0, Math.min(world.width - width / zoom, head.x - width / zoom / 2));
-  const top = Math.max(0, Math.min(world.height - height / zoom, head.y - height / zoom / 2));
   ctx.fillStyle = '#264c42';
   ctx.fillRect(0, 0, width, height);
   ctx.save();

@@ -43,7 +43,7 @@ test('a big worm boings immediately and recovery keeps earned snacks', async ({ 
   await expect(page.locator('html')).toHaveAttribute('data-boing-played', 'true');
 });
 
-test('on a phone a touch drag steers, and releasing it lets Pip stop', async ({ browser }) => {
+test('touch release keeps Pip moving and Pause freezes the arena', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
   const page = await context.newPage();
   const device = await context.newCDPSession(page);
@@ -56,8 +56,17 @@ test('on a phone a touch drag steers, and releasing it lets Pip stop', async ({ 
   await expect.poll(async () => Number(await arena.getAttribute('data-x'))).toBeGreaterThan(800);
   await device.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await expect(arena.locator('.worm-stick--held')).toHaveCount(0);
+  const released = Number(await arena.getAttribute('data-x'));
+  await expect.poll(async () => Number(await arena.getAttribute('data-x'))).toBeGreaterThan(released + 10);
+  await page.getByRole('button', { name: 'Pause' }).tap();
+  await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible();
   const stopped = await arena.getAttribute('data-x');
-  await expect.poll(() => arena.getAttribute('data-x')).toBe(stopped);
+  const clock = await arena.getAttribute('data-clock');
+  await page.waitForTimeout(200);
+  await expect(arena).toHaveAttribute('data-x', stopped!);
+  await expect(arena).toHaveAttribute('data-clock', clock!);
+  await page.getByRole('button', { name: 'Resume' }).tap();
+  await expect.poll(async () => Number(await arena.getAttribute('data-clock'))).toBeGreaterThan(Number(clock));
   await context.close();
 });
 
@@ -98,6 +107,7 @@ test('touch play unlocks bugs and then tiny worms', async ({ browser }) => {
   await expect(page.getByText('Fruit first.')).toBeVisible();
   const bugs = Number(await arena.getAttribute('data-bugs'));
   const worms = Number(await arena.getAttribute('data-tiny-worms'));
+  const tinyZoom = Number(await arena.getAttribute('data-zoom'));
   const box = (await arena.boundingBox())!;
   const x = box.x + 95;
   const y = box.y + box.height - 115;
@@ -109,9 +119,51 @@ test('touch play unlocks bugs and then tiny worms', async ({ browser }) => {
 
   await device.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + 50 }] });
   await expect.poll(async () => Number(await arena.getAttribute('data-bugs'))).toBeLessThan(bugs);
+  await expect(arena).toHaveAttribute('data-tier', 'Small');
+  const smallZoom = Number(await arena.getAttribute('data-zoom'));
+  expect(smallZoom).toBeLessThan(tinyZoom);
   await expect(page.getByText('Tiny worms are snacks now.')).toBeVisible();
   await expect.poll(async () => Number(await arena.getAttribute('data-tiny-worms'))).toBeLessThan(worms);
   await device.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await expect(arena).toHaveAttribute('data-tier', 'Medium');
+  await expect.poll(async () => Number(await arena.getAttribute('data-zoom'))).toBeLessThan(smallZoom - 0.02);
+  await page.getByRole('button', { name: 'Pause' }).tap();
+  await expect(arena).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(arena).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: 'Resume' })).toBeInViewport();
+  const field = (await arena.boundingBox())!;
+  const joystick = (await arena.locator('.worm-stick').boundingBox())!;
+  expect(joystick.x).toBeGreaterThan(field.x);
+  expect(joystick.y + joystick.height).toBeLessThan(field.y + field.height);
   await context.close();
+});
+
+test('mouse starts and steers Pip, and a backgrounded run waits for Resume', async ({ page }) => {
+  await page.goto('/#hungry-worm');
+  const arena = page.getByRole('group', { name: 'Hungry Worm arena' });
+  await expect(arena).toHaveAttribute('data-phase', 'ready');
+  await expect(arena).toHaveAttribute('data-clock', '0');
+  const box = (await arena.boundingBox())!;
+  const initialY = Number(await arena.getAttribute('data-y'));
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.25);
+  await expect(arena).toHaveAttribute('data-phase', 'playing');
+  await expect.poll(async () => Number(await arena.getAttribute('data-y'))).toBeLessThan(initialY - 12);
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(arena).toHaveAttribute('data-phase', 'paused');
+  const clock = await arena.getAttribute('data-clock');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.7);
+  await page.waitForTimeout(160);
+  await expect(arena).toHaveAttribute('data-clock', clock!);
+  await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible();
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await expect.poll(async () => Number(await arena.getAttribute('data-clock'))).toBeGreaterThan(Number(clock));
 });

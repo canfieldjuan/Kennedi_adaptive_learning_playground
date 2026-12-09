@@ -85,8 +85,8 @@
 .worm-arena canvas { width: 100%; height: 100%; display: block; }
 .worm-stick {
   position: absolute;
-  left: var(--stick-x, 64px);
-  top: var(--stick-y, calc(100% - 63px));
+  left: 64px;
+  top: calc(100% - 63px);
   transform: translate(-50%, -50%);
   height: 78px;
   width: 78px;
@@ -96,7 +96,11 @@
   opacity: .72;
   pointer-events: none;
 }
-.worm-stick--held { opacity: 1; }
+.worm-stick--held {
+  left: var(--stick-x);
+  top: var(--stick-y);
+  opacity: 1;
+}
 .worm-stick span {
   display: block;
   position: absolute;
@@ -106,7 +110,10 @@
   height: 31px;
   border-radius: 50%;
   background: #ffe6aa;
-  transform: translate(calc(-50% + var(--thumb-x, 0px)), calc(-50% + var(--thumb-y, 0px)));
+  transform: translate(-50%, -50%);
+}
+.worm-stick--held span {
+  transform: translate(calc(-50% + var(--thumb-x)), calc(-50% + var(--thumb-y)));
 }
 .worm-boing {
   position: absolute;
@@ -148,4 +155,19 @@
   .worm-game h1 { grid-area: auto; font-size: 2rem; }
   .worm-arena { height: calc(100dvh - 100px); min-height: 205px; }
   .worm-help { margin-top: 6px; }
+}
+
+.worm-pause {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  min-width: 72px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #e0ddb49c;
+  border-radius: 9px;
+  color: #fff6db;
+  background: #173b3bef;
+  font-weight: 800;
+  touch-action: manipulation;
 }
