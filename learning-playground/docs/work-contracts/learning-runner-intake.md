@@ -36,13 +36,33 @@ None yet.
 ## Cold Diff Audit
 
 ### Gaps
-Filled in when the diff is complete.
+- change without contract trace: none.
+- contract requirement not delivered: none.
+- protected surface touched: none. Nothing under `learning-playground/src/`,
+  `tests/`, `scripts/`, `package*.json`, `docs/contracts/`, `docs/templates/`,
+  `storybook/`, `workbook/` or `.github/` changed.
 
 ### Change By Change Reconstruction
-Filled in when the diff is complete.
+- `standalone-games/learning-runner/index.html`, `CONTRACT.md`, `probe.js`,
+  `tools/make_voice.py`: new; sha256 of each matches `ce29e09` in the source
+  workspace (checked file by file).
+- `standalone-games/learning-runner/README.md`: new; says what the game is, that
+  it is not wired, how to play and check it, and where it came from.
+- `learning-playground/docs/game-intake/learning-runner-readiness.md`: new
+  intake record: source branch/path/commit, what the game does, contract by
+  contract compatibility table, blockers, strategy, decision `hold_for_redesign`.
+- This file: the change contract (committed first) and this audit.
 
 ### Contract Traceability
-Filled in when the diff is complete.
+- `standalone-games/learning-runner/*`: Correct Fix Must Touch, first item.
+- `docs/game-intake/learning-runner-readiness.md`: Correct Fix Must Touch, second item.
+- `docs/work-contracts/learning-runner-intake.md`: Correct Fix Must Touch, third item.
 
 ### Verification
-Filled in when the diff is complete.
+- `npm ci && npm test` in `learning-playground/`: 67 files, 958 tests passed
+  (includes `check:work-contract`).
+- `node probe.js <dir>` in `standalone-games/learning-runner/`: PASS 17/17
+  (Playwright from a local npx cache).
+- Intake claims checked against the file: one localStorage key (`lr-voice`), no
+  `fetch`/XHR/WebSocket/beacon calls, no `http://` or `https://` in `index.html`.
+- Not run: typecheck/build/viewport suites, because no app file changed; CI runs them.
