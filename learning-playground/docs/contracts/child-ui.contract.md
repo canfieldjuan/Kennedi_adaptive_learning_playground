@@ -13,7 +13,7 @@
 - Compact Home and Repeat utility controls may be 44px minimum.
 - Primary targets must include forgiving hit zones larger than the visible asset.
 - Interactive objects must not be packed tightly together.
-- Accidental miss must never trigger punishment.
+- An accidental tap or missed touch never changes progress or character state.
 
 ## Input priority
 Preferred interaction order:
@@ -35,6 +35,10 @@ Wrong answers must:
 - Not shame the child
 - Not display red X as primary feedback
 - Offer one hint after repeated miss
+
+A clearly signaled in-game obstacle may have a small, reversible consequence.
+Show it on contact and let the player recover through ordinary play right away.
+Use neutral or playful feedback. Earned stars, unlocks and collected items stay safe.
 
 ## Session rules
 - Activities must be short (15-300 seconds).
