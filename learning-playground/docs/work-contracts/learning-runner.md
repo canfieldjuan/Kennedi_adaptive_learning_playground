@@ -127,13 +127,60 @@ LM Studio must be running to render; nothing in the app depends on them.
 ## Cold Diff Audit
 
 ### Gaps
-Filled in per PR.
+
+PR 2 (model):
+- The model is not reachable in the app yet: the screen, input, route and home link
+  are PR 3, and the voice packs are PR 4.
+- `runner-model.ts:119` carries its own `mulberry32`; Number Train keeps a private
+  copy (`round-plan.ts:156`). Moving both to one shared helper would touch Number
+  Train, which this contract keeps out of scope.
+- About 1,150 lines including tests, of which 140 are the line table (data);
+  slightly over the ~1,000-line target per PR.
 
 ### Change By Change Reconstruction
-Filled in per PR.
+
+PR 2 (model), all under `learning-playground/`:
+- `src/modules/learning-runner/runner-lines.ts`: the 126 lines, copied by script
+  from the standalone game's table (commit `ce29e09`), plus a key guard.
+- `src/modules/learning-runner/runner-questions.ts:110` `generateQuestion`: step 0
+  asks pictures only; otherwise 60% the newest kind and the rest earlier kinds
+  (`:118`); no repeat of the previous question (`:122`); wrong choices skip the
+  look-alike colour pairs (`:27`); the right wall never sits in one lane three
+  stops running (`:136`). `:78` lists every line the game can say.
+- `src/modules/learning-runner/runner-ladder.ts`: one stored key (`:8`); reads
+  only a whole decimal step, capped at the last kind, else 0 (`:13`); one kind
+  per finished run (`:26`); saves clamped (`:30`).
+- `src/modules/learning-runner/runner-model.ts`: help timers (`:32`) count only
+  after the prompt ends (`:320`); `choose` (`:202`) works only on a ready, idle
+  wall; a wrong pick dims that wall, takes nothing, and restarts help (`:365`);
+  the fifth right answer starts the celebration and the run finishes after it
+  (`:336`, `:230`); `nextStep` (`:171`) gives the step to store. Running:
+  blocks only from the shapes step and only if they pass her at least 1.5 s
+  before the next stop (`:401`); a stop waits for any block ahead (`:387`); a
+  bump is a 1 s slowdown (`:441`) that takes nothing; stars only in her lane
+  (`:447`).
+- `tests/modules/learning-runner.test.ts`: the tests below.
 
 ### Contract Traceability
-Filled in per PR.
+
+PR 2 covers the model items of "Correct Fix Must Touch": generator, stop state
+machine, help timers, finite run, ladder step, running stars, blocks and the
+no-block-near-a-stop rules, and the line table. Must Not Change holds: the
+diff touches only the new module folder, its test file and this contract.
 
 ### Verification
-Filled in per PR.
+
+PR 2 (model), run from `learning-playground/`:
+- `npx vitest run tests/modules/learning-runner.test.ts`: 23 passed. Covers 500
+  questions per step, the 60 s wait (repeats at 8, 20, 32, 44, 56 s, hint at
+  16 s), the wrong-pick flow with stars above 0, the five-stop finish and ladder,
+  the intro once per run, determinism for a seed, no blocks before shapes, no
+  block during or within 1 s before a stop, a stop waiting on a block, bump
+  cost, and stars only in her lane.
+- Planted bugs: 31 single-rule mutants, each must fail a test, with an
+  unmodified control that passes. First round: 28 caught. The survivors showed
+  test gaps (wrong pick before the prompt ended, so the wait reset was invisible;
+  nothing reached the stop's block guard; no star in another lane), and each got
+  a test. Second round: 31 of 31 caught, control passed.
+- `npm test`: 68 files, 981 tests passed. `npm run typecheck`: clean.
+  `npm run build`: passed; it prints the existing chunk-size warning.
