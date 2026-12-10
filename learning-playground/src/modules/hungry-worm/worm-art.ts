@@ -99,6 +99,20 @@ function drawBug(ctx: CanvasRenderingContext2D, bug: Point, edible: boolean): vo
   ctx.restore();
 }
 
+function pursuitMarker(ctx: CanvasRenderingContext2D, head: Point, radius: number, warning: boolean): void {
+  const y = head.y - radius - 16;
+  circle(ctx, head.x, y + 1, 12, '#243a36');
+  circle(ctx, head.x, y, 10, warning ? '#fff19c' : '#ffb774');
+  ctx.beginPath();
+  ctx.moveTo(head.x, y - 5);
+  ctx.lineTo(head.x, y + 1);
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#673531';
+  ctx.stroke();
+  circle(ctx, head.x, y + 5, 1.35, '#673531');
+}
+
 export function drawArena(
   ctx: CanvasRenderingContext2D, arena: Arena, camera: CameraView,
   meadow: HTMLImageElement, reducedMotion: boolean,
@@ -151,7 +165,17 @@ export function drawArena(
     const relation = rivalRelation(arena, rival);
     const style = relation === 'peer' || relation === 'neutral' ? 'calm' : relation;
     const neck = body[1] ?? { x: body[0].x + 1, y: body[0].y };
-    worm(ctx, body, { x: body[0].x - neck.x, y: body[0].y - neck.y }, style, size);
+    const pursuit = arena.pursuit;
+    const seeking = pursuit.phase !== 'resting' && pursuit.rivalId === rival.id;
+    const facing = seeking && pursuit.phase === 'chasing'
+      ? { x: head.x - body[0].x, y: head.y - body[0].y }
+      : { x: body[0].x - neck.x, y: body[0].y - neck.y };
+    worm(ctx, body, facing, style, size);
+    if (seeking) {
+      ctx.save();
+      pursuitMarker(ctx, body[0], size.head, pursuit.phase === 'warning');
+      ctx.restore();
+    }
   });
   const size = pipSize(arena.growthPoints);
   worm(ctx, visibleBody(arena), arena.heading, 'pip', size);

@@ -1,6 +1,6 @@
 import { meadowTileSize, starterTile, tileAt, tileKey, tileOrigin, viewTiles } from './meadow-geometry';
 import type { MeadowTile, MeadowView, Point } from './meadow-geometry';
-import { advanceArena, startArena, startRival, tierRules } from './worm-model';
+import { advanceArena, pursuitReach, startArena, startRival, tierRules } from './worm-model';
 import type { Arena, Tier } from './worm-model';
 
 type Residents = Pick<Arena, 'berries' | 'bugs' | 'rivals'>;
@@ -13,7 +13,7 @@ export interface Meadow {
 
 const largest = tierRules[5];
 const rivalReach = largest.segments * 15 * largest.size.head / tierRules[3].size.head
-  + 52 * largest.size.head / tierRules[3].size.head + largest.size.head + 32;
+  + 52 * largest.size.head / tierRules[3].size.head + largest.size.head + 32 + pursuitReach;
 
 export function startMeadow(): Meadow {
   return { arena: startArena(), tiles: [starterTile], dormant: new Map() };
