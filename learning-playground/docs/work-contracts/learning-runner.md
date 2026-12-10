@@ -119,6 +119,10 @@ LM Studio must be running to render; nothing in the app depends on them.
 - 2026-12-09: D2 decided by Juan; repo difficulty rule amended (see Decisions recorded). Touches
   `CLAUDE.md` and `learning-playground/CURRENT_STATUS_AND_ROADMAP.md` only; the Art Studio
   contract's own rule and the historical baseline/roadmap records stay as written.
+- 2026-12-09: Juan amended the repo's "no new game types" rule in `CLAUDE.md`: a new game
+  may bring its own runtime when its own work contract defines it, and still meets every
+  safety rule. Lane-scoped non-goals in other contracts (transfer launch, transfer variant
+  pack, activity variant brief, first curriculum graph) cover only their own lanes and stay.
 
 ## Cold Diff Audit
 
