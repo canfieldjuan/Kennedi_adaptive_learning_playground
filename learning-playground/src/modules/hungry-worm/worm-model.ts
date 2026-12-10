@@ -1,5 +1,7 @@
 import { pointInView, starterTile, tileOrigin } from './meadow-geometry';
 import type { MeadowTile, MeadowView, Point } from './meadow-geometry';
+import { biteBoss, bossPose, bossSize, spawnBoss, startRound } from './worm-round';
+import type { Round } from './worm-round';
 export type { Point } from './meadow-geometry';
 type Body = readonly [Point, ...Point[]];
 export type Tier = 1 | 2 | 3 | 4 | 5;
@@ -22,7 +24,7 @@ type Contact = { id: string; relation: Relation };
 type Pursuit =
   | { phase: 'resting'; until: number }
   | { phase: 'warning' | 'chasing'; rivalId: string; until: number };
-type BiteKind = 'tail' | 'head' | 'piece';
+type BiteKind = 'tail' | 'head' | 'piece' | 'boss';
 type Bite = { kind: BiteKind; id: string; point: Point; at: number };
 
 interface TierRule {
@@ -96,6 +98,7 @@ export interface Arena {
   tuckedFor: number;
   bite?: Bite;
   pursuit: Pursuit;
+  round: Round;
 }
 
 export function startArena(): Arena {
@@ -130,6 +133,7 @@ export function startArena(): Arena {
     touching: false,
     tuckedFor: 0,
     pursuit: { phase: 'resting', until: 0 },
+    round: startRound(),
   };
 }
 
@@ -336,6 +340,7 @@ function refillMeadow(
 type Hit =
   | FoodHit
   | WormHit
+  | { kind: 'boss-bite'; time: number; point: Point }
   | { kind: 'peer'; time: number; id: string }
   | { kind: 'hazard' | 'nudge'; time: number };
 
@@ -395,6 +400,16 @@ export function advanceArena(
   const hits: Hit[] = foodHits(foods, tier, head, next, radius);
 
   const recentBite = arena.bite && clock < arena.bite.at + biteSeconds ? arena.bite : undefined;
+  if (arena.round.phase === 'boss') {
+    const pose = bossPose(arena.round, clock);
+    pose.forEach((part, index) => {
+      const edible = index === pose.length - 1;
+      if (edible && recentBite) return;
+      const partRadius = index === 0 ? bossSize.head : bossSize.body;
+      const time = entry(head, next, part, radius + partRadius, !edible);
+      if (time !== undefined) hits.push(edible ? { kind: 'boss-bite', time, point: part } : { kind: 'hazard', time });
+    });
+  }
   for (const { rival, body, relation, size, before, chasing } of rivals) {
     if (relation === 'edible') {
       const bite = recentBite ? undefined : rivalBite(rival, body, head, next, radius);
@@ -422,10 +437,11 @@ export function advanceArena(
   const priority = (hit: Hit) => hit.kind === 'hazard' ? 0 : hit.kind === 'nudge' || hit.kind === 'peer' ? 1 : 2;
   const [hit] = hits.sort((a, b) => a.time - b.time || priority(a) - priority(b));
   // A bite spends the frame's reward, but movement still owes the first blocking contact.
-  const blocker = hit?.kind === 'worm' ? hits.find(candidate => priority(candidate) < 2) : hit;
+  const bitWorm = hit?.kind === 'worm' || hit?.kind === 'boss-bite';
+  const blocker = bitWorm ? hits.find(candidate => priority(candidate) < 2) : hit;
   const touching = blocker?.kind === 'hazard';
   const tuckedFor = touching ? recoverySeconds : Math.max(0, arena.tuckedFor - dt);
-  const ate = hit?.kind === 'berry' || hit?.kind === 'bug' || hit?.kind === 'worm';
+  const ate = hit?.kind === 'berry' || hit?.kind === 'bug' || bitWorm;
   const growthPoints = arena.growthPoints + Number(ate);
   const size = pipSize(growthPoints);
 
@@ -448,6 +464,13 @@ export function advanceArena(
 
   if (hit?.kind === 'berry' || hit?.kind === 'bug') foods = eatFood(foods, hit);
   let bite = recentBite;
+  let round = arena.round;
+  if (hit?.kind === 'boss-bite' && round.phase === 'boss') {
+    bite = { kind: 'boss', id: `round-${round.number}`, point: hit.point, at: clock };
+    round = biteBoss(round, clock);
+  } else if (round.phase === 'countdown' && clock >= round.endsAt) {
+    round = spawnBoss(round, clock, landing, direction);
+  }
   const contacts: Contact[] = [];
   // Pip's accepted pickup is removed before rivals look for their next snack.
   const fed = rivals.flatMap(({ rival, body: pose, before, size: rivalSize, relation }) => {
@@ -484,7 +507,7 @@ export function advanceArena(
   const replenished = refillMeadow(foods, fed, { waiting, serial: arena.refill.serial }, worldView, tiles);
 
   return {
-    body, heading: direction, clock, touching, tuckedFor, growthPoints, contacts, bite,
+    body, heading: direction, clock, touching, tuckedFor, growthPoints, contacts, bite, round,
     pursuit: touching && pursuit.phase !== 'resting' ? restAfterPursuit(clock) : pursuit,
     berries: replenished.foods.berry, bugs: replenished.foods.bug,
     rivals: replenished.rivals, refill: replenished.refill,

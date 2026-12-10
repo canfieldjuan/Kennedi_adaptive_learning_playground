@@ -248,3 +248,77 @@ test('portrait touch catches the warning, pauses it, and steers away from a larg
   await release();
   await context.close();
 });
+
+test('portrait play pauses the boss clock and finishes a round without resetting Pip', async ({ browser }, testInfo) => {
+  test.setTimeout(60_000);
+  const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    const device = await context.newCDPSession(page);
+    await page.clock.install();
+    await page.goto('/#hungry-worm');
+    const arena = page.getByRole('group', { name: 'Hungry Worm arena' });
+    const timer = page.getByRole('timer');
+    await expect(timer).toHaveText('0:45');
+    const box = (await arena.boundingBox())!;
+    const center = { x: box.x + 105, y: box.y + box.height - 108 };
+    const hold = () => device.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [center] });
+    const release = () => device.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const steer = (x: number, y: number) => device.send('Input.dispatchTouchEvent', {
+      type: 'touchMove', touchPoints: [{ x: center.x + x, y: center.y + y }],
+    });
+    const read = () => arena.evaluate(node => {
+      const { round, roundPhase, bossPieces, bossTarget, clock, snacks, x, y } = node.dataset;
+      return { round, roundPhase, bossPieces: Number(bossPieces), bossTarget, clock: Number(clock),
+        snacks: Number(snacks), x: Number(x), y: Number(y) };
+    });
+    await hold();
+    await steer(51, 0);
+    await page.clock.runFor(1500);
+    await release();
+    await page.getByRole('button', { name: 'Pause' }).tap();
+    const paused = await read();
+    const pausedTimer = await timer.textContent();
+    expect(paused.snacks).toBeGreaterThan(0);
+    await page.clock.runFor(5000);
+    expect((await read()).clock).toBe(paused.clock);
+    await expect(timer).toHaveText(pausedTimer!);
+    await page.getByRole('button', { name: 'Resume' }).tap();
+
+    await page.clock.runFor(Math.floor((44.85 - paused.clock) * 1000));
+    const before = await read();
+    expect(before.roundPhase).toBe('countdown');
+    await page.clock.runFor(280);
+    const appeared = await read();
+    expect(appeared.roundPhase).toBe('boss');
+    expect(appeared.bossPieces).toBe(7);
+    expect(appeared.snacks).toBeGreaterThanOrEqual(before.snacks);
+    expect(Math.hypot(appeared.x - before.x, appeared.y - before.y)).toBeLessThan(70);
+    await expect(page.getByText('Nibble the glowing tail.')).toBeVisible();
+    await testInfo.attach('boss-portrait', { body: await page.screenshot(), contentType: 'image/png' });
+
+    await hold();
+    let after = appeared;
+    for (let move = 0; move < 160 && after.bossTarget; move++) {
+      const [targetX, targetY] = after.bossTarget.split(':').map(Number);
+      const dx = targetX - after.x;
+      const dy = targetY - after.y;
+      const length = Math.hypot(dx, dy) || 1;
+      await steer(dx / length * 50, dy / length * 50);
+      await page.clock.runFor(70);
+      after = await read();
+    }
+    await release();
+    expect(after.round).toBe('2');
+    expect(after.roundPhase).toBe('countdown');
+    expect(after.snacks).toBeGreaterThanOrEqual(appeared.snacks + 7);
+    await testInfo.attach('boss-round-receipt', {
+      body: JSON.stringify({ paused, before, appeared, after }),
+      contentType: 'application/json',
+    });
+    await expect(page.getByText('Boss cleared!')).toBeVisible();
+    await expect(timer).toHaveText('0:45');
+  } finally {
+    await context.close();
+  }
+});

@@ -1,6 +1,7 @@
 import meadowUrl from '../../../design-source/hungry-worm/meadow.webp';
 import type { AudioServiceInterface } from '../../types/runtime';
 import { drawArena } from './worm-art';
+import { bossPose, roundSeconds } from './worm-round';
 import { tierFor, tierRules, visibleBody } from './worm-model';
 import type { Point } from './worm-model';
 import { cameraBounds, cameraView, easeZoom, screenDirection, turnToward, unitDirection, zoomTarget } from './worm-motion';
@@ -16,6 +17,10 @@ const keyDirection = new Map<string, Point>([
 ]);
 
 type PlayPhase = 'ready' | 'playing' | 'paused';
+
+function countdownLabel(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
 
 let dispose: (() => void) | undefined;
 
@@ -36,6 +41,10 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
       </header>
       <div class="worm-arena" role="group" aria-label="Hungry Worm arena" aria-describedby="worm-controls" tabindex="0">
         <canvas aria-hidden="true"></canvas>
+        <div class="worm-round">
+          <span class="worm-round-label">Boss in</span>
+          <strong class="worm-round-time" role="timer" aria-label="Time until the boss">${countdownLabel(roundSeconds)}</strong>
+        </div>
         <div class="worm-stick" aria-hidden="true"><span></span></div>
         <button class="worm-pause" type="button" hidden>Pause</button>
         <div class="worm-boing" role="status"></div>
@@ -54,6 +63,8 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
   if (!ctx) return;
   const stick = arena.querySelector<HTMLElement>('.worm-stick')!;
   const pause = arena.querySelector<HTMLButtonElement>('.worm-pause')!;
+  const roundLabel = arena.querySelector<HTMLElement>('.worm-round-label')!;
+  const roundTime = arena.querySelector<HTMLElement>('.worm-round-time')!;
   const status = arena.querySelector<HTMLElement>('.worm-boing')!;
   const count = game.querySelector<HTMLElement>('.worm-count span')!;
   const cue = game.querySelector<HTMLElement>('.worm-prey-cue')!;
@@ -218,10 +229,33 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
       count.textContent = `${tier.name} · ${state.growthPoints} ${countLabel}`;
     }
     const pursuit = state.pursuit;
+    const round = state.round;
+    const countdown = round.phase === 'countdown';
+    const seconds = countdown ? Math.max(0, Math.ceil(round.endsAt - state.clock)) : 0;
+    const label = countdown ? 'Boss in' : 'Boss nearby';
+    if (roundLabel.textContent !== label) roundLabel.textContent = label;
+    roundTime.hidden = !countdown;
+    if (countdown) {
+      const value = countdownLabel(seconds);
+      if (roundTime.textContent !== value) roundTime.textContent = value;
+    }
+    const roundCue = countdown
+      ? round.number > 1 && seconds >= roundSeconds - 1 ? 'Boss cleared!' : tier.cue
+      : round.formation.length === 1 ? 'Last bite!' : 'Nibble the glowing tail.';
     const message = pursuit.phase === 'warning' ? 'Heads up!'
-      : pursuit.phase === 'chasing' ? 'Steer away!' : tier.cue;
+      : pursuit.phase === 'chasing' ? 'Steer away!' : roundCue;
     if (cue.textContent !== message) cue.textContent = message;
     arena.dataset.pursuit = pursuit.phase === 'resting' ? pursuit.phase : `${pursuit.phase}:${pursuit.rivalId}`;
+    arena.dataset.round = String(round.number);
+    arena.dataset.roundPhase = round.phase;
+    if (round.phase === 'boss') {
+      const target = bossPose(round, state.clock)[round.formation.length - 1];
+      arena.dataset.bossTarget = `${Math.round(target.x)}:${Math.round(target.y)}`;
+      arena.dataset.bossPieces = String(round.formation.length);
+    } else {
+      delete arena.dataset.bossTarget;
+      delete arena.dataset.bossPieces;
+    }
     arena.dataset.tier = tier.name;
     arena.dataset.bugSites = state.bugs.map(({ x, y }) => `${x}:${y}`).join(' ');
     arena.dataset.rivals = state.rivals.map(rival => rival.id).join(' ');
