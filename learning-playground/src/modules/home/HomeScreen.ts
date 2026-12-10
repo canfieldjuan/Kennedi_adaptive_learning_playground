@@ -1,6 +1,6 @@
 /**
  * Home Screen — the child's main landing.
- * Shows four large activity icons and a separate game link.
+ * Shows four large activity icons and a row of game links.
  * Icon-first. No reading required. Speech on tap.
  */
 
@@ -108,11 +108,19 @@ export function renderHomeScreen(
 
   _container.appendChild(grid);
 
+  const games = document.createElement('div');
+  games.className = 'home-games';
   const worm = document.createElement('a');
   worm.className = 'home-worm';
   worm.setAttribute('href', '#hungry-worm');
   worm.innerHTML = '<span class="home-worm__icon" aria-hidden="true"></span>Hungry Worm';
-  _container.appendChild(worm);
+  const runner = document.createElement('a');
+  runner.className = 'home-runner';
+  runner.setAttribute('href', '#learning-runner');
+  runner.innerHTML = '<span class="home-runner__icon" aria-hidden="true"></span>Learning Runner';
+  games.appendChild(worm);
+  games.appendChild(runner);
+  _container.appendChild(games);
 
   // Parent access stays outside the child choices.
   const parentGate = document.createElement('button');
