@@ -42,3 +42,16 @@ No gaps in the local implementation. The published preview is available for ongo
 - Built portrait touch capture: Medium, first head bite, 8 snacks, rival body still present, no browser exceptions.
 
 - Protected preview dpl_76MU1wTwqk9yZMFpanndbojKUPGy is ready. Its HTML, JavaScript, and CSS returned HTTP 200, with both assets matching the local build.
+
+## Review Amendment
+
+Both findings trace to commit `6371c1e` in `worm-model.ts`. The accepted bite returns before the single contact collection branch sees the surviving pose. The winner of the swept contacts comparison can keep moving after a worm bite, but the code discards other swept hits before deciding where Pip may land.
+
+- In `advanceArena`, collect continued contact against the surviving swimming pose and keep the original relation only while it overlaps. A removed tail must not hold a relation by itself. Keep one shared overlapping-contact decision for bitten and unbitten swimmers.
+- Keep one reward per step and one ordered list of swept contacts. If the first hit is a worm bite, the next blocking contact still applies in that step. Preserve hazard tie priority, the existing bonk and nudge responses, and the safe full step when nothing blocks it. Food still stops movement at its contact. Resolve a later peer bounce on both sides.
+- Add fail-first regressions for a held edible relation across a growth milestone and subsequent tail bite, and for a normal-size step where a bite precedes a hazard, peer or neutral nudge. Include true separation and an exact tie. Core rules live in the [blueprint](../hungry-worm-blueprint.md#encounters-and-consequences).
+- Keep controls, art, snack totals and cooldown, spawn policy, and boss or pursuit behavior within the existing contract.
+
+### Review Amendment Verification
+
+The fail-first cases reproduced the edible relation dropping to neutral and all three blocker types losing to an earlier bite. The shared contact update now uses the actual surviving pose, and the ordered sweep selects the first blocker after the accepted worm bite while keeping the single reward. Focused model checks passed, including removed-tail-only contact, a peer ahead of a farther hazard, and an exact tie. Eight bounded mutation cases were killed. Checking the identity of every recoiling rival closed the gap found in the first mutation pass.

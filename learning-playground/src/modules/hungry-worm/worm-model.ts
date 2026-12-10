@@ -330,8 +330,10 @@ export function advanceArena(
   }
 
   const priority = (hit: Hit) => hit.kind === 'hazard' ? 0 : hit.kind === 'nudge' || hit.kind === 'peer' ? 1 : 2;
-  const hit = hits.sort((a, b) => a.time - b.time || priority(a) - priority(b))[0];
-  const touching = hit?.kind === 'hazard';
+  const [hit] = hits.sort((a, b) => a.time - b.time || priority(a) - priority(b));
+  // A bite spends the frame's reward, but movement still owes the first blocking contact.
+  const blocker = hit?.kind === 'worm' ? hits.find(candidate => priority(candidate) < 2) : hit;
+  const touching = blocker?.kind === 'hazard';
   const tuckedFor = touching ? recoverySeconds : Math.max(0, arena.tuckedFor - dt);
   const ate = hit?.kind === 'berry' || hit?.kind === 'bug' || hit?.kind === 'worm';
   const growthPoints = arena.growthPoints + Number(ate);
@@ -340,7 +342,7 @@ export function advanceArena(
   let landing = next;
   if (touching) {
     landing = head;
-  } else if (hit?.kind === 'nudge' || hit?.kind === 'peer') {
+  } else if (blocker?.kind === 'nudge' || blocker?.kind === 'peer') {
     landing = { x: head.x - direction.x * 4, y: head.y - direction.y * 4 };
   } else if (hit?.kind === 'berry' || hit?.kind === 'bug') {
     landing = { x: head.x + (next.x - head.x) * hit.time, y: head.y + (next.y - head.y) * hit.time };
@@ -359,17 +361,23 @@ export function advanceArena(
   const contacts: Contact[] = [];
   // Pip's accepted pickup is removed before rivals look for their next snack.
   const fed = rivals.flatMap(({ rival, body: pose, before, size: rivalSize, relation }) => {
-    if (hit?.kind === 'worm' && rival.id === hit.id) {
+    let survivor = rival;
+    let survivingPose = pose;
+    const wasBitten = hit?.kind === 'worm' && rival.id === hit.id;
+    if (wasBitten) {
       bite = { kind: hit.bite, id: rival.id, point: pose[hit.index], at: clock };
       const remaining = bittenRival(rival, pose, hit);
-      return remaining ? [remaining] : [];
+      if (!remaining) return [];
+      survivor = remaining;
+      survivingPose = rivalPose(survivor, clock);
     }
-    if (rival.bodyState.kind === 'stopped') return [rival];
-    if (pose.some((part, index) =>
+    if (survivor.bodyState.kind === 'stopped') return [survivor];
+    if (survivingPose.some((part, index) =>
       distance(body[0], part) <= size.head + (index === 0 ? rivalSize.head : rivalSize.body))) {
-      contacts.push({ id: rival.id, relation });
+      contacts.push({ id: survivor.id, relation });
     }
-    if (hit?.kind === 'peer' && rival.id === hit.id) {
+    if (wasBitten) return [survivor];
+    if (blocker?.kind === 'peer' && rival.id === blocker.id) {
       return [{ ...rival, recoil: { x: rival.recoil.x + direction.x * 9, y: rival.recoil.y + direction.y * 9 } }];
     }
     const pickup = foodHits(foods, rivalTier(rival), before, pose[0], rivalSize.head)

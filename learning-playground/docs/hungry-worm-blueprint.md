@@ -44,7 +44,7 @@ Put all tier thresholds and prey values in one tuning table. They are playtest v
 
 Use shape and expression as well as color. An edible worm looks inviting, neutral worms look calm, and higher-tier worms look distinctly grumpy. The same encounter rule drives the visible cue and contact outcome. If a rival grows during an encounter, its current contact keeps the rule it started with. After separation, the updated cue applies before a new encounter.
 
-Process swept contacts in travel order so fast motion cannot skip a body or claim two rewards for the same prey. A hazard wins an exact tie with an edible contact. Equal-tier side contact should glide or glance without growth loss.
+Process swept contacts in travel order so fast motion cannot skip a body or claim two rewards for the same prey. A hazard wins an exact tie with an edible contact. Equal-tier side contact should glide or glance without growth loss. After a worm bite, any blocking contact farther along that movement still applies in the same step. A swimming rival keeps its current contact relation while Pip overlaps its surviving body.
 
 ## Meadow and camera
 

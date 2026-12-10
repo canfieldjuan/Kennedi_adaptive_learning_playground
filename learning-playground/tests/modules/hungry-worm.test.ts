@@ -139,6 +139,37 @@ describe('Hungry Worm arena', () => {
     expect(finished.rivals.some(candidate => candidate.id === rival.id)).toBe(false);
   });
 
+  test('a tail bite keeps a grown rival edible until Pip actually separates', () => {
+    const rival = startRival('growing-tail', 1, { x: 900, y: 900 }, 0, 3);
+    const pose = rivalPose(rival, 0.05);
+    const tail = pose[pose.length - 1];
+    const base = { ...startArena(), growthPoints: 7, rivals: [rival], berries: [], bugs: [] };
+    const first = advanceArena(place(base, tail.x + 20, tail.y), left, 0.05);
+    expect(first.bite?.kind).toBe('tail');
+    const berry = rivalPose(first.rivals[0], 0.1)[0];
+    const grown = advanceArena({ ...first, berries: [berry] }, still, 0.05);
+    expect(rivalTier(grown.rivals[0])).toBe(2);
+    expect(rivalRelation(grown, grown.rivals[0])).toBe('edible');
+    const grownPose = rivalPose(grown.rivals[0], 0.25);
+    const grownTail = grownPose[grownPose.length - 1];
+    const second = advanceArena(place(grown, grownTail.x + 10, grownTail.y), still, 0.15);
+    expect(second.bite?.kind).toBe('tail');
+    expect(rivalRelation(second, second.rivals[0])).toBe('edible');
+    const apart = advanceArena(place(second, 600, 600), still, 0.05);
+    expect(rivalRelation(apart, apart.rivals[0])).toBe('neutral');
+  });
+
+  test('overlap with only the removed tail does not hold a relation', () => {
+    const rival = startRival('tail-end', 2, { x: 900, y: 900 }, 0);
+    const pose = rivalPose(rival, 0.05);
+    const tail = pose[pose.length - 1];
+    const base = { ...startArena(), growthPoints: 7, rivals: [rival], berries: [], bugs: [],
+      contacts: [{ id: rival.id, relation: 'edible' as const }] };
+    const after = advanceArena(place(base, tail.x + 36, tail.y), still, 0.05);
+    expect(after.bite?.kind).toBe('tail');
+    expect(rivalRelation(after, after.rivals[0])).toBe('neutral');
+  });
+
   test('Pip can pass through an edible swimmer’s middle without biting either end', () => {
     const base = startArena();
     const rival = base.rivals[0];
@@ -361,6 +392,46 @@ describe('Hungry Worm arena', () => {
     expect(foodFirst.touching).toBe(false);
     expect(foodFirst.growthPoints).toBe(1);
     expect(foodFirst.body[0].x).toBeLessThan(head.x - pipSize(0).head - tierRules[3].size.head);
+  });
+
+  test.each([
+    { name: 'hazard', tier: 4, x: 1060 },
+    { name: 'peer', tier: 3, x: 1053 },
+    { name: 'neutral nudge', tier: 2, x: 1048 },
+    { name: 'peer before a farther hazard', tier: 3, x: 1053 },
+  ] as const)('a bite keeps the reward and still respects a later $name', ({ name, tier, x }) => {
+    const head = { x: 1000, y: 1000 };
+    const piece = { x: 1020, y: head.y };
+    const prey = { ...startRival('piece', 1, piece, 0),
+      bodyState: { kind: 'stopped', pieces: [piece] } as const };
+    const obstacle = startRival('obstacle', tier, { x, y: head.y }, -0.05 * 0.78);
+    const rivals = [prey, obstacle];
+    if (name === 'peer before a farther hazard') {
+      rivals.push(startRival('farther-hazard', 4, { x: 1061, y: head.y }, -0.05 * 0.78));
+    }
+    const before = place({ ...startArena(), growthPoints: 7, rivals, berries: [], bugs: [] }, head.x, head.y);
+    const after = advanceArena(before, right, 0.05);
+    expect(after.bite).toMatchObject({ id: prey.id, kind: 'piece' });
+    expect(after.growthPoints).toBe(8);
+    expect(after.rivals.some(rival => rival.id === prey.id)).toBe(false);
+    expect(after.touching).toBe(name === 'hazard');
+    expect(after.body[0].x).toBe(name === 'hazard' ? 1000 : 996);
+    expect(after.rivals.find(rival => rival.id === obstacle.id)?.recoil.x).toBe(tier === 3 ? 9 : 0);
+    const recoiled = after.rivals.filter(rival => rival.recoil.x !== 0 || rival.recoil.y !== 0);
+    expect(recoiled.map(rival => rival.id)).toEqual(tier === 3 ? [obstacle.id] : []);
+  });
+
+  test('a hazard tied with a worm piece wins before the bite', () => {
+    const piece = { x: 1039, y: 1000 };
+    const prey = { ...startRival('piece', 1, piece, 0),
+      bodyState: { kind: 'stopped', pieces: [piece] } as const };
+    const hazard = startRival('hazard', 4, { x: 1060, y: 1000 }, -0.05 * 0.78);
+    const before = place({ ...startArena(), growthPoints: 7, rivals: [prey, hazard], berries: [], bugs: [] },
+      1000, 1000);
+    const after = advanceArena(before, right, 0.05);
+    expect(after.touching).toBe(true);
+    expect(after.bite).toBeUndefined();
+    expect(after.growthPoints).toBe(7);
   });
 
   test('an unlock holds the previous relation until a real separation', () => {
