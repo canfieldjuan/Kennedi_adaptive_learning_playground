@@ -216,8 +216,12 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
     if (state.growthPoints !== previous.growthPoints) {
       const countLabel = state.growthPoints === 1 ? 'snack' : 'snacks';
       count.textContent = `${tier.name} · ${state.growthPoints} ${countLabel}`;
-      if (tierFor(previous.growthPoints) !== tierFor(state.growthPoints)) cue.textContent = tier.cue;
     }
+    const pursuit = state.pursuit;
+    const message = pursuit.phase === 'warning' ? 'Heads up!'
+      : pursuit.phase === 'chasing' ? 'Steer away!' : tier.cue;
+    if (cue.textContent !== message) cue.textContent = message;
+    arena.dataset.pursuit = pursuit.phase === 'resting' ? pursuit.phase : `${pursuit.phase}:${pursuit.rivalId}`;
     arena.dataset.tier = tier.name;
     arena.dataset.bugSites = state.bugs.map(({ x, y }) => `${x}:${y}`).join(' ');
     arena.dataset.rivals = state.rivals.map(rival => rival.id).join(' ');

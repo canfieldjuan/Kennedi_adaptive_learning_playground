@@ -207,3 +207,44 @@ test('touch steering takes Pip from Tiny through Giant and past the former meado
   await expect.poll(async () => Number(await arena.getAttribute('data-snacks'))).toBeGreaterThanOrEqual(19);
   await context.close();
 });
+
+test('portrait touch catches the warning, pauses it, and steers away from a larger worm', async ({ browser }, testInfo) => {
+  const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+  const page = await context.newPage();
+  const device = await context.newCDPSession(page);
+  await page.goto('/#hungry-worm');
+  const arena = page.getByRole('group', { name: 'Hungry Worm arena' });
+  const box = (await arena.boundingBox())!;
+  const center = { x: box.x + 104, y: box.y + box.height - 105 };
+  const hold = () => device.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [center] });
+  const release = () => device.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  const steer = (x: number, y: number) => device.send('Input.dispatchTouchEvent', {
+    type: 'touchMove', touchPoints: [{ x: center.x + x, y: center.y + y }],
+  });
+  await hold();
+  await steer(-53, 0);
+  await expect(arena).toHaveAttribute('data-pursuit', 'warning:west-large');
+  await expect(page.getByText('Heads up!')).toBeVisible();
+  await release();
+  await page.getByRole('button', { name: 'Pause' }).tap();
+  const frozen = (await arena.getAttribute('data-clock'))!;
+  await page.waitForTimeout(200);
+  await expect(arena).toHaveAttribute('data-clock', frozen);
+  await expect(arena).toHaveAttribute('data-pursuit', 'warning:west-large');
+  await testInfo.attach('pursuit-warning', { body: await page.screenshot(), contentType: 'image/png' });
+  await page.getByRole('button', { name: 'Resume' }).tap();
+  await hold();
+  await steer(-53, 0);
+  await expect(arena).toHaveAttribute('data-pursuit', 'chasing:west-large');
+  await expect(page.getByText('Steer away!')).toBeVisible();
+  const earned = Number(await arena.getAttribute('data-snacks'));
+  const before = Number(await arena.getAttribute('data-y'));
+  // Head into open ground to the southwest of the two rivals.
+  await steer(-48, 48);
+  await expect.poll(async () => Number(await arena.getAttribute('data-y'))).toBeGreaterThan(before + 65);
+  await expect(arena).toHaveAttribute('data-pursuit', 'resting');
+  await expect(page.getByRole('status')).toBeEmpty();
+  expect(Number(await arena.getAttribute('data-snacks'))).toBeGreaterThanOrEqual(earned);
+  await release();
+  await context.close();
+});

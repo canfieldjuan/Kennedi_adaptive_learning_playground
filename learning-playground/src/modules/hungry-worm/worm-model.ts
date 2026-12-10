@@ -12,12 +12,16 @@ export type Rival = {
   phase: number;
   patrolScale: number;
   recoil: Point;
+  pursuitOffset?: Point;
   bodyState: { kind: 'swimming'; missingTail: number } | { kind: 'stopped'; pieces: Body };
 };
 type Resource = Food | 'rival';
 type Refill = { waiting: Record<Resource, number>; serial: number };
 
 type Contact = { id: string; relation: Relation };
+type Pursuit =
+  | { phase: 'resting'; until: number }
+  | { phase: 'warning' | 'chasing'; rivalId: string; until: number };
 type BiteKind = 'tail' | 'head' | 'piece';
 type Bite = { kind: BiteKind; id: string; point: Point; at: number };
 
@@ -43,6 +47,15 @@ export const foodRadius: Record<Food, number> = { berry: 6, bug: 11 };
 export const recoverySeconds = 0.8;
 export const biteSeconds = 0.18;
 const pipSpeed = 168.3;
+const pursuitRules = {
+  warningSeconds: 0.65,
+  chaseSeconds: 0.9,
+  restSeconds: 9,
+  noticeDistance: 165,
+  escapeDistance: 195,
+  speed: 76,
+};
+export const pursuitReach = 160;
 const start = { x: 740, y: 520 };
 const meadowBerries = 85;
 const refillKinds = ['berry', 'bug', 'rival'] as const;
@@ -82,6 +95,7 @@ export interface Arena {
   touching: boolean;
   tuckedFor: number;
   bite?: Bite;
+  pursuit: Pursuit;
 }
 
 export function startArena(): Arena {
@@ -107,6 +121,7 @@ export function startArena(): Arena {
       startRival('7', 2, { x: 590, y: 581 }, 4.2, 2),
       startRival('8', 4, { x: 1270, y: 815 }, 3.4),
       startRival('9', 5, { x: 1215, y: 305 }, 5.1),
+      startRival('west-large', 4, { x: 480, y: 370 }, 0.8),
     ],
     contacts: [],
     refill: { waiting: { berry: 0, bug: 0, rival: 0 }, serial: 10 },
@@ -114,6 +129,7 @@ export function startArena(): Arena {
     clock: 0,
     touching: false,
     tuckedFor: 0,
+    pursuit: { phase: 'resting', until: 0 },
   };
 }
 
@@ -150,12 +166,18 @@ export function rivalRelation(arena: Arena, rival: Rival): Relation {
   return tierRules[tier].prey.includes(otherTier) ? 'edible' : 'neutral';
 }
 
-function rivalHead(rival: Rival, clock: number): Point {
+function patrolHead(rival: Rival, clock: number): Point {
   const angle = clock * 0.78 + rival.phase;
   return {
     x: rival.origin.x + Math.sin(angle) * 52 * rival.patrolScale + rival.recoil.x,
     y: rival.origin.y + Math.sin(angle * 1.4) * 32 * rival.patrolScale + rival.recoil.y,
   };
+}
+
+function rivalHead(rival: Rival, clock: number): Point {
+  const head = patrolHead(rival, clock);
+  const offset = rival.pursuitOffset;
+  return offset ? { x: head.x + offset.x, y: head.y + offset.y } : head;
 }
 
 export function rivalPose(rival: Rival, clock: number): Body {
@@ -175,6 +197,71 @@ export function visibleBody(arena: Arena): readonly Point[] {
 }
 
 const distance = (from: Point, to: Point) => Math.hypot(from.x - to.x, from.y - to.y);
+
+function restAfterPursuit(clock: number): Pursuit {
+  return { phase: 'resting', until: clock + pursuitRules.restSeconds };
+}
+
+function advancePursuit(
+  arena: Arena, clock: number, moving: boolean, view: MeadowView, playerRadius: number,
+): Pursuit {
+  const { pursuit } = arena;
+  const head = arena.body[0];
+  const playerTier = tierFor(arena.growthPoints);
+  const eligible = (rival: Rival) => {
+    const tier = rivalTier(rival);
+    return tier >= 4 && tier > playerTier && rivalRelation(arena, rival) === 'hazard';
+  };
+
+  if (pursuit.phase !== 'resting') {
+    const rival = arena.rivals.find(candidate => candidate.id === pursuit.rivalId);
+    if (!rival || !eligible(rival) || distance(head, rivalHead(rival, arena.clock)) > pursuitRules.escapeDistance) {
+      return restAfterPursuit(clock);
+    }
+    if (clock < pursuit.until) return pursuit;
+    return pursuit.phase === 'warning'
+      ? { phase: 'chasing', rivalId: rival.id, until: clock + pursuitRules.chaseSeconds }
+      : restAfterPursuit(clock);
+  }
+
+  if (clock < pursuit.until || !moving || arena.tuckedFor > 0) return pursuit;
+  let closest: Rival | undefined;
+  let closestGap = pursuitRules.noticeDistance;
+  for (const rival of arena.rivals) {
+    if (!eligible(rival)) continue;
+    const position = rivalHead(rival, arena.clock);
+    const otherRadius = tierRules[rivalTier(rival)].size.head;
+    const gap = distance(head, position);
+    if (gap < playerRadius + otherRadius + 18 || gap > closestGap ||
+        !pointInView(position, view, -(otherRadius + 25))) continue;
+    closest = rival;
+    closestGap = gap;
+  }
+  return closest
+    ? { phase: 'warning', rivalId: closest.id, until: clock + pursuitRules.warningSeconds }
+    : pursuit;
+}
+
+function advanceRival(rival: Rival, before: Point, target: Point, clock: number, dt: number, chasing: boolean): Rival {
+  const { recoil, pursuitOffset } = rival;
+  const decay = Math.exp(-5 * dt);
+  const advancing = Math.hypot(recoil.x, recoil.y) > 0.1
+    ? { ...rival, recoil: { x: recoil.x * decay, y: recoil.y * decay } }
+    : rival;
+  if (!chasing) {
+    if (!pursuitOffset) return advancing;
+    const ease = Math.exp(-1.45 * dt);
+    return { ...advancing, pursuitOffset: { x: pursuitOffset.x * ease, y: pursuitOffset.y * ease } };
+  }
+
+  const remaining = distance(before, target);
+  const step = remaining > 0 ? Math.min(1, pursuitRules.speed * dt / remaining) : 0;
+  const patrol = patrolHead(advancing, clock);
+  const x = before.x + (target.x - before.x) * step - patrol.x;
+  const y = before.y + (target.y - before.y) * step - patrol.y;
+  const cap = Math.max(1, Math.hypot(x, y) / pursuitReach);
+  return { ...advancing, pursuitOffset: { x: x / cap, y: y / cap } };
+}
 
 // First fraction of the frame where the moving head enters a contact circle.
 function entry(from: Point, to: Point, target: Point, radius: number, needsApproach: boolean): number | undefined {
@@ -293,14 +380,14 @@ export function advanceArena(
   const tier = tierFor(arena.growthPoints);
   const radius = pipSize(arena.growthPoints).head;
   const next = { x: head.x + direction.x * stride, y: head.y + direction.y * stride };
+  const worldView = view ?? { left: head.x - 160, right: head.x + 160, top: head.y - 160, bottom: head.y + 160 };
+  const pursuit = advancePursuit(arena, clock, stride > 0, worldView, radius);
   const rivals = arena.rivals.map(rival => {
-    const recoil = rival.recoil;
-    const decay = Math.exp(-5 * dt);
-    const advancing = Math.hypot(recoil.x, recoil.y) > 0.1
-      ? { ...rival, recoil: { x: recoil.x * decay, y: recoil.y * decay } }
-      : rival;
+    const before = rivalHead(rival, arena.clock);
+    const chasing = pursuit.phase === 'chasing' && pursuit.rivalId === rival.id;
+    const advancing = advanceRival(rival, before, head, clock, dt, chasing);
     return {
-      rival: advancing, body: rivalPose(advancing, clock), before: rivalHead(rival, arena.clock),
+      rival: advancing, body: rivalPose(advancing, clock), before, chasing,
       relation: rivalRelation(arena, rival), size: tierRules[rivalTier(rival)].size,
     };
   });
@@ -308,13 +395,16 @@ export function advanceArena(
   const hits: Hit[] = foodHits(foods, tier, head, next, radius);
 
   const recentBite = arena.bite && clock < arena.bite.at + biteSeconds ? arena.bite : undefined;
-  for (const { rival, body, relation, size } of rivals) {
+  for (const { rival, body, relation, size, before, chasing } of rivals) {
     if (relation === 'edible') {
       const bite = recentBite ? undefined : rivalBite(rival, body, head, next, radius);
       if (bite) hits.push(bite);
     } else if (relation === 'hazard') {
       body.forEach((part, index) => {
-        const time = entry(head, next, part, radius + (index === 0 ? size.head : size.body), true);
+        const movingHead = chasing && index === 0;
+        const target = movingHead ? before : part;
+        const end = movingHead ? { x: next.x + before.x - part.x, y: next.y + before.y - part.y } : next;
+        const time = entry(head, end, target, radius + (index === 0 ? size.head : size.body), true);
         if (time !== undefined) hits.push({ kind: 'hazard', time });
       });
     } else {
@@ -391,11 +481,11 @@ export function advanceArena(
     bug: arena.refill.waiting.bug + arena.bugs.length - foods.bug.length,
     rival: arena.refill.waiting.rival + arena.rivals.length - fed.length,
   };
-  const worldView = view ?? { left: head.x - 160, right: head.x + 160, top: head.y - 160, bottom: head.y + 160 };
   const replenished = refillMeadow(foods, fed, { waiting, serial: arena.refill.serial }, worldView, tiles);
 
   return {
     body, heading: direction, clock, touching, tuckedFor, growthPoints, contacts, bite,
+    pursuit: touching && pursuit.phase !== 'resting' ? restAfterPursuit(clock) : pursuit,
     berries: replenished.foods.berry, bugs: replenished.foods.bug,
     rivals: replenished.rivals, refill: replenished.refill,
   };
