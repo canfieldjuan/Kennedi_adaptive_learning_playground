@@ -9,6 +9,7 @@ export type Route =
   | { view: 'parent' }
   | { view: 'story-stage' }
   | { view: 'math' }
+  | { view: 'hungry-worm' }
   | { view: 'garden' }
   | { view: 'garden-takeaway' }
   | { view: 'garden-linked-picnic' }
@@ -26,6 +27,8 @@ export function parseRoute(): Route {
   const hash = window.location.hash.replace('#', '') || 'home';
 
   if (hash === 'math' || hash === 'garden' || hash === 'garden-takeaway' || hash === 'garden-linked-picnic' || hash === 'garden-picnic-order') return { view: hash };
+
+  if (hash === 'hungry-worm') return { view: hash };
 
   if (hash === 'parent') {
     return { view: 'parent' };
@@ -51,6 +54,7 @@ export function navigate(route: Route): void {
     case 'home':
       window.location.hash = '#home';
       break;
+    case 'hungry-worm':
     case 'math':
     case 'garden':
     case 'garden-takeaway':
