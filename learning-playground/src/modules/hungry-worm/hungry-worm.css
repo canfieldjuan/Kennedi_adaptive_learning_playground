@@ -83,6 +83,25 @@
   user-select: none;
 }
 .worm-arena canvas { width: 100%; height: 100%; display: block; }
+.worm-round {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .48rem .7rem;
+  border: 1px solid #80b29c66;
+  border-radius: 6px;
+  background: #173b39ee;
+  color: #fff6db;
+  font: 800 clamp(.78rem, 2.1vw, 1rem)/1.2 'Nunito', system-ui, sans-serif;
+  pointer-events: none;
+}
+.worm-round-time {
+  color: #ffe4a6;
+  font-variant-numeric: tabular-nums;
+}
 .worm-stick {
   position: absolute;
   left: 64px;
