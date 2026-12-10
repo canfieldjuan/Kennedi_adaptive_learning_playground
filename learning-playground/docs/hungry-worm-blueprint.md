@@ -1,12 +1,12 @@
 # Hungry Worm gameplay blueprint
 
-Revision 1 · Design for the next playable slices
+Revision 2 · Tablet playtest follow-ups
 
 ## What Kennedi does
 
 Help Pip grow into a giant by steering through a colorful meadow and finding food. At first, she can eat fruit and glowing dots. As Pip grows thicker and longer, bugs and then smaller worms become food. A worm she steered around earlier can become a snack later.
 
-The current [arena preview contract](work-contracts/hungry-worm.md) records the playable starting point. It already has the scrolling meadow, the touch joystick and keyboard steering, the slower pace from the tablet playtest, visible growth, and a recoverable bonk. The blueprint defines the next behavior to build. Motion after release, tiered prey, rivals that grow, and growth-based camera zoom are design targets.
+The [arena preview contract](work-contracts/hungry-worm.md) records the starting point. The tablet previews added continuous steering, pause, camera zoom, and the five-tier [Full Meadow](work-contracts/hungry-worm-full-meadow.md). Kennedi's playtest sets the follow-up goals below.
 
 ## Steering and body
 
@@ -33,11 +33,12 @@ Put all tier thresholds and prey values in one tuning table. They are playtest v
 
 | Pip’s head contacts | What Kennedi sees | What the game does |
 | --- | --- | --- |
-| Edible fruit, bug, or worm | A quick nibble and visible growth | Remove that prey once and grant its growth points once |
+| Edible fruit or bug | A quick nibble and visible growth | Remove the item once and grant its growth points once |
+| Edible worm, tail first | The target keeps moving as Pip bites pieces off its tail | Remove one segment per bite until the target is gone |
+| Edible worm, head first | The first bite stops the target and its remaining body stays visible | Let Pip eat the remaining segments in place |
 | A higher-tier worm’s head or body | A red halo and grumpy face before contact, then a short bonk and soft boing | Tuck one tail segment temporarily and leave steering available |
 | An equal-tier worm head-on | A gentle bounce | Separate the heads without shrinking either worm |
 | A lower-tier worm Pip hasn’t unlocked | A neutral cue and a gentle nudge | Keep both worms in play |
-| The edge of the meadow | Pip follows the bank or holds at the edge | Keep Pip visible and let the player turn away |
 
 **No punishment, yes consequences.** A bonk tucks one segment at most. Pip stretches back out after less than a second clear of contact, through ordinary play. It preserves growth points, tier and already collected food. Sound follows the Playground setting. The cue also works with sound off or reduced motion. A single encounter gives one reaction. Continuous overlap and repeated bonks never stack a shrink.
 
@@ -47,13 +48,19 @@ Process swept contacts in travel order so fast motion cannot skip a body or clai
 
 ## Meadow and camera
 
-Use a roomy bounded meadow. Moving rivals take leisurely paths and graze on food, using the same tier thresholds as Pip. Replace prey and add rivals outside the current view. Use a varied mix of feeders and hazards, with enough early food around the start for Kennedi to learn steering before she meets a big worm.
+Let the meadow continue as Pip explores. New neighboring areas should come into view seamlessly, including when Pip crosses the limits of the current preview. Moving rivals graze on food and use the same tier thresholds as Pip. Keep a rival's identity as Pip outgrows it, so the worm she saw earlier can become edible. Replenish food and rivals outside the current view, and give Kennedi space around the start to learn steering.
 
-The camera follows Pip and eases outward as Pip grows, keeping the body legible while revealing more of the meadow. Steering and collisions stay in world coordinates. Avoid screen shake and sudden zoom changes. Under reduced motion, keep the follow view stable at the current tier framing and use a gentle change between tiers.
+The camera follows Pip and eases outward as her size increases, including after she reaches Giant. Keep her head legible and leave enough visible ground ahead to steer and turn. Steering and collisions stay in world coordinates. Avoid screen shake and sudden zoom changes. Under reduced motion, keep the follow view stable at the current tier framing and use a gentle change between tiers.
 
 Keep the arena on one screen. Give the child one action, steering. A small growth cue can announce a new tier. Keep Home and Pause easy to find. The visual direction is colorful original worms on a textured meadow, with room around each encounter. The game stays ad-free and single-player. Shops, currencies, usernames, leaderboards, unlock tracks and saved progression sit outside this blueprint. All growth is within the current run.
 
-## Build slices
+## Round countdown and bosses
+
+The countdown runs during active play. When it reaches zero, a boss appears in the current meadow. Pip keeps her size, growth, and position. Kennedi can continue to explore and grow until she chooses to take on the boss. Beating the boss starts the next round's countdown in the same world.
+
+Introduce larger rivals and keep active pursuit occasional and brief. The existing recoverable bonk rule applies. Test the timing and strength of pursuers on the tablet before increasing either. Tune the countdown length with the first boss preview.
+
+## Initial build slices
 
 | Slice | Playable result | What must be observable before moving on |
 | --- | --- | --- |
@@ -61,4 +68,13 @@ Keep the arena on one screen. Give the child one action, steering. A small growt
 | 2 · Steering and camera | Add continuous forward steering and smooth growth zoom through the first three tiers. | Kennedi can start, steer, pause and steer away after a bonk. The head and nearby hazards remain readable in portrait and landscape. Check mouse, touch and keyboard, including release, pause, resume and a backgrounded tab. |
 | 3 · Full meadow | Add Large and Giant, growing rivals, and replenishing food. | Reach Giant through normal play. A rival's changed tier updates its cue, eligible prey remains available, and equal-tier head-on contact releases both worms without taking growth. |
 
-Start with Slice 1 when authorized. Each slice gets its own work contract and a fresh tablet preview for the player-facing check. Record the playable outcome and any tunings that were needed before changing later slices.
+## Playtest follow-ups
+
+| Slice | Playable result | What must be observable before moving on |
+| --- | --- | --- |
+| Open Meadow | Expand past the preview's walls and frame larger Pip across the developing meadow. | Kennedi can steer past a former edge in any direction. At Giant and beyond, the view still shows Pip's head, food, and room to turn. Crossing an area seam preserves growth and local rival identity. |
+| Visible bites | Eligible rivals are eaten in pieces from the tail or head. | A tail-bitten rival keeps moving while it gets shorter. A head-bitten rival stops immediately and its body remains available to eat. Each bite is visible, and the final piece removes the rival. |
+| Bigger rivals and gentle pursuit | Larger rivals are present and sometimes give a short chase. | Kennedi can spot a pursuer, steer clear, and recover after a bonk with her growth intact. |
+| Boss rounds | The countdown brings out the first boss and then repeats after a win. | At zero, the current world and Pip's growth carry into the boss encounter. After a win, the next countdown starts in that same world. |
+
+Each slice gets its own work contract and a fresh tablet preview for the player-facing check. Record the result before changing later slices.

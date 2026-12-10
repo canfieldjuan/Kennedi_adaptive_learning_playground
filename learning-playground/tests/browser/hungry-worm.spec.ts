@@ -97,7 +97,7 @@ test('eating snacks increases the painted width and length of Pip', async ({ pag
   await expect.poll(paintedWidth).toBeGreaterThan(initialWidth + 3);
 });
 
-test('touch play unlocks bugs and then tiny worms', async ({ browser }) => {
+test('touch play unlocks bugs, then bites a tiny worm in pieces', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
   const page = await context.newPage();
   const device = await context.newCDPSession(page);
@@ -105,8 +105,10 @@ test('touch play unlocks bugs and then tiny worms', async ({ browser }) => {
   const arena = page.getByRole('group', { name: 'Hungry Worm arena' });
   await expect(page.getByText('Tiny · 0 snacks')).toBeVisible();
   await expect(page.getByText('Fruit first.')).toBeVisible();
-  const bugs = Number(await arena.getAttribute('data-bugs'));
-  const worms = Number(await arena.getAttribute('data-tiny-worms'));
+  const firstBug = /(?:^| )919:568(?: |$)/;
+  const tinyRival = /(?:^| )4(?: |$)/;
+  await expect(arena).toHaveAttribute('data-bug-sites', firstBug);
+  await expect(arena).toHaveAttribute('data-rivals', tinyRival);
   const tinyZoom = Number(await arena.getAttribute('data-zoom'));
   const box = (await arena.boundingBox())!;
   const x = box.x + 95;
@@ -115,15 +117,16 @@ test('touch play unlocks bugs and then tiny worms', async ({ browser }) => {
   await device.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 51, y }] });
   await page.waitForFunction(() => Number(document.querySelector<HTMLElement>('.worm-arena')?.dataset.x) >= 914);
   await expect(page.getByText('Bugs are snacks now.')).toBeVisible();
-  await expect(arena).toHaveAttribute('data-bugs', String(bugs));
+  await expect(arena).toHaveAttribute('data-bug-sites', firstBug);
 
   await device.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + 50 }] });
-  await expect.poll(async () => Number(await arena.getAttribute('data-bugs'))).toBeLessThan(bugs);
+  await expect(arena).not.toHaveAttribute('data-bug-sites', firstBug);
   await expect(arena).toHaveAttribute('data-tier', 'Small');
   const smallZoom = Number(await arena.getAttribute('data-zoom'));
   expect(smallZoom).toBeLessThan(tinyZoom);
   await expect(page.getByText('Tiny worms are snacks now.')).toBeVisible();
-  await expect.poll(async () => Number(await arena.getAttribute('data-tiny-worms'))).toBeLessThan(worms);
+  await expect(arena).toHaveAttribute('data-bite', /^(head|tail):4$/);
+  await expect(arena).toHaveAttribute('data-rivals', tinyRival);
   await device.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await expect(arena).toHaveAttribute('data-tier', 'Medium');
   await expect.poll(async () => Number(await arena.getAttribute('data-zoom'))).toBeLessThan(smallZoom - 0.02);
@@ -166,4 +169,41 @@ test('mouse starts and steers Pip, and a backgrounded run waits for Resume', asy
   await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible();
   await page.getByRole('button', { name: 'Resume' }).click();
   await expect.poll(async () => Number(await arena.getAttribute('data-clock'))).toBeGreaterThan(Number(clock));
+});
+
+test('touch steering takes Pip from Tiny through Giant and past the former meadow edge', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+  const page = await context.newPage();
+  const device = await context.newCDPSession(page);
+  await page.goto('/#home');
+  await page.getByRole('link', { name: 'Hungry Worm' }).click();
+  const arena = page.getByRole('group', { name: 'Hungry Worm arena' });
+  await expect(arena).toHaveAttribute('data-tier', 'Tiny');
+  const box = (await arena.boundingBox())!;
+  const center = { x: box.x + 100, y: box.y + box.height - 110 };
+  await device.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [center] });
+  const steer = (x: number, y: number) => device.send('Input.dispatchTouchEvent', {
+    type: 'touchMove', touchPoints: [{ x: center.x + x, y: center.y + y }],
+  });
+  await steer(51, 0);
+  await page.waitForFunction(() => Number(document.querySelector<HTMLElement>('.worm-arena')?.dataset.x) >= 914);
+  await steer(0, 52);
+  await expect(arena).toHaveAttribute('data-tier', 'Medium');
+  const mediumZoom = Number(await arena.getAttribute('data-zoom'));
+  await page.waitForFunction(() => Number(document.querySelector<HTMLElement>('.worm-arena')?.dataset.y) >= 950);
+  await steer(-51, 0);
+  await expect(page.getByText('Small worms are snacks now, too.')).toBeVisible();
+  await expect(page.getByText('You’re a Giant! Keep exploring.')).toBeVisible({ timeout: 7500 });
+  await page.waitForFunction(zoom => Number(document.querySelector<HTMLElement>('.worm-arena')?.dataset.zoom) < zoom - 0.05, mediumZoom);
+  const earned = Number(await arena.getAttribute('data-snacks'));
+  await steer(0, 52);
+  await page.waitForFunction(() => Number(document.querySelector<HTMLElement>('.worm-arena')?.dataset.y) > 1105);
+  await expect(arena).toHaveAttribute('data-meadow-tile', /:1$/);
+  await expect.poll(async () => Number(await arena.getAttribute('data-snacks'))).toBeGreaterThanOrEqual(earned);
+  await device.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.getByRole('button', { name: 'Pause' }).tap();
+  await expect(arena).toHaveAttribute('data-tier', 'Giant');
+  await expect(arena).toHaveAttribute('data-phase', 'paused');
+  await expect.poll(async () => Number(await arena.getAttribute('data-snacks'))).toBeGreaterThanOrEqual(19);
+  await context.close();
 });
