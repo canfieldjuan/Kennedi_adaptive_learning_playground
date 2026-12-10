@@ -154,6 +154,24 @@ PR 3 (screen and wiring):
 - About 1,200 lines, of which 578 are the drawing code ported from the standalone
   game; over the ~1,000-line target per PR.
 
+PR 3 review fixes (Codex, two P2 findings on the first push):
+- Enter on a focused Home link jumped instead of going home: the keyboard
+  handler exempted only buttons. Now any focused link or button keeps Enter
+  and Space (`LearningRunner.ts:240`).
+- On a landscape phone (844x390) the stacked Go button covered the lower right
+  corner of the right wall, so a tap there answered with the middle wall. The
+  old control cap (`h - 3R - 30`) was smaller than the space the stacked Go
+  button takes, and the minimum wall height then pushed the walls further
+  down. The fix is in the layout (`runner-art.ts:74`, `:77`): walls always end
+  10px above the highest control. Go moves beside Right when stacking it would
+  leave the walls under 30% of the height. The Find card shrinks to fit
+  between the star panel and Home (`:58`, `:60`, down to 240px) before
+  dropping below them; without that, a 568x320 screen left no room for walls.
+- The four tested sizes keep the same wall positions as before the fix.
+- The layout is checked for every size from 320px up, with the long side at
+  least 568px and up to a 2.4:1 aspect ratio. Below that (e.g. a 320x480 phone),
+  the walls can become too small.
+
 ### Change By Change Reconstruction
 
 PR 2 (model), all under `learning-playground/`:
@@ -247,3 +265,17 @@ PR 3 (screen and wiring), run from `learning-playground/`:
   built files.
 - Screenshots checked by eye: phone and desktop stops, the tablet hint glow, the
   finish screen, and the phone home screen.
+
+PR 3 review fixes, run from `learning-playground/`:
+- `npx vitest run tests/modules/learning-runner-layout.test.ts`: 3 passed. The
+  sweep covers more than 2,000 screen sizes: no wall is covered by a control, Home or the
+  card, walls and controls stay on screen, walls are at least 72px tall and
+  controls at least 80px. Landscape phones put Go beside Right; portrait phones,
+  tablets and desktops keep it above Right.
+- `npx playwright test tests/browser/learning-runner.spec.ts`: 11 passed. Adds
+  the 844x390 landscape phone to the sizes, checks that each wall's middle and
+  four corners take the tap at every size (`:94`), and presses Enter on the
+  in-game and finish-screen Home links (`:188`).
+- Planted bugs, one at a time: Enter exempt only on buttons, Go always stacked,
+  no control cap, the old wall formula, a card that never shrinks. All 5 were
+  caught; the control passed both suites.

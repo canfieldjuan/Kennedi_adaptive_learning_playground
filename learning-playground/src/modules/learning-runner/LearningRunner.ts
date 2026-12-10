@@ -237,8 +237,9 @@ export function renderLearningRunner(
   window.addEventListener('keydown', (event) => {
     const action = KEYS[event.code];
     if (!action) return;
-    const target = event.target as HTMLElement | null;
-    if (target && target.tagName === 'BUTTON' && (event.code === 'Space' || event.code === 'Enter')) return;
+    // Enter and Space keep their own meaning on a focused link or button.
+    const target = event.target instanceof Element ? event.target : null;
+    if ((event.code === 'Space' || event.code === 'Enter') && target?.closest('a[href], button')) return;
     event.preventDefault();
     if (!event.repeat) act(action);
   }, { signal });

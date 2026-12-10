@@ -52,27 +52,36 @@ export function computeLayout(w: number, h: number): RunnerLayout {
   const buttonR = Math.max(42, Math.min(56, Math.min(w, h) * 0.065));
   const panelW = narrow ? 120 : 170;
   const zNear = D / ((h + 30 - horizon) / (ground - horizon)) - D;
-  const cardW = narrow ? Math.min(w - 24, 300) : Math.min(w * 0.3, 340);
+  // The Find card sits in the top row between the star panel and Home. When
+  // its full width does not fit there, it shrinks (down to 240px) before
+  // dropping below them, so short landscape screens keep room for the walls.
+  const roomBeside = Math.min(w - 2 * (12 + panelW + 8), w - 2 * (12 + 80 + 8));
+  const fullW = narrow ? Math.min(w - 24, 300) : Math.min(w * 0.3, 340);
+  const cardW = fullW > roomBeside && roomBeside >= 240 ? roomBeside : fullW;
   const cardH = narrow ? 96 : 110;
-  const fits = (w - cardW) / 2 >= 12 + panelW + 8 && (w + cardW) / 2 <= w - 12 - 80 - 8;
+  const fits = cardW <= roomBeside;
   const card = { x: (w - cardW) / 2, y: fits ? 12 : 106, w: cardW, h: cardH };
   const top = card.y + card.h + 14;
   const u = laneW * 0.3;
-  let bottom = Math.min(ground - u * 3.0 + u * 0.6, h - 3 * buttonR - 30);
-  bottom = Math.max(bottom, top + h * 0.32);
+  // Controls sit in the bottom corners. Go stacks above Right, unless that
+  // would leave the walls under 30% of the height (short landscape phones):
+  // then Go joins the bottom row, left of Right.
+  const m = 14;
+  const d = buttonR * 2;
+  const left = { x: m, y: h - m - d, w: d, h: d };
+  const right = { x: w - m - d, y: h - m - d, w: d, h: d };
+  const stackedGo = { x: w - m - d, y: h - m - 2 * d - 12, w: d, h: d };
+  const go = stackedGo.y - 10 - top >= h * 0.3 ? stackedGo : { x: right.x - d - 12, y: right.y, w: d, h: d };
+  // Walls reach the perspective line (at least 32% of the height) but always
+  // stop 10px above the highest control, so no control covers a wall.
+  const bottom = Math.min(Math.max(ground - u * 2.4, top + h * 0.32), go.y - 10);
   const wallH = bottom - top;
   const gap = Math.max(8, w * 0.012);
   const wallW = Math.max(w * 0.28, Math.min(w * 0.31, (w - 4 * gap) / 3, wallH * 1.25));
   const walls = [0, 1, 2].map((i) => ({ x: w / 2 + (i - 1) * (wallW + gap) - wallW / 2, y: top, w: wallW, h: wallH })) as RunnerLayout['walls'];
-  const m = 14;
-  const d = buttonR * 2;
   return {
     w, h, narrow, horizon, ground, laneW, zNear, buttonR, panelW, card, walls,
-    buttons: {
-      left: { x: m, y: h - m - d, w: d, h: d },
-      right: { x: w - m - d, y: h - m - d, w: d, h: d },
-      go: { x: w - m - d, y: h - m - 2 * d - 12, w: d, h: d },
-    },
+    buttons: { left, right, go },
     home: { x: w - 12 - 80, y: 12, w: 80, h: 80 },
   };
 }

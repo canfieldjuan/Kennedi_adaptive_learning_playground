@@ -4,6 +4,7 @@ type Debug = { advance(seconds: number): void; model(): { t: number } };
 
 const SIZES = [
   { name: 'phone', width: 390, height: 844, touch: true },
+  { name: 'phone landscape', width: 844, height: 390, touch: true },
   { name: 'tablet portrait', width: 768, height: 1024, touch: true },
   { name: 'tablet landscape', width: 1024, height: 768, touch: true },
   { name: 'desktop', width: 1280, height: 720, touch: false },
@@ -26,6 +27,27 @@ async function toReadyStop(page: Page): Promise<void> {
     await page.waitForTimeout(20);
   }
   await expect(game).toHaveAttribute('data-stop', 'ready');
+}
+
+/** Index of the wall that takes a tap at (x, y), or -1 when something else does. */
+async function wallAt(page: Page, x: number, y: number): Promise<number> {
+  return page.evaluate(([px, py]) => {
+    const wall = document.elementFromPoint(px, py)?.closest('.runner-wall');
+    return wall ? [...document.querySelectorAll('.runner-wall')].indexOf(wall) : -1;
+  }, [x, y]);
+}
+
+async function finishRun(page: Page): Promise<void> {
+  const game = page.getByRole('main', { name: 'Learning Runner' });
+  for (let n = 1; n <= 5; n += 1) {
+    await toReadyStop(page);
+    const { right } = await wallIndexes(page);
+    await page.locator('.runner-wall').nth(right).click();
+    await expect(game).toHaveAttribute('data-right', String(n));
+    await advance(page, 1.5);
+  }
+  await advance(page, 6);
+  await expect(game).toHaveAttribute('data-phase', 'finished');
 }
 
 async function wallIndexes(page: Page): Promise<{ right: number; wrong: number }> {
@@ -68,6 +90,13 @@ for (const size of SIZES) {
       const box = (await page.getByRole('button', { name, exact: true }).boundingBox())!;
       expect(box.width).toBeGreaterThanOrEqual(80);
       expect(box.height).toBeGreaterThanOrEqual(80);
+    }
+    // Nothing covers a wall: its middle and all four corners take the tap.
+    for (let i = 0; i < 3; i += 1) {
+      const box = (await walls.nth(i).boundingBox())!;
+      for (const [fx, fy] of [[0.5, 0.5], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]]) {
+        expect(await wallAt(page, box.x + box.width * fx, box.y + box.height * fy), `wall ${i} at ${fx},${fy}`).toBe(i);
+      }
     }
 
     const { right, wrong } = await wallIndexes(page);
@@ -125,15 +154,7 @@ test('five right answers finish the run, store the next step, and Run again uses
   await page.reload();
   const game = page.getByRole('main', { name: 'Learning Runner' });
   await expect(game).toHaveAttribute('data-step', '0');
-  for (let n = 1; n <= 5; n += 1) {
-    await toReadyStop(page);
-    const { right } = await wallIndexes(page);
-    await page.locator('.runner-wall').nth(right).click();
-    await expect(game).toHaveAttribute('data-right', String(n));
-    await advance(page, 1.5);
-  }
-  await advance(page, 6);
-  await expect(game).toHaveAttribute('data-phase', 'finished');
+  await finishRun(page);
   await expect(page.getByRole('button', { name: 'Run again' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Home' }).last()).toBeVisible();
   expect(await page.evaluate(() => window.localStorage.getItem('learning-runner.ladder-step'))).toBe('1');
@@ -162,4 +183,21 @@ test('a hidden tab pauses the run', async ({ page }) => {
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await expect.poll(clock).toBeGreaterThan(before + 0.2);
+});
+
+test('Enter on a focused Home link goes home, during the run and on the finish screen', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/?seed=9#learning-runner');
+  await page.locator('a.runner-home').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('link', { name: 'Hungry Worm' })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Learning Runner' })).toHaveCount(0);
+
+  await page.goto('/?seed=5#learning-runner');
+  await finishRun(page);
+  await page.locator('a.runner-finish__home').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('link', { name: 'Hungry Worm' })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Learning Runner' })).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
