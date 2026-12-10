@@ -1,5 +1,7 @@
-import { canEatFood, pipSize, rivalPose, rivalRelation, tierFor, tierRules, visibleBody, world } from './worm-model';
+import { biteSeconds, canEatFood, pipSize, rivalPose, rivalRelation, rivalTier, tierFor, tierRules, visibleBody } from './worm-model';
 import type { Arena, Point } from './worm-model';
+import { meadowTileSize, pointInView, tileOrigin, viewTiles } from './meadow-geometry';
+import { cameraBounds } from './worm-motion';
 import type { CameraView } from './worm-motion';
 
 type Style = 'pip' | 'hazard' | 'edible' | 'calm';
@@ -98,9 +100,11 @@ function drawBug(ctx: CanvasRenderingContext2D, bug: Point, edible: boolean): vo
 }
 
 export function drawArena(
-  ctx: CanvasRenderingContext2D, arena: Arena, { width, height, zoom, left, top }: CameraView,
+  ctx: CanvasRenderingContext2D, arena: Arena, camera: CameraView,
   meadow: HTMLImageElement, reducedMotion: boolean,
 ): void {
+  const { width, height, zoom, left, top } = camera;
+  const view = cameraBounds(camera);
   const head = arena.body[0];
   ctx.fillStyle = '#264c42';
   ctx.fillRect(0, 0, width, height);
@@ -109,26 +113,45 @@ export function drawArena(
   ctx.translate(-left, -top);
 
   if (meadow.complete && meadow.naturalWidth) {
-    ctx.drawImage(meadow, 0, 0, world.width, world.height);
+    const { width: tileWidth, height: tileHeight } = meadowTileSize;
+    for (const tile of viewTiles(view)) {
+      const { x, y } = tileOrigin(tile);
+      const mirrorX = tile.column % 2 !== 0;
+      const mirrorY = tile.row % 2 !== 0;
+      ctx.save();
+      ctx.translate(x + (mirrorX ? tileWidth : 0), y + (mirrorY ? tileHeight : 0));
+      ctx.scale(mirrorX ? -1 : 1, mirrorY ? -1 : 1);
+      ctx.drawImage(meadow, 0, 0, tileWidth, tileHeight);
+      ctx.restore();
+    }
   }
   ctx.fillStyle = '#133b43a6';
-  ctx.fillRect(0, 0, world.width, world.height);
-  ctx.strokeStyle = '#eae0aa66';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(3, 3, world.width - 6, world.height - 6);
-  arena.berries.forEach(({ x, y }, index) => {
+  ctx.fillRect(left, top, width / zoom, height / zoom);
+  arena.berries.forEach((berry, index) => {
+    if (!pointInView(berry, view, 10)) return;
+    const { x, y } = berry;
     const radius = index % 5 === 0 ? 5.5 : 4.4;
     circle(ctx, x, y + 1, radius + 1.8, '#16302c99');
     circle(ctx, x, y, radius, index % 3 === 0 ? '#ffdd79' : '#fa98c3');
     circle(ctx, x - 1.2, y - 1.5, radius * .38, '#fff0d6');
   });
   const bugsAreFood = canEatFood(tierFor(arena.growthPoints), 'bug');
-  arena.bugs.forEach(bug => drawBug(ctx, bug, bugsAreFood));
+  arena.bugs.forEach(bug => { if (pointInView(bug, view, 20)) drawBug(ctx, bug, bugsAreFood); });
   arena.rivals.forEach(rival => {
     const body = rivalPose(rival, arena.clock);
+    const size = tierRules[rivalTier(rival)].size;
+    if (!body.some(part => pointInView(part, view, size.head + 15))) return;
+    if (rival.bodyState.kind === 'stopped') {
+      body.forEach(({ x, y }) => {
+        circle(ctx, x, y, size.body + 3, '#97ba59');
+        segment(ctx, x, y, size.body, colors.edible[1]);
+      });
+      return;
+    }
     const relation = rivalRelation(arena, rival);
     const style = relation === 'peer' || relation === 'neutral' ? 'calm' : relation;
-    worm(ctx, body, { x: body[0].x - body[1].x, y: body[0].y - body[1].y }, style, tierRules[rival.tier].size);
+    const neck = body[1] ?? { x: body[0].x + 1, y: body[0].y };
+    worm(ctx, body, { x: body[0].x - neck.x, y: body[0].y - neck.y }, style, size);
   });
   const size = pipSize(arena.growthPoints);
   worm(ctx, visibleBody(arena), arena.heading, 'pip', size);
@@ -138,6 +161,23 @@ export function drawArena(
     ctx.strokeStyle = '#fff2a9';
     ctx.lineWidth = 2.6;
     ctx.stroke();
+  }
+  if (arena.bite) {
+    const { point, at } = arena.bite;
+    const progress = (arena.clock - at) / biteSeconds;
+    const radius = reducedMotion ? 14 : 10 + progress * 14;
+    ctx.save();
+    ctx.globalAlpha = reducedMotion ? 1 : 1 - progress;
+    ctx.strokeStyle = '#ffed9d';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let index = 0; index < 5; index++) {
+      const angle = index * Math.PI * 2 / 5;
+      circle(ctx, point.x + Math.cos(angle) * radius, point.y + Math.sin(angle) * radius, 2.5, '#fff6cc');
+    }
+    ctx.restore();
   }
   ctx.restore();
 }

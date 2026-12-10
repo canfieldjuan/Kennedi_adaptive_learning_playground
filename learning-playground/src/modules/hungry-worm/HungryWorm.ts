@@ -1,9 +1,11 @@
 import meadowUrl from '../../../design-source/hungry-worm/meadow.webp';
 import type { AudioServiceInterface } from '../../types/runtime';
 import { drawArena } from './worm-art';
-import { advanceArena, startArena, tierFor, tierRules, visibleBody } from './worm-model';
+import { tierFor, tierRules, visibleBody } from './worm-model';
 import type { Point } from './worm-model';
-import { cameraView, easeZoom, screenDirection, turnToward, unitDirection, zoomTarget } from './worm-motion';
+import { cameraBounds, cameraView, easeZoom, screenDirection, turnToward, unitDirection, zoomTarget } from './worm-motion';
+import { tileAt, tileKey } from './meadow-geometry';
+import { advanceMeadow, startMeadow } from './worm-meadow';
 import './hungry-worm.css';
 
 const keyDirection = new Map<string, Point>([
@@ -64,16 +66,16 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
   let pointer: { id: number; origin: Point; vector: Point } | undefined;
   let mouse: Point | undefined;
   let phase: PlayPhase = 'ready';
-  let state = startArena();
+  let meadowState = startMeadow();
   let size = { width: arena.clientWidth, height: arena.clientHeight };
-  let zoom = zoomTarget(size.width, tierFor(state.growthPoints), motion.matches);
+  let zoom = zoomTarget(size.width, meadowState.arena.growthPoints, motion.matches);
   let previousFrame: number | undefined;
   let frame = 0;
 
   function fitCanvas(): void {
     const width = arena.clientWidth;
     const height = arena.clientHeight;
-    if (width !== size.width) zoom *= zoomTarget(width, 1, false) / zoomTarget(size.width, 1, false);
+    if (width !== size.width) zoom *= zoomTarget(width, 0, false) / zoomTarget(size.width, 0, false);
     size = { width, height };
     const pixelRatio = window.devicePixelRatio;
     canvas.width = Math.round(width * pixelRatio);
@@ -178,24 +180,27 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
         return { x: sum.x + step.x, y: sum.y + step.y };
       }, { x: 0, y: 0 }));
     }
-    const head = state.body[0];
+    const head = meadowState.arena.body[0];
     return mouse ? screenDirection(cameraView(size.width, size.height, head, zoom), mouse, head) : undefined;
   }
 
   function paint(now: number): void {
     const dt = previousFrame === undefined ? 0 : Math.min((now - previousFrame) / 1000, 0.05);
     previousFrame = now;
-    const previous = state;
+    const previous = meadowState.arena;
     const target = steeringTarget();
     if (phase === 'ready' && target) {
-      state = { ...state, heading: target };
+      meadowState = { ...meadowState, arena: { ...previous, heading: target } };
       setPhase('playing');
     }
     if (phase === 'playing') {
-      const heading = turnToward(state.heading, target, tierFor(state.growthPoints), dt);
-      state = advanceArena(state, heading, dt);
-      zoom = easeZoom(zoom, zoomTarget(size.width, tierFor(state.growthPoints), motion.matches), dt);
+      const current = meadowState.arena;
+      const heading = turnToward(current.heading, target, tierFor(current.growthPoints), dt);
+      const view = cameraView(size.width, size.height, current.body[0], zoom);
+      meadowState = advanceMeadow(meadowState, heading, dt, cameraBounds(view));
+      zoom = easeZoom(zoom, zoomTarget(size.width, meadowState.arena.growthPoints, motion.matches), dt);
     }
+    const state = meadowState.arena;
     if (state.touching && !previous.touching && previous.tuckedFor === 0) {
       audio.play('soft_boing');
       status.textContent = 'Boing!';
@@ -214,8 +219,10 @@ export function renderHungryWorm(parent: HTMLElement, audio: AudioServiceInterfa
       if (tierFor(previous.growthPoints) !== tierFor(state.growthPoints)) cue.textContent = tier.cue;
     }
     arena.dataset.tier = tier.name;
-    arena.dataset.bugs = String(state.bugs.length);
-    arena.dataset.tinyWorms = String(state.rivals.filter(rival => rival.tier === 1).length);
+    arena.dataset.bugSites = state.bugs.map(({ x, y }) => `${x}:${y}`).join(' ');
+    arena.dataset.rivals = state.rivals.map(rival => rival.id).join(' ');
+    arena.dataset.bite = state.bite ? `${state.bite.kind}:${state.bite.id}` : '';
+    arena.dataset.meadowTile = tileKey(tileAt(state.body[0]));
     arena.dataset.x = String(Math.round(state.body[0].x));
     arena.dataset.y = String(Math.round(state.body[0].y));
     arena.dataset.snacks = String(state.growthPoints);

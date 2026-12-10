@@ -23,25 +23,40 @@ describe('Hungry Worm steering and camera', () => {
   });
 
   test('camera zoom eases out as Pip grows, with a smaller change in reduced motion', () => {
-    const tiny = zoomTarget(768, 1, false);
-    const small = zoomTarget(768, 2, false);
-    const medium = zoomTarget(768, 3, false);
+    const tiny = zoomTarget(768, 0, false);
+    const small = zoomTarget(768, 4, false);
+    const medium = zoomTarget(768, 7, false);
     expect(tiny).toBeGreaterThan(small);
     expect(small).toBeGreaterThan(medium);
     const halfway = easeZoom(tiny, medium, 0.05);
     expect(halfway).toBeGreaterThan(medium);
     expect(halfway).toBeLessThan(tiny);
     expect(easeZoom(tiny, medium, 0)).toBe(tiny);
-    expect(zoomTarget(768, 3, true)).toBeGreaterThan(medium);
+    expect(zoomTarget(768, 7, true)).toBeGreaterThan(medium);
   });
 
-  test('mouse direction uses the drawn head position at a clipped world edge', () => {
-    const head = { x: 18, y: 300 };
+  test('mouse steering keeps the centered head when Pip crosses a seam into negative coordinates', () => {
+    const head = { x: -18, y: -300 };
     const camera = cameraView(768, 510, head, 0.9);
-    expect(camera.left).toBe(0);
-    const headY = (head.y - camera.top) * camera.zoom;
-    expect(screenDirection(camera, { x: 55, y: headY }, head)).toEqual(right);
-    expect(screenDirection(camera, { x: 0, y: headY }, head)).toEqual(left);
-    expect(screenDirection(camera, { x: 17, y: headY }, head)).toBeUndefined();
+    expect(camera.left).toBeCloseTo(head.x - 768 / 1.8);
+    expect(camera.top).toBeCloseTo(head.y - 510 / 1.8);
+    const east = screenDirection(camera, { x: 410, y: 255 }, head);
+    const west = screenDirection(camera, { x: 350, y: 255 }, head);
+    expect(east?.x).toBeCloseTo(1);
+    expect(east?.y).toBeCloseTo(0);
+    expect(west?.x).toBeCloseTo(-1);
+    expect(west?.y).toBeCloseTo(0);
+    expect(screenDirection(camera, { x: 384, y: 255 }, head)).toBeUndefined();
+  });
+
+  test('continued growth past Giant reveals more meadow while keeping Pip legible', () => {
+    const giant = zoomTarget(390, 19, false);
+    expect(zoomTarget(390, 35, false)).toBeLessThan(giant);
+    expect(zoomTarget(390, 100, false)).toBeLessThan(zoomTarget(390, 35, false));
+    expect(zoomTarget(390, 1_000_000, false) * 40 * 2).toBeGreaterThan(32);
+    const regularScaleAfterGiant = zoomTarget(390, 100, false) / giant;
+    const reducedScaleAfterGiant = zoomTarget(390, 100, true) / zoomTarget(390, 19, true);
+    expect(reducedScaleAfterGiant).toBeGreaterThan(regularScaleAfterGiant);
+    expect(reducedScaleAfterGiant).toBeLessThan(1);
   });
 });
