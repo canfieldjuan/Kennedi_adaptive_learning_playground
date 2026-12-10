@@ -137,6 +137,23 @@ PR 2 (model):
 - About 1,150 lines including tests, of which 140 are the line table (data);
   slightly over the ~1,000-line target per PR.
 
+PR 3 (screen and wiring):
+- Sounds: the app's audio service has two child-safe cues. A right answer and the
+  finish play `soft_chime`, and a wrong pick or bump plays `soft_boing`
+  (`LearningRunner.ts:24`). Lane, jump, landing, star, hop and start sounds stay
+  silent. Giving the runner its own cues means adding them to
+  `src/core/audio.ts`, which needs its own amendment and a small PR.
+- Voice timing: the speech service reports no clip length, so help timers start
+  after an estimate from the text length (`LearningRunner.ts:31`). The estimate
+  is used only for when help starts; the voice itself is never cut by it.
+- The standalone title screen is gone: tapping the home link is the gesture, and
+  the run starts on entry. The game's own mute button is gone too; the parent
+  sound and speech settings apply instead.
+- The Hungry Worm home link now sits in a `.home-games` row with the new link.
+  Its markup and styles are unchanged.
+- About 1,200 lines, of which 578 are the drawing code ported from the standalone
+  game; over the ~1,000-line target per PR.
+
 ### Change By Change Reconstruction
 
 PR 2 (model), all under `learning-playground/`:
@@ -161,12 +178,37 @@ PR 2 (model), all under `learning-playground/`:
   (`:447`).
 - `tests/modules/learning-runner.test.ts`: the tests below.
 
+PR 3 (screen and wiring), all under `learning-playground/`:
+- `src/modules/learning-runner/runner-art.ts`: one layout (`:47`) places the
+  canvas walls and the HTML controls alike. `RunnerView` (`:144`) draws the
+  track, runner, stars, blocks, walls (`:417`, gold hint `:446`), card, star panel
+  and banner. Reduced motion turns off particle bursts (`:255`), wobble and spin.
+- `src/modules/learning-runner/LearningRunner.ts`: the screen. Voice goes through
+  the speech service, one line after another, cut off by a newer line (`:119`).
+  Walls are real buttons, disabled unless the wall is in play (`:173`). The
+  fixed 60 Hz loop is paused while the tab is hidden (`:206`, `:270`). A finished
+  run stores the next ladder step once (`:201`), and Run again starts a new run
+  from the stored step (`:230`). A dev-only `window.__learningRunner` hook lets
+  browser tests skip time (`:276`); the production build does not contain it.
+  `dispose` stops the loop, the listeners, the observer and the voice (`:284`).
+- `src/modules/learning-runner/learning-runner.css`: full-screen game, controls,
+  finish screen, home link.
+- `src/app/router.ts:13`, `:32`, `:59` and `src/app/main.ts:12`, `:142`: the
+  `#learning-runner` route; the route change tears the game down.
+- `src/modules/home/HomeScreen.ts:119`: the Learning Runner link beside Hungry Worm.
+- `tests/browser/learning-runner.spec.ts`: the browser tests below.
+
 ### Contract Traceability
 
 PR 2 covers the model items of "Correct Fix Must Touch": generator, stop state
 machine, help timers, finite run, ladder step, running stars, blocks and the
 no-block-near-a-stop rules, and the line table. Must Not Change holds: the
 diff touches only the new module folder, its test file and this contract.
+
+PR 3 covers the screen and wiring items: renderer, input, scoped CSS, route,
+app entry and teardown, home link, reduced motion, and the browser tests the
+contract lists. Must Not Change holds: besides the new module files, the diff
+touches only the router, the app entry, the home screen and this contract.
 
 ### Verification
 
@@ -184,3 +226,24 @@ PR 2 (model), run from `learning-playground/`:
   a test. Second round: 31 of 31 caught, control passed.
 - `npm test`: 68 files, 981 tests passed. `npm run typecheck`: clean.
   `npm run build`: passed; it prints the existing chunk-size warning.
+
+PR 3 (screen and wiring), run from `learning-playground/`:
+- `npx playwright test tests/browser/learning-runner.spec.ts`: 9 passed. Home
+  entry and exit; real taps on a wrong wall, then the right one, at 390x844,
+  768x1024, 1024x768 and 1280x720, with every wall at least 28% of the width and
+  30% of the height and on screen, and Left/Right/Go at least 80x80; rotation
+  mid-question; arrow keys and Enter; five right answers finish the run, store
+  step 1, and Run again starts at step 1; a hidden tab stops the clock; no page
+  errors.
+- Planted bugs in the screen: a hidden tab keeps running, the finish is not
+  saved, walls not placed, a dimmed wall still enabled. The last one survived
+  the first round because the model already refuses a dimmed wall; the test now
+  asserts the wall button is disabled. Second round: 4 of 4 caught, control
+  passed.
+- `npx playwright test` (whole browser suite): 51 passed, including the home
+  viewport checks with the new link row.
+- `npm test`: 1,001 tests passed. `npm run typecheck`: clean. `npm run build`:
+  passed with the existing chunk-size warning; `__learningRunner` appears in 0
+  built files.
+- Screenshots checked by eye: phone and desktop stops, the tablet hint glow, the
+  finish screen, and the phone home screen.

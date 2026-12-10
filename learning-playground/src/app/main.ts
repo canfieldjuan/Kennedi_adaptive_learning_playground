@@ -9,6 +9,7 @@ import { renderGarden, destroyGarden, renderLinkedPicnicAdventure, renderMathGar
 import { renderBearTakeaway, destroyBearTakeaway } from '../modules/addition-garden/BearTakeaway';
 import { destroyLinkedPicnic } from '../modules/addition-garden/LinkedPicnic';
 import { destroyHungryWorm, renderHungryWorm } from '../modules/hungry-worm/HungryWorm';
+import { destroyLearningRunner, renderLearningRunner } from '../modules/learning-runner/LearningRunner';
 import '../styles/base.css';
 import '../styles/child-ui.css';
 import '../styles/parent-ui.css';
@@ -114,6 +115,7 @@ function handleRoute(route: Route): void {
   // Destroy existing views
   destroyGarden();
   destroyHungryWorm();
+  destroyLearningRunner();
   destroyBearTakeaway();
   destroyLinkedPicnic();
   destroyHomeScreen();
@@ -136,6 +138,9 @@ function handleRoute(route: Route): void {
       break;
     case 'hungry-worm':
       renderHungryWorm(app, audio);
+      break;
+    case 'learning-runner':
+      renderLearningRunner(app, speech, audio);
       break;
     case 'math':
       renderMathGardenMenu(app, speech);
