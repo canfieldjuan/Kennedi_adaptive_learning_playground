@@ -43,6 +43,13 @@
     background: rgba(58, 36, 97, .78); border: 3px solid #fff4d6; border-radius: 999px; }
   #bigcount { position: fixed; left: 50%; top: 30%; transform: translate(-50%, -50%); font-size: min(30vw, 200px); font-weight: 900;
     color: #ff6b6b; text-shadow: 6px 6px 0 #3a2461, -3px -3px 0 #3a2461, 3px -3px 0 #3a2461, -3px 3px 0 #3a2461; opacity: .9; }
+  /* Narrow screens: the corner buttons leave no room for the timer between them,
+     so the timer, boss bar and eaten counter move below the button row. */
+  @media (max-width: 640px) {
+    #timer { top: calc(92px + env(safe-area-inset-top)); }
+    #bossbar { top: calc(160px + env(safe-area-inset-top)); width: min(72vw, 440px); }
+    #eaten { top: calc(196px + env(safe-area-inset-top)); }
+  }
   @keyframes throb { from { transform: translateX(-50%) scale(1); } to { transform: translateX(-50%) scale(1.12); } }
   #banner { position: fixed; left: 50%; top: 38%; transform: translate(-50%, -50%) scale(.2); opacity: 0;
     font-size: min(22vw, 170px); font-weight: 900; color: #ffd84a; letter-spacing: 4px;
@@ -925,8 +932,17 @@ $('btnHome').addEventListener('click', goMenu);
 $('btnPause').addEventListener('click', () => setPaused(true));
 $('btnResume').addEventListener('click', () => { audio(); setPaused(false); });
 $('btnSound').addEventListener('click', () => { muted = !muted; store.set('muted', muted ? '1' : '0'); drawSoundIcon(); if (!muted) sfx('munch'); });
+// Keys and fingers released while the page is out of focus never send keyup or
+// pointerup here, so drop everything held whenever the page loses focus.
+function releaseHeld() {
+  input.keys.clear();
+  if (input.joy) input.joy.on = false;
+}
+addEventListener('blur', releaseHeld);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && (G.phase === 'play' || G.phase === 'boss' || G.phase === 'boss-intro')) setPaused(true);
+  if (!document.hidden) return;
+  releaseHeld();
+  if (G.phase === 'play' || G.phase === 'boss' || G.phase === 'boss-intro') setPaused(true);
 });
 
 cv.addEventListener('pointerdown', e => {
