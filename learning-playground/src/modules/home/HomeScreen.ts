@@ -7,6 +7,7 @@
 import type { SpeechServiceInterface } from '../../types/runtime';
 import { createCafeBackdrop } from './cafe-scene';
 import { HOME_CARD_ICONS } from './home-icons';
+import './home-snakes.css';
 
 let _container: HTMLElement | null = null;
 
@@ -118,8 +119,14 @@ export function renderHomeScreen(
   runner.className = 'home-runner';
   runner.setAttribute('href', '#learning-runner');
   runner.innerHTML = '<span class="home-runner__icon" aria-hidden="true"></span>Learning Runner';
+  // Sparkle Snakes is a standalone page in public/sparkle-snakes/, outside the app's runtime.
+  const snakes = document.createElement('a');
+  snakes.className = 'home-snakes';
+  snakes.setAttribute('href', 'sparkle-snakes/index.html');
+  snakes.innerHTML = '<span class="home-snakes__icon" aria-hidden="true"></span>Sparkle Snakes';
   games.appendChild(worm);
   games.appendChild(runner);
+  games.appendChild(snakes);
   _container.appendChild(games);
 
   // Parent access stays outside the child choices.
