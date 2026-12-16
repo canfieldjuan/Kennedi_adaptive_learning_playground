@@ -1,0 +1,26 @@
+.home-snakes {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 17px;
+  border: 2px solid #3a2461;
+  border-radius: 999px;
+  color: #3a2461;
+  background: #fff4d6;
+  box-shadow: 0 3px #3a246145;
+  font-weight: 800;
+  text-decoration: none;
+}
+.home-snakes__icon {
+  width: 16px;
+  height: 14px;
+  margin-left: 12px;
+  border-radius: 50%;
+  background: #ff5f6d;
+  box-shadow: -7px 3px #ffd84a, -13px 1px #5fe3ff;
+}
+.home-snakes:focus-visible {
+  outline: 3px solid #ffdb94;
+  outline-offset: 4px;
+}
