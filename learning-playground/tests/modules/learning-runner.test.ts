@@ -7,6 +7,9 @@ import {
   isLookalike,
   LAST_STEP,
   RUNNER_KINDS,
+  RUNNER_LETTERS,
+  RUNNER_NAME,
+  spellingQuestion,
   type RunnerQuestion,
 } from '../../src/modules/learning-runner/runner-questions';
 import {
@@ -106,5 +109,22 @@ describe('Learning Runner ladder', () => {
     expect(store.value).toBe(String(LAST_STEP));
     saveLadderStep(store, -4);
     expect(store.value).toBe('0');
+  });
+
+  it('can keep a kind out: no letter row right after a spelling turn', () => {
+    const random = mulberry32(5);
+    const step = RUNNER_KINDS.indexOf('letter');
+    for (let i = 0; i < 300; i += 1) expect(generateQuestion(step, random, [], null, 'letter').kind).not.toBe('letter');
+  });
+
+  it('a spelling question is that letter of her name, with two other letters of her name', () => {
+    const random = mulberry32(9);
+    RUNNER_NAME.forEach((letter, at) => {
+      const q = spellingQuestion(at, random, []);
+      expect(q).toMatchObject({ kind: 'letter', answer: letter, spell: at });
+      expect(q.choices[q.correctIndex]).toBe(letter);
+      expect(new Set(q.choices).size).toBe(3);
+      for (const c of q.choices) expect(RUNNER_LETTERS).toContain(c);
+    });
   });
 });

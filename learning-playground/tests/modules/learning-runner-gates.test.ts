@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LAST_STEP, RUNNER_KINDS, type RunnerQuestion } from '../../src/modules/learning-runner/runner-questions';
+import { LAST_STEP, RUNNER_KINDS, RUNNER_LETTERS, RUNNER_NAME, type RunnerQuestion } from '../../src/modules/learning-runner/runner-questions';
 import {
   BUMP_SLOW_T,
   GATE_AHEAD,
@@ -316,3 +316,84 @@ describe('Learning Runner session-limit stop', () => {
     expect(h.events.filter((e) => e.type === 'gate')).toEqual([]);
   });
 });
+
+describe('Learning Runner spelling turn', () => {
+  const LETTER_STEP = RUNNER_KINDS.indexOf('letter');
+
+  it.each([3, 7, 11, 19, 23])('seed %i: a letter row spells her name in order, then something else', (seed) => {
+    const h = harness(LETTER_STEP, seed);
+    h.hopper = true;
+    h.until(() => h.said.some((k) => k.includes('spelled')));
+    h.tick(GATE_EVERY / RUN_SPEED + 1);
+    const first = h.rows.findIndex((r) => r.question.spell !== undefined);
+    const turn = h.rows.slice(first, first + RUNNER_NAME.length);
+    expect(turn.map((r) => r.question.spell)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(turn.map((r) => r.question.answer)).toEqual([...RUNNER_NAME]);
+    for (const r of turn) {
+      const q = r.question;
+      expect(q.kind).toBe('letter');
+      expect(q.choices[q.correctIndex]).toBe(q.answer);
+      expect(new Set(q.choices).size).toBe(3);
+      for (const c of q.choices) expect(RUNNER_LETTERS).toContain(c);
+    }
+    // "Let's spell your name!" then "Find the K!" as the first row shows.
+    const prompts = h.events.filter((e): e is Extract<RunnerEvent, { type: 'prompt' }> => e.type === 'prompt');
+    const firstPrompt = prompts.find((p) => p.keys.at(-1) === 'find.letter.K');
+    expect(firstPrompt?.keys).toEqual(['intro.letter', 'find.letter.K']);
+    // The last letter closes with "You spelled Kennedi!" instead of "Yes! The letter I!".
+    const closing = h.said.findIndex((k) => k.includes('spelled'));
+    expect(h.said[closing]).toEqual(['spelled']);
+    expect(h.said.slice(0, closing).some((k) => k.includes('yes.letter.I'))).toBe(false);
+    // The row after the turn is not another spelling turn.
+    expect(h.rows[first + RUNNER_NAME.length].question.kind).not.toBe('letter');
+    // The lane rule holds through the turn.
+    const lanes = h.rows.map((r) => r.question.correctIndex);
+    for (let i = 2; i < lanes.length; i += 1) expect(lanes[i - 2] === lanes[i - 1] && lanes[i - 1] === lanes[i]).toBe(false);
+  });
+
+  it.each([0, 2])('a wrong letter %i asks the same letter again in a new order with the glow; the turn carries on', (at) => {
+    const h = harness(LETTER_STEP, 3);
+    h.hopper = true;
+    // The row is scheduled before it shows; she only steers once it shows.
+    h.until(() => h.model.gate.question.spell === at && !h.model.gate.shown);
+    const wrongsBefore = count(h, 'wrong');
+    h.plan = 'wrong';
+    h.until(() => count(h, 'wrong') === wrongsBefore + 1);
+    h.plan = 'right';
+    const missed = h.rows.at(-2)!.question;
+    const again = h.model.gate;
+    expect(missed.spell).toBe(at);
+    expect(again.question.spell).toBe(at);
+    expect(again.question.answer).toBe(RUNNER_NAME[at]);
+    expect(again.hint).toBe(true);
+    // The same three letters, in a new order.
+    expect([...again.question.choices].sort()).toEqual([...missed.choices].sort());
+    expect(again.question.choices).not.toEqual(missed.choices);
+    expect(h.said.at(-1)?.[0]).toMatch(/^that\.letter\./);
+    h.until(() => h.said.some((k) => k.includes('spelled')));
+    const spells = h.rows.map((r) => r.question.spell).filter((x) => x !== undefined);
+    const expected = [0, 1, 2, 3, 4, 5, 6];
+    expected.splice(at, 0, at);
+    expect(spells).toEqual(expected);
+    // The repeat row is not a new turn, so no second intro.
+    expect(h.said.filter((k) => k.includes('intro.letter'))).toHaveLength(1);
+  });
+
+  it('a spelling turn is never followed by another (25 seeds)', () => {
+    for (let seed = 100; seed < 125; seed += 1) {
+      const h = harness(LETTER_STEP, seed);
+      h.hopper = true;
+      h.until(() => h.said.some((k) => k.includes('spelled')));
+      h.until(() => h.model.gate.question.spell === undefined || h.model.gate.question.spell === 0);
+      expect(h.model.gate.question.kind, `seed ${seed}`).not.toBe('letter');
+    }
+  });
+
+  it('says "Let\'s spell your name!" at the start of every spelling turn', () => {
+    const h = harness(LETTER_STEP, 7);
+    h.hopper = true;
+    h.until(() => h.said.filter((k) => k.includes('spelled')).length === 2, 1500);
+    expect(h.said.filter((k) => k.includes('intro.letter')).length).toBe(2);
+  });
+});
+

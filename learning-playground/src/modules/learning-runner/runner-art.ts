@@ -4,7 +4,7 @@
  * Visual state only; rules live in the model.
  */
 
-import type { RunnerChoice, RunnerQuestion } from './runner-questions';
+import { RUNNER_NAME, type RunnerChoice, type RunnerQuestion } from './runner-questions';
 import { GATE_AHEAD, JUMP_TOP, SPAWN_AHEAD, type RunnerEvent, type RunnerGateRow, type RunnerModel, type RunnerObject } from './runner-model';
 
 const D = 7;
@@ -744,6 +744,11 @@ export class RunnerView {
     cg.addColorStop(0, 'rgba(66,38,132,0.94)'); cg.addColorStop(1, 'rgba(26,13,62,0.94)');
     g.fillStyle = cg; rrPath(g, R.x + 6, y + 6, R.w - 12, R.h - 12, 22); g.fill();
     g.font = `600 ${L.narrow ? 15 : 17}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = 'rgba(230,220,255,0.7)';
+    if (q.spell !== undefined) {
+      this.drawName(q.spell, R, y);
+      g.globalAlpha = 1;
+      return;
+    }
     g.fillText('Find', R.x + R.w * 0.2, y + R.h / 2);
     const cx = R.x + R.w * 0.6, cy = y + R.h / 2, s = R.h * 0.66;
     if (q.kind === 'pic') { g.font = `${Math.round(s)}px ${EMOJI}`; g.fillText(PICTURE_EMOJI[String(q.answer)] ?? '', cx, cy + 2); }
@@ -753,5 +758,26 @@ export class RunnerView {
     else glowText(g, String(q.answer), cx, cy + 2, Math.round(s * 0.95), '#ffe27a', '#ffb43c', 12);
     if (this.cardRight) glowText(g, '✓', R.x + R.w - 28, y + R.h / 2, 34, '#7dffb0', '#2bd47d');
     g.globalAlpha = 1;
+  }
+
+  /** Her name on the card: found letters filled in, the one to find in a gold box, the rest blank. */
+  private drawName(at: number, R: Rect, y: number): void {
+    const g = this.ctx;
+    const slot = (R.w - 36) / RUNNER_NAME.length;
+    const size = Math.round(Math.min(slot * 0.82, R.h * 0.5));
+    const cy = y + R.h / 2 + 2;
+    RUNNER_NAME.forEach((letter, i) => {
+      const cx = R.x + 18 + slot * (i + 0.5);
+      const found = i < at || (i === at && this.cardRight);
+      if (i === at && !found) {
+        g.strokeStyle = '#ffd34d'; g.lineWidth = 3;
+        rrPath(g, cx - slot * 0.46, cy - size * 0.72, slot * 0.92, size * 1.4, 10); g.stroke();
+        glowText(g, letter, cx, cy, size, '#ffe27a', '#ffb43c', 12);
+      } else if (found) {
+        glowText(g, letter, cx, cy, size, '#ffffff', '#7dffb0', 8);
+      } else {
+        g.fillStyle = 'rgba(230,220,255,0.45)'; g.fillRect(cx - slot * 0.3, cy + size * 0.42, slot * 0.6, 4);
+      }
+    });
   }
 }

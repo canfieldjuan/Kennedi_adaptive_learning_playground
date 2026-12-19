@@ -130,6 +130,60 @@ Juan accepted this contract, including the child-ui amendment, on 2026-12-19
 ("Ok let's see if she likes it. Let's do it"), after the stage scenery was
 added.
 
+## Contract Amendments
+
+### 2026-12-19: spell her name (letter rows)
+
+**Why.** Juan, after hearing the Mia lines: "Find the letter D! D, like
+Kennedi!" makes no sense, because Kennedi only starts with K. "Let's spell
+your name ... and since it's a part of the game, we can just have her run and
+jump and move to the left and the right and find those letters herself." She
+can already spell her name quickly. Accepted: "yes, write the amendment and
+build it".
+
+**What she does.** This replaces the single letter rows ("letters K E N D I"
+above); every other kind is unchanged.
+
+- When the game picks a letter row, a **spelling turn** starts. The voice
+  says "Let's spell your name!" and the next 7 gate rows are her name in
+  order: K, E, N, N, E, D, I. Each prompt is "Find the K!", "Find the E!",
+  and so on.
+- The card shows her name with the letters she has found filled in, the
+  letter to find highlighted, and the rest as blanks.
+- A wrong gate works as for every question: it pops softly, the voice says
+  what it was ("That's the letter D."), and the next row asks the same letter
+  again in a new order with the right gate glowing gold. The turn does not
+  restart.
+- Hurdles, stars and steering carry on between rows as usual, and the row
+  spacing is the same.
+- After the I, the voice says "You spelled Kennedi!" (instead of "Yes! The
+  letter I!") while she keeps running. There is no pause, banner or extra
+  screen.
+- After a spelling turn, rows go back to the usual mix. The next row is not
+  another spelling turn.
+- Each letter's choices are the right letter plus two other letters of her
+  name (K, E, N, D, I). The lane rule (the right gate is never in the same
+  lane three rows running) still applies.
+- Right gates in a spelling turn count toward the ladder like any other. A
+  step up during a turn changes the scenery, and the turn carries on.
+- Turns are not saved: a new visit starts with no turn in progress.
+
+**Lines.** `intro.letter` becomes "Let's spell your name!" and is said at the
+start of every spelling turn, not only once per visit. `find.letter.<L>`
+becomes "Find the <L>!". The new line `spelled` is "You spelled Kennedi!".
+The `yes.letter.<L>` and `that.letter.<L>` lines are unchanged.
+
+**Must touch.** `runner-questions.ts` (the spelling question for a position;
+an optional kind to avoid), `runner-model.ts` (the turn's position, the
+intro at each turn's start, the closing line, no spelling turn twice in a
+row), `runner-lines.ts`, `runner-art.ts` (the name on the card),
+`LearningRunner.ts` (status text names the letter), model tests, a browser
+test, and the voice manifests. Clips for the changed and new lines follow in
+the voice PR.
+
+**Must not change.** Everything in the Must Not Change list above, the other
+kinds, gate timing, hurdles, stars, the ladder key, the session-limit stop.
+
 ## Cold Diff Audit
 
 ### Gaps
@@ -154,6 +208,15 @@ PR 3 (screen):
   production builds (`import.meta.env.DEV`).
 - The session-limit stop is only built for this game; the other games still
   only hear "Time for a break!" (issue #209).
+
+Spelling amendment (2026-12-19):
+- The voice manifests on main do not list the runner lines yet; they arrive
+  with the voice PR, which rebuilds them from this table. So this change
+  touches no manifest, although the amendment's Must Touch names them.
+- "You spelled Kennedi!" is spoken; the screen shows the full name filled in
+  with the usual right-gate check, and adds no new animation.
+- A step up during a spelling turn moves the ladder as before; the turn's
+  letters keep coming, as the amendment says.
 
 ### Change By Change Reconstruction
 
@@ -180,6 +243,25 @@ PR 3 (screen):
 - `runner-lines.ts`, `runner-questions.ts`: the `five` line removed.
 - `runner-stops-model.ts` and its tests deleted.
 
+Spelling amendment (2026-12-19):
+
+- `runner-questions.ts:25-26` `RUNNER_NAME`, her name letter by letter.
+  `:97-98` a question can carry `spell`, the letter's position.
+  `:129` `repeatQuestion` keeps every field, so a repeat keeps its `spell`.
+  `:141-150` `generateQuestion` takes an optional kind to avoid.
+  `:165-185` `spellingQuestion` (the name letter plus two other letters of her
+  name) and `placeChoices`, now the one place that applies the lane rule for
+  both kinds of question.
+- `runner-model.ts:147-150` the turn's position and the no-repeat flag.
+  `:252-262` a letter row from `generateQuestion` becomes the first spelling
+  row; later rows come from `spellingQuestion`; a wrong gate still uses
+  `repeatQuestion` first. `:275-278` the intro at every turn's first row (not
+  on its repeat). `:299-304` the last letter says `spelled` and ends the turn.
+- `runner-lines.ts:9` new `spelled`; `:14` the new intro; `:119-131` "Find
+  the <L>!".
+- `runner-art.ts:747-751, 762-782` the name on the card.
+- `LearningRunner.ts:176` `data-spell` for tests.
+
 ### Contract Traceability
 
 | Contract rule | Test |
@@ -194,6 +276,9 @@ PR 3 (screen):
 | No finish | gates "has no finish"; browser stage test (no Run again) |
 | Session limit stops quietly, also on re-entry | gates "session-limit stop"; `tests/core/session-timer.test.ts`; browser "parent session limit" |
 | Nothing covers the runner or an incoming gate, controls at least 80 px | `learning-runner-layout.test.ts` (2,000+ sizes); browser five sizes |
+| Spelling turn: name in order, intro each turn, closing line, no back-to-back turn | gates "spelling turn" tests (5 seeds + 25 seeds); browser "a letter row spells her name" |
+| Wrong letter repeats the same letter in a new order with the glow; no restart | gates "a wrong letter 0/2" |
+| Choices are letters of her name; lane rule holds | gates spelling tests; `learning-runner.test.ts` "a spelling question" |
 
 ### Verification
 
@@ -204,4 +289,9 @@ PR 3 (screen):
   passing controls (PR 2 and its Codex fix).
 - Looked at in a real browser: all seven sceneries, a gate row far and near, the
   gold-glow repeat row, a portrait phone, and the session-limit stop.
-
+- Spelling amendment: `npm test` (76 files / 1087 tests), typecheck, build,
+  the Learning Runner browser file (13 passed). Planted bugs, one per rule,
+  each caught with the unchanged code passing: no intro, no closing line,
+  back-to-back turns, wrong gate skips to the next letter, intro on a repeat,
+  letters out of name order, avoid ignored, turn never ends. Card checked in
+  a real browser on a desktop size and a portrait phone.

@@ -22,6 +22,8 @@ export const RUNNER_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purpl
 export const RUNNER_SHAPES = ['circle', 'square', 'triangle', 'star', 'heart'] as const;
 /** The letters of her name, K E N D I. */
 export const RUNNER_LETTERS = ['K', 'E', 'N', 'D', 'I'] as const;
+/** Her name, letter by letter: a spelling turn asks these in order. */
+export const RUNNER_NAME = ['K', 'E', 'N', 'N', 'E', 'D', 'I'] as const;
 
 /** Colour pairs too close to share one stop for a 4-year-old. */
 const LOOKALIKE_PAIRS: ReadonlyArray<readonly [string, string]> = [
@@ -76,7 +78,7 @@ export function introKeyFor(kind: RunnerKind): RunnerLineKey {
 
 /** Every line the game can say: used to prove the table and the voice packs are complete. */
 export function allRunnerLineKeys(): RunnerLineKey[] {
-  const keys = new Set<RunnerLineKey>(['start']);
+  const keys = new Set<RunnerLineKey>(['start', 'spelled']);
   for (const kind of RUNNER_KINDS) {
     keys.add(introKeyFor(kind));
     for (const value of choicePool(kind)) {
@@ -92,6 +94,8 @@ export interface RunnerQuestion {
   /** Three choices, one per wall, left to right. */
   choices: [RunnerChoice, RunnerChoice, RunnerChoice];
   correctIndex: 0 | 1 | 2;
+  /** In a spelling turn: which letter of her name this is (0 = the K). */
+  spell?: number;
 }
 
 function shuffle<T>(items: T[], random: () => number): T[] {
@@ -122,7 +126,7 @@ export function repeatQuestion(q: RunnerQuestion, random: () => number, recentLa
     .filter((choices) => choices.some((c, i) => c !== q.choices[i]))
     .filter((choices) => laneAllowed(choices.indexOf(q.answer), recentLanes));
   const choices = options[Math.floor(random() * options.length)];
-  return { kind: q.kind, answer: q.answer, choices, correctIndex: choices.indexOf(q.answer) as 0 | 1 | 2 };
+  return { ...q, choices, correctIndex: choices.indexOf(q.answer) as 0 | 1 | 2 };
 }
 
 /**
@@ -134,11 +138,16 @@ export function generateQuestion(
   step: number,
   random: () => number,
   recentLanes: readonly number[],
-  previous: RunnerQuestion | null
+  previous: RunnerQuestion | null,
+  avoid?: RunnerKind
 ): RunnerQuestion {
   const at = Math.max(0, Math.min(LAST_STEP, Math.floor(step)));
-  const kind: RunnerKind =
+  let kind: RunnerKind =
     at === 0 ? 'pic' : random() < 0.6 ? RUNNER_KINDS[at] : RUNNER_KINDS[Math.floor(random() * at)];
+  if (kind === avoid) {
+    const others = RUNNER_KINDS.slice(0, at + 1).filter((k) => k !== avoid);
+    kind = others[Math.floor(random() * others.length)];
+  }
   const pool = choicePool(kind);
 
   let answer = pool[Math.floor(random() * pool.length)];
@@ -153,7 +162,27 @@ export function generateQuestion(
     wrong.push(candidate);
   }
   if (wrong.length < 2) throw new Error(`Learning Runner could not find two choices for ${kind} ${answer}`);
+  return placeChoices(kind, answer, wrong, random, recentLanes);
+}
 
+/**
+ * Letter `at` of her name, for a spelling turn: the right letter and two other
+ * letters of her name.
+ */
+export function spellingQuestion(at: number, random: () => number, recentLanes: readonly number[]): RunnerQuestion {
+  const answer = RUNNER_NAME[at];
+  const wrong = shuffle(RUNNER_LETTERS.filter((l) => l !== answer), random).slice(0, 2);
+  return { ...placeChoices('letter', answer, wrong, random, recentLanes), spell: at };
+}
+
+/** Put the right answer in a lane the lane rule allows and the wrong ones around it. */
+function placeChoices(
+  kind: RunnerKind,
+  answer: RunnerChoice,
+  wrong: RunnerChoice[],
+  random: () => number,
+  recentLanes: readonly number[]
+): RunnerQuestion {
   let index = Math.floor(random() * 3);
   if (!laneAllowed(index, recentLanes)) index = (index + 1 + Math.floor(random() * 2)) % 3;
   const correctIndex = index as 0 | 1 | 2;
