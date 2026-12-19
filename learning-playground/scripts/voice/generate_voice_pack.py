@@ -25,6 +25,14 @@ its PR merges):
       gentle ffmpeg atempo slow-down (Orpheus has no speed parameter);
       the factor is owner-tunable via --phonics-tempo.
 
+Repairs with VoxCPM2 (any pack; used for Tara's 16 bad clips, 2026-12-19):
+      python scripts/voice/generate_voice_pack.py --pack tara --engine voxcpm2 \
+          --speaker-ref <wav of the pack's own good clips, 30 s or less> --ids <ids>
+      Needs: llama.cpp v1.2.0+ `llama-tts` built with CUDA and the
+      ggml-org/VoxCPM2-GGUF Q8_0 model + mmproj (paths in VOXCPM_*). VoxCPM2
+      clones the pack's voice from the reference, so a repaired line matches
+      the pack. Apache-2.0.
+
 The game only ever loads the produced static MP3s; none of this stack
 ships at runtime.
 """
@@ -190,6 +198,41 @@ def render_orpheus(lines, out_dir, only_missing, phonics_tempo, voice):
     render_lines(lines, out_dir, only_missing, synth, f"{voice} via Orpheus-FastAPI")
 
 
+VOXCPM_DIR = "/media/juan-canfield/Dev-Drive"
+VOXCPM_BIN = VOXCPM_DIR + "/codex-build/llama.cpp-v1.2.0/build-cuda/bin/llama-tts"
+VOXCPM_MODEL = VOXCPM_DIR + "/LM-Studio/models/ggml-org/VoxCPM2-GGUF/VoxCPM2-Q8_0.gguf"
+VOXCPM_MMPROJ = VOXCPM_DIR + "/LM-Studio/models/ggml-org/VoxCPM2-GGUF/mmproj-VoxCPM2-BF16.gguf"
+
+
+def render_voxcpm(lines, out_dir, only_missing, phonics_tempo, label, speaker_ref):
+    """VoxCPM2 (ggml-org GGUF Q8_0) through llama.cpp's llama-tts, cloning the
+    pack's own voice from `speaker_ref` (a reference recording made from the
+    pack's good clips), so a re-rendered line matches the rest of the pack.
+    Each call uses a new seed: VoxCPM2 short prompts sometimes run long, and
+    the retry in render_lines then gets a fresh take."""
+    if not os.path.exists(speaker_ref):
+        raise SystemExit(f"speaker reference missing: {speaker_ref}")
+    for path in (VOXCPM_BIN, VOXCPM_MODEL, VOXCPM_MMPROJ):
+        if not os.path.exists(path):
+            raise SystemExit(f"VoxCPM2 file missing: {path}")
+    seed = [0]
+
+    def synth(line):
+        seed[0] += 1
+
+        def run(path):
+            subprocess.run(
+                [VOXCPM_BIN, "-m", VOXCPM_MODEL, "--mmproj", VOXCPM_MMPROJ,
+                 "-ngl", "99", "--seed", str(seed[0]),
+                 "--tts-speaker-file", speaker_ref,
+                 "-p", line["text"], "--output", path],
+                check=True, capture_output=True, timeout=300)
+        atempo = phonics_tempo if line["style"] == "phonics" else None
+        return write_wav(run), atempo
+
+    render_lines(lines, out_dir, only_missing, synth, f"{label} via VoxCPM2")
+
+
 def check_pack(lines, out_dir):
     """--check: list every packed line whose clip is missing or bad."""
     bad = [(l, clip_problem(os.path.join(out_dir, f"{l['id']}.mp3"), l["text"]))
@@ -206,6 +249,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pack", choices=["mia", "emma", "tara"], required=True)
     parser.add_argument("--only-missing", action="store_true")
+    parser.add_argument("--engine", choices=["default", "voxcpm2"], default="default",
+                        help="voxcpm2: render with VoxCPM2, cloning the pack's voice from --speaker-ref")
+    parser.add_argument("--speaker-ref", default="",
+                        help="reference recording (wav, 30 s or less) of the pack's own voice, for --engine voxcpm2")
     parser.add_argument("--phonics-tempo", type=float, default=0.85,
                         help="tara/mia only: atempo factor for phonics clips")
     parser.add_argument("--check", action="store_true",
@@ -233,7 +280,9 @@ def main():
         check_pack(lines, out_dir)
         return
 
-    if args.pack == "emma":
+    if args.engine == "voxcpm2":
+        render_voxcpm(lines, out_dir, args.only_missing, args.phonics_tempo, args.pack, args.speaker_ref)
+    elif args.pack == "emma":
         render_emma(lines, out_dir, args.only_missing)
     else:
         render_orpheus(lines, out_dir, args.only_missing, args.phonics_tempo, args.pack)
