@@ -174,6 +174,16 @@ export class RunnerModel {
     this.resting = true;
   }
 
+  /** After a pause: say the prompt of the row on the track again, if there is one. Returns whether it did. */
+  repeatPrompt(): boolean {
+    const g = this.gate;
+    if (this.resting || !g.shown) return false;
+    const keys = [lineKeyFor(g.question.kind, 'find', g.question.answer)];
+    this.ports.say(keys);
+    this.emit({ type: 'prompt', keys });
+    return true;
+  }
+
   /** Left/right steer one lane; up jumps. */
   act(action: RunnerAction): void {
     if (this.resting) return;

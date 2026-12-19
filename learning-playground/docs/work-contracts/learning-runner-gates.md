@@ -184,6 +184,48 @@ the voice PR.
 **Must not change.** Everything in the Must Not Change list above, the other
 kinds, gate timing, hurdles, stars, the ladder key, the session-limit stop.
 
+### 2026-12-19: a pause button
+
+**Why.** Juan: "she wants a pause button too". The only pause today is
+automatic, when the tab is hidden.
+
+**What she does.**
+
+- A round **Pause** button (at least 80x80 px, a ⏸ icon, labelled "Pause")
+  sits in the top row just left of Home.
+- Tapping it freezes the run where it is. Running, gate rows, hurdles, stars
+  and the scenery fade all stop, and the voice stops mid-line. The screen
+  dims, and a big **Play** button (▶, at least 120 px) appears in the middle.
+  Left, Right and Jump are hidden while paused, and steering or jumping does
+  nothing.
+- Tapping Play, or the Pause button again, carries on from exactly where she
+  was. If a gate row is on the track, the voice says its prompt again
+  ("Find the cat!"), so she knows what to look for.
+- Keyboard: P or Escape pauses and resumes. Space and W still jump; on a
+  focused button (Play is focused while paused) Space and Enter press that
+  button, as they already do for every button and link in the game.
+- Accepted 2026-12-19: "yes, accept it and build the pause button". The
+  keyboard line above was corrected during the build: Space on the focused
+  Play button resumes, which is standard button behaviour.
+- Hiding the tab still pauses on its own. Coming back to the tab after she
+  paused leaves the game paused until she taps Play.
+- Home still works while paused.
+- The parent session timer keeps counting while paused, since it measures
+  time on the device. If the limit passes during a pause, Play leads straight
+  to the quiet stop. The Pause button is hidden in the quiet stop.
+
+**Must touch.** `LearningRunner.ts` (the button, the overlay, input while
+paused, the prompt on resume), `learning-runner.css`, `runner-art.ts` (the
+top-row slot for Pause in the layout), `runner-model.ts` (repeat the current
+prompt), the layout test (Pause covers nothing in play and stays clear of
+Home and the card), the browser tests (pause stops time and input, resume
+carries on and repeats the prompt, Home works while paused, the quiet stop
+hides Pause), and the model test for the repeated prompt.
+
+**Must not change.** Everything in the Must Not Change list above, the
+gate, hurdle, star and spelling rules, the session timer, the hidden-tab
+pause.
+
 ## Cold Diff Audit
 
 ### Gaps
@@ -217,6 +259,18 @@ Spelling amendment (2026-12-19):
   with the usual right-gate check, and adds no new animation.
 - A step up during a spelling turn moves the ladder as before; the turn's
   letters keep coming, as the amendment says.
+
+Pause amendment (2026-12-19):
+- **Card position:** to make room for Pause, the card now sits centred in the
+  space between the star count and Pause, not centred on the screen: 11 px further left on wide
+  screens and 31 px on phones. Without this, short landscape phones
+  (576x320) dropped the card below the top row, over the track; the layout
+  test caught it.
+- **Space while paused:** Space on the focused Play button resumes
+  (standard button behaviour); the amendment's keyboard line was corrected to
+  say so.
+- **Prompt on resume:** the screen announces the repeated prompt ("Find cat")
+  in the status region on resume, as it does when a row first shows.
 
 ### Change By Change Reconstruction
 
@@ -262,6 +316,21 @@ Spelling amendment (2026-12-19):
 - `runner-art.ts:747-751, 762-782` the name on the card.
 - `LearningRunner.ts:176` `data-spell` for tests.
 
+Pause amendment (2026-12-19):
+
+- `runner-model.ts:177-186` `repeatPrompt()` says the find line of the row
+  on the track, or nothing when no row shows or in the quiet stop.
+- `runner-art.ts:76-77` `pause` in the layout; `:96-109` the card fits
+  between the star count and Pause/Home; `:120` Pause just left of Home.
+- `LearningRunner.ts:84-88` the paused layer with Play, and the Pause button;
+  `:154` placed from the layout; `:163` hidden in the quiet stop; `:173`
+  `data-paused`; `:202-206` the tab's pause and her own pause are separate;
+  `:227-250` `setPaused`: stop the voice, dim, hide Left/Right/Jump, focus
+  Play; on resume say the prompt again; `:256-260` P and Escape; `:302-304`
+  the hidden tab no longer clears her pause.
+- `learning-runner.css:57-112` the Pause button, the dim layer and the Play
+  button (140 px).
+
 ### Contract Traceability
 
 | Contract rule | Test |
@@ -279,6 +348,10 @@ Spelling amendment (2026-12-19):
 | Spelling turn: name in order, intro each turn, closing line, no back-to-back turn | gates "spelling turn" tests (5 seeds + 25 seeds); browser "a letter row spells her name" |
 | Wrong letter repeats the same letter in a new order with the glow; no restart | gates "a wrong letter 0/2" |
 | Choices are letters of her name; lane rule holds | gates spelling tests; `learning-runner.test.ts` "a spelling question" |
+| Pause freezes the run, hides the controls, blocks input; Play resumes and says the prompt again | browser "Pause stops everything until Play"; gates "pause" tests |
+| P / Escape / Pause again resume; her pause holds when the tab comes back; Home works while paused | browser "P and Escape", "her own pause holds" |
+| Limit during a pause leads to the quiet stop; Pause hidden there | browser "session limit passes during a pause", "parent session limit" |
+| Pause at least 80 px, on screen, clear of Home, the card, the star count and the play | `learning-runner-layout.test.ts` |
 
 ### Verification
 
@@ -295,3 +368,12 @@ Spelling amendment (2026-12-19):
   back-to-back turns, wrong gate skips to the next letter, intro on a repeat,
   letters out of name order, avoid ignored, turn never ends. Card checked in
   a real browser on a desktop size and a portrait phone.
+- Pause amendment: `npm test` (76 files / 1089 tests), typecheck, build, the
+  Learning Runner browser file 3 times (17 passed each). Planted bugs, one per
+  rule, each caught with the unchanged code passing: Play does not repeat the
+  prompt, coming back to the tab undoes her pause, the pause does not stop
+  the clock, steering works while paused, Pause stays in the quiet stop,
+  Escape ignored, controls stay while paused, Pause overlaps Home,
+  repeatPrompt in the quiet stop, repeatPrompt with no row. Paused screen
+  checked in a real browser.
+

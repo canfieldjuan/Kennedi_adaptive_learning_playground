@@ -73,6 +73,8 @@ export interface RunnerLayout {
   card: Rect;
   buttons: { left: Rect; right: Rect; go: Rect };
   home: Rect;
+  /** The Pause button, just left of Home. */
+  pause: Rect;
 }
 
 export function computeLayout(w: number, h: number): RunnerLayout {
@@ -91,14 +93,18 @@ function layoutWithGround(w: number, h: number, groundAt: number): RunnerLayout 
   const buttonR = Math.max(42, Math.min(56, Math.min(w, h) * 0.065));
   const panelW = narrow ? 110 : 150;
   const zNear = D / ((h + 30 - horizon) / (ground - horizon)) - D;
-  // The Find card sits in the top row between the star count and Home, and
-  // shrinks (down to 200px) before dropping below them.
-  const roomBeside = Math.min(w - 2 * (12 + panelW + 8), w - 2 * (12 + 80 + 8));
+  // The Find card sits in the top row in the space between the star count and
+  // Pause/Home, and shrinks (down to 200px) before dropping below them.
+  const besideLeft = 12 + panelW + 8;
+  const besideRight = w - (12 + 80 + 12 + 80 + 8);
+  const roomBeside = besideRight - besideLeft;
   const fullW = narrow ? Math.min(w - 24, 300) : Math.min(w * 0.3, 340);
   const cardW = fullW > roomBeside && roomBeside >= 200 ? roomBeside : fullW;
   const cardH = narrow ? 96 : 110;
   const fits = cardW <= roomBeside;
-  const card = { x: (w - cardW) / 2, y: fits ? 12 : 106, w: cardW, h: cardH };
+  const card = fits
+    ? { x: besideLeft + (roomBeside - cardW) / 2, y: 12, w: cardW, h: cardH }
+    : { x: (w - cardW) / 2, y: 106, w: cardW, h: cardH };
   // Controls sit in the bottom corners. Jump stacks above Right when that spot
   // stays clear of the runner and of every gate coming in; otherwise it joins
   // the bottom row, left of Right.
@@ -111,6 +117,7 @@ function layoutWithGround(w: number, h: number, groundAt: number): RunnerLayout 
     w, h, narrow, horizon, ground, laneW, zNear, buttonR, panelW, card,
     buttons: { left, right, go: stackedGo },
     home: { x: w - 12 - 80, y: 12, w: 80, h: 80 },
+    pause: { x: w - 12 - 80 - 12 - 80, y: 12, w: 80, h: 80 },
   };
   if (stackedGo.y < card.y + card.h + 12 || coversPlay(layout, stackedGo)) layout.buttons.go = { x: right.x - d - 12, y: right.y, w: d, h: d };
   return layout;

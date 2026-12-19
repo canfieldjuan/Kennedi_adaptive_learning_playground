@@ -81,7 +81,11 @@ export function renderLearningRunner(
   game.setAttribute('aria-label', 'Learning Runner');
   game.innerHTML = `
     <canvas aria-hidden="true"></canvas>
+    <div class="runner-paused" hidden>
+      <button class="runner-play" type="button" aria-label="Play"><span aria-hidden="true"></span></button>
+    </div>
     <a class="runner-home" href="#home">Home</a>
+    <button class="runner-pause" type="button" aria-label="Pause" aria-pressed="false"><span aria-hidden="true"></span></button>
     <button class="runner-btn runner-btn--left" type="button" aria-label="Left"><span aria-hidden="true"></span></button>
     <button class="runner-btn runner-btn--right" type="button" aria-label="Right"><span aria-hidden="true"></span></button>
     <button class="runner-btn runner-btn--go" type="button" aria-label="Jump"><span aria-hidden="true"></span></button>
@@ -95,6 +99,9 @@ export function renderLearningRunner(
   const right = game.querySelector<HTMLButtonElement>('.runner-btn--right')!;
   const go = game.querySelector<HTMLButtonElement>('.runner-btn--go')!;
   const home = game.querySelector<HTMLElement>('.runner-home')!;
+  const pauseButton = game.querySelector<HTMLButtonElement>('.runner-pause')!;
+  const pausedLayer = game.querySelector<HTMLElement>('.runner-paused')!;
+  const play = game.querySelector<HTMLButtonElement>('.runner-play')!;
   const status = game.querySelector<HTMLElement>('.runner-status')!;
 
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -144,6 +151,7 @@ export function renderLearningRunner(
     place(right, L.buttons.right);
     place(go, L.buttons.go);
     place(home, L.home);
+    place(pauseButton, L.pause);
   }
   fit();
   const observer = new ResizeObserver(fit);
@@ -152,7 +160,7 @@ export function renderLearningRunner(
   function rest(): void {
     model.rest();
     view.rest();
-    for (const b of [left, right, go]) b.hidden = true;
+    for (const b of [left, right, go, pauseButton]) b.hidden = true;
     status.textContent = 'Time for a break';
   }
 
@@ -162,6 +170,7 @@ export function renderLearningRunner(
     const d = game.dataset;
     d.scene = view.scene;
     d.resting = String(model.resting);
+    d.paused = String(userPaused);
     const ahead = g.shown && !model.resting;
     d.gate = ahead ? String(Math.max(0, Math.round(g.at - model.dist))) : 'none';
     d.step = String(model.step);
@@ -190,13 +199,17 @@ export function renderLearningRunner(
     }
   }
 
-  let paused = document.hidden;
+  // Two ways to pause: the tab is hidden, or she tapped Pause. Coming back to
+  // the tab does not undo her own pause.
+  let hiddenTab = document.hidden;
+  let userPaused = false;
+  const paused = (): boolean => hiddenTab || userPaused;
   let frozen = false;
   let last: number | undefined;
   let acc = 0;
   let frame = 0;
   function loop(now: number): void {
-    if (last !== undefined && !paused && !frozen) {
+    if (last !== undefined && !paused() && !frozen) {
       acc += Math.min((now - last) / 1000, 0.1);
       let n = 0;
       while (acc >= STEP && n < MAX_STEPS) { step(STEP); acc -= STEP; n += 1; }
@@ -209,13 +222,42 @@ export function renderLearningRunner(
   }
 
   function act(action: RunnerAction): void {
-    if (!paused) model.act(action);
+    if (!paused()) model.act(action);
   }
+
+  /** Her own pause: everything stops where it is until she taps Play. */
+  function setPaused(on: boolean): void {
+    if (on === userPaused || (on && model.resting)) return;
+    userPaused = on;
+    acc = 0;
+    pauseButton.setAttribute('aria-pressed', String(on));
+    pausedLayer.hidden = !on;
+    for (const b of [left, right, go]) b.hidden = on || model.resting;
+    if (on) {
+      ports.stopVoice();
+      status.textContent = 'Paused';
+      play.focus();
+    } else {
+      // Say what to look for again, so she knows where she was.
+      if (model.repeatPrompt()) {
+        const q = model.gate.question;
+        status.textContent = `Find ${choiceLabel(q.kind, q.answer)}`;
+      } else if (!model.resting) status.textContent = '';
+      pauseButton.focus();
+    }
+  }
+  pauseButton.addEventListener('click', () => setPaused(!userPaused), { signal });
+  play.addEventListener('click', () => setPaused(false), { signal });
   left.addEventListener('click', () => act('left'), { signal });
   right.addEventListener('click', () => act('right'), { signal });
   go.addEventListener('click', () => act('up'), { signal });
 
   window.addEventListener('keydown', (event) => {
+    if (event.code === 'KeyP' || event.code === 'Escape') {
+      event.preventDefault();
+      if (!event.repeat) setPaused(!userPaused);
+      return;
+    }
     const action = KEYS[event.code];
     if (!action) return;
     // Enter and Space keep their own meaning on a focused link or button.
@@ -242,7 +284,7 @@ export function renderLearningRunner(
   }, { signal });
   canvas.addEventListener('pointerup', (event) => {
     if (!pointer || pointer.id !== event.pointerId) return;
-    if (!pointer.done && !paused) {
+    if (!pointer.done && !paused()) {
       const rect = game.getBoundingClientRect();
       const x = pointer.x - rect.left;
       const y = pointer.y - rect.top;
@@ -257,9 +299,9 @@ export function renderLearningRunner(
   canvas.addEventListener('pointercancel', () => { pointer = null; }, { signal });
 
   document.addEventListener('visibilitychange', () => {
-    paused = document.hidden;
+    hiddenTab = document.hidden;
     acc = 0;
-    if (paused) ports.stopVoice();
+    if (hiddenTab) ports.stopVoice();
   }, { signal });
 
   if (import.meta.env.DEV) {

@@ -397,3 +397,28 @@ describe('Learning Runner spelling turn', () => {
   });
 });
 
+describe('Learning Runner pause', () => {
+  it('after a pause, the prompt of the row on the track is said again', () => {
+    const h = harness(0);
+    h.until(() => h.model.gate.shown);
+    const q = h.model.gate.question;
+    const before = h.said.length;
+    expect(h.model.repeatPrompt()).toBe(true);
+    expect(h.said.slice(before)).toEqual([[`find.pic.${q.answer}`]]);
+  });
+
+  it('with no row on the track, or in the quiet stop, nothing is said', () => {
+    const h = harness(0);
+    h.until(() => h.model.gate.shown);
+    h.until(() => !h.model.gate.shown);
+    let before = h.said.length;
+    expect(h.model.repeatPrompt()).toBe(false);
+    expect(h.said.length).toBe(before);
+    h.until(() => h.model.gate.shown);
+    h.model.rest();
+    before = h.said.length;
+    expect(h.model.repeatPrompt()).toBe(false);
+    expect(h.said.length).toBe(before);
+  });
+});
+
