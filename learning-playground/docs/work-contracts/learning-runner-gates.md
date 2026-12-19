@@ -33,8 +33,9 @@ gate without stopping; the run keeps going until Home.
   cat!"), one star.
 - **Through a wrong gate:** the gate pops softly, a gentle boing, and the voice
   says what it was ("That's the dog."). Nothing is taken away and she keeps
-  running. The next gate row asks the same question again, and its right gate
-  glows gold.
+  running. The next gate row asks the same question again with the same three
+  choices in a new order (keeping the rule that the right answer is never in
+  the same lane three rows running), and its right gate glows gold.
 - **Kinds and ladder** stay as they are (pictures, colors, shapes, dots 1-3,
   letters K E N D I, dots 1-5, numerals 1-5; earlier kinds stay mixed in; no
   look-alike pairs in one row). The ladder moves one kind after every five
@@ -86,8 +87,8 @@ autoplay chains).
 Stacked PRs, about 1,000 lines each, tests included:
 
 - **PR 1, this contract** and the child-ui amendment text.
-- **PR 2, model** (`src/modules/learning-runner/runner-model.ts`, model
-  tests). The screen cannot build against the new model, so the current model
+- **PR 2, model** (`src/modules/learning-runner/runner-model.ts`,
+  `runner-questions.ts` for the repeat row's choice order, model tests). The screen cannot build against the new model, so the current model
   moves unchanged to `runner-stops-model.ts` and the screen keeps using it until
   PR 3; main stays green and playable between the PRs. Gate rows replace
   stops; lane at gate crossing decides right or wrong; the repeat-with-glow
