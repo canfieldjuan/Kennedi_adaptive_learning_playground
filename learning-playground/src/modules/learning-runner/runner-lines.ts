@@ -1,12 +1,11 @@
 /**
  * Every line Learning Runner can say, keyed by what it is for.
- * Keys: `start`, `five`, `intro.<kind>`, and `<find|yes|that>.<group>.<value>`
+ * Keys: `start`, `intro.<kind>`, and `<find|yes|that>.<group>.<value>`
  * where group is pic, color, shape, dots, letter or num. Text is spoken
  * through the voice packs, so a change here needs new clips in every pack.
  */
 export const RUNNER_LINES = {
   "start": "Let's go, Kennedi!",
-  "five": "Five stars! Wow!",
   "intro.pic": "Let's find pictures!",
   "intro.color": "Let's find colors!",
   "intro.shape": "Let's find shapes!",

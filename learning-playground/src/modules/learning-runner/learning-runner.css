@@ -15,8 +15,7 @@
   height: 100%;
 }
 .runner-home,
-.runner-btn,
-.runner-wall {
+.runner-btn {
   position: absolute;
   box-sizing: border-box;
 }
@@ -29,20 +28,6 @@
   background: rgba(40, 22, 90, 0.8);
   font: 800 18px/1 system-ui, sans-serif;
   text-decoration: none;
-}
-.runner-walls[hidden] {
-  display: none;
-}
-/* The walls are drawn on the canvas; these buttons are their tap targets. */
-.runner-wall {
-  padding: 0;
-  border: 0;
-  border-radius: 24px;
-  background: transparent;
-  cursor: pointer;
-}
-.runner-wall:disabled {
-  cursor: default;
 }
 .runner-btn {
   display: grid;
@@ -66,9 +51,8 @@
 }
 .runner-btn--left span { transform: rotate(180deg); margin-left: -6px; }
 .runner-btn--go span { transform: rotate(-90deg); margin: -6px 0 0; }
-.runner-game[data-stop='ready'] .runner-btn--go {
-  border-color: #36e2c8;
-  background: radial-gradient(circle at 35% 30%, rgba(54, 226, 200, 0.7), rgba(20, 60, 90, 0.8));
+.runner-btn[hidden] {
+  display: none;
 }
 .runner-status {
   position: absolute;
@@ -77,40 +61,6 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
-.runner-finish {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: 20px;
-  background: rgba(10, 5, 30, 0.62);
-}
-.runner-finish[hidden] {
-  display: none;
-}
-.runner-finish__title {
-  margin: 0;
-  color: #fff;
-  font: 800 clamp(36px, 8vw, 64px)/1.1 system-ui, sans-serif;
-  text-shadow: 0 0 18px #ff5fa2;
-}
-.runner-finish__again,
-.runner-finish__home {
-  display: grid;
-  place-items: center;
-  min-width: 220px;
-  min-height: 88px;
-  padding: 0 28px;
-  border: 3px solid #fff;
-  border-radius: 999px;
-  color: #fff;
-  font: 800 28px/1 system-ui, sans-serif;
-  text-decoration: none;
-  cursor: pointer;
-}
-.runner-finish__again { background: linear-gradient(#6ff6e9, #1f8fd6); }
-.runner-finish__home { background: rgba(60, 34, 120, 0.9); }
 .runner-game :focus-visible {
   outline: 4px solid #ffe98f;
   outline-offset: 3px;

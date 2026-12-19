@@ -1,5 +1,9 @@
 # Learning Runner · port into the Playground
 
+> The question stops, the five-star finish and the 15-300 s run length were
+> replaced on 2026-12-19 by run-through gates and a run that goes on until Home:
+> see `learning-runner-gates.md`. The rest of this contract still applies.
+
 ## Before Code
 
 ### Root Cause

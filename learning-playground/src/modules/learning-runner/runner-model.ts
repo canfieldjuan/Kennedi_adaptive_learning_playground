@@ -35,6 +35,8 @@ export const BUMP_SLOW_T = 1;
 export const RIGHTS_PER_STAGE = 5;
 const GRAVITY = 12;
 const JUMP_V = 4.3;
+/** Highest a jump lifts her feet, in track units. */
+export const JUMP_TOP = (JUMP_V * JUMP_V) / (2 * GRAVITY);
 /** Height that clears a hurdle or reaches a floating star. */
 export const CLEAR_H = 0.35;
 
@@ -128,6 +130,8 @@ export class RunnerModel {
   bumps = 0;
   /** Seconds of bump slowdown left. */
   slowT = 0;
+  /** The parent session limit was reached: she slows to a stop and nothing new comes. */
+  resting = false;
   t = 0;
   dist = 0;
   speed = 0;
@@ -161,8 +165,14 @@ export class RunnerModel {
     return out;
   }
 
+  /** The parent session limit was reached: slow to a quiet stop. No new rows, prompts, stars or hurdles. */
+  rest(): void {
+    this.resting = true;
+  }
+
   /** Left/right steer one lane; up jumps. */
   act(action: RunnerAction): void {
+    if (this.resting) return;
     if (action === 'up') {
       this.jump();
       return;
@@ -172,7 +182,7 @@ export class RunnerModel {
 
   /** Steer straight to a lane (a tap on a gate or a lane). */
   steerTo(lane: number): void {
-    if (!Number.isInteger(lane) || lane < -1 || lane > 1) return;
+    if (this.resting || !Number.isInteger(lane) || lane < -1 || lane > 1) return;
     const target = lane as -1 | 0 | 1;
     if (target === this.player.target) return;
     this.player.target = target;
@@ -183,13 +193,15 @@ export class RunnerModel {
     this.t += dt;
     this.movePlayer(dt);
 
-    let target = RUN_SPEED;
+    let target = this.resting ? 0 : RUN_SPEED;
     if (this.slowT > 0) {
       this.slowT = Math.max(0, this.slowT - dt);
       target *= 0.5;
     }
     this.speed += (target - this.speed) * (1 - Math.exp(-dt * 2.5));
+    if (this.resting && this.speed < 0.05) this.speed = 0;
     this.dist += this.speed * dt;
+    if (this.resting) return;
 
     this.showGate();
     this.place();

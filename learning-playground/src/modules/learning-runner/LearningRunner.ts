@@ -1,5 +1,5 @@
 /**
- * Learning Runner screen: canvas, controls, voice and the finish screen.
+ * Learning Runner screen: canvas, controls and voice. The run goes on until Home.
  * Rules live in runner-model.ts; drawing in runner-art.ts.
  *
  * Voice goes through the app's speech service (the parent's voice choice and
@@ -10,7 +10,7 @@ import type { AudioServiceInterface, SpeechServiceInterface } from '../../types/
 import { choiceLabel, RunnerView, type Rect } from './runner-art';
 import { readLadderStep, saveLadderStep } from './runner-ladder';
 import { RUNNER_LINES, type RunnerLineKey } from './runner-lines';
-import { RunnerModel, type RunnerAction, type RunnerPorts, type RunnerSound } from './runner-stops-model';
+import { RunnerModel, type RunnerAction, type RunnerPorts, type RunnerSound } from './runner-model';
 import './learning-runner.css';
 
 const STEP = 1 / 60;
@@ -23,7 +23,6 @@ const KEYS: Record<string, RunnerAction> = {
 /** The app has two child-safe cues; the rest of the runner's sounds stay silent for now. */
 const SOUND_CUES: Partial<Record<RunnerSound, string>> = {
   right: 'soft_chime',
-  level: 'soft_chime',
   boing: 'soft_boing',
 };
 
@@ -35,6 +34,10 @@ export function estimateLineSeconds(text: string): number {
 interface RunnerDebug {
   advance(seconds: number): void;
   model(): RunnerModel;
+  /** Where the gates of the row ahead were last drawn. */
+  gateRects(): Array<Rect | null>;
+  /** Stop real-time stepping (drawing and input still work); tests then move time with advance(). */
+  freeze(on: boolean): void;
 }
 
 let dispose: (() => void) | undefined;
@@ -69,7 +72,9 @@ function seedFromUrl(): number {
 export function renderLearningRunner(
   parent: HTMLElement,
   speech: SpeechServiceInterface,
-  audio: AudioServiceInterface
+  audio: AudioServiceInterface,
+  /** True once the parent session limit is reached; the runner then slows to a quiet stop. */
+  sessionOver: () => boolean = () => false
 ): void {
   const game = document.createElement('main');
   game.className = 'runner-game';
@@ -77,37 +82,20 @@ export function renderLearningRunner(
   game.innerHTML = `
     <canvas aria-hidden="true"></canvas>
     <a class="runner-home" href="#home">Home</a>
-    <div class="runner-walls" role="group" aria-label="Walls"></div>
     <button class="runner-btn runner-btn--left" type="button" aria-label="Left"><span aria-hidden="true"></span></button>
     <button class="runner-btn runner-btn--right" type="button" aria-label="Right"><span aria-hidden="true"></span></button>
     <button class="runner-btn runner-btn--go" type="button" aria-label="Jump"><span aria-hidden="true"></span></button>
-    <div class="runner-status" role="status"></div>
-    <div class="runner-finish" hidden>
-      <p class="runner-finish__title">Five stars!</p>
-      <button class="runner-finish__again" type="button">Run again</button>
-      <a class="runner-finish__home" href="#home">Home</a>
-    </div>`;
+    <div class="runner-status" role="status"></div>`;
   parent.appendChild(game);
 
   const canvas = game.querySelector('canvas')!;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  const wallBox = game.querySelector<HTMLElement>('.runner-walls')!;
   const left = game.querySelector<HTMLButtonElement>('.runner-btn--left')!;
   const right = game.querySelector<HTMLButtonElement>('.runner-btn--right')!;
   const go = game.querySelector<HTMLButtonElement>('.runner-btn--go')!;
   const home = game.querySelector<HTMLElement>('.runner-home')!;
   const status = game.querySelector<HTMLElement>('.runner-status')!;
-  const finish = game.querySelector<HTMLElement>('.runner-finish')!;
-  const again = game.querySelector<HTMLButtonElement>('.runner-finish__again')!;
-  const walls = [0, 1, 2].map((i) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'runner-wall';
-    b.dataset.wall = String(i);
-    wallBox.appendChild(b);
-    return b;
-  });
 
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const controller = new AbortController();
@@ -138,8 +126,7 @@ export function renderLearningRunner(
     },
   };
 
-  let model = new RunnerModel({ seed: seedFromUrl(), step: readLadderStep(ladderStore), ports });
-  let saved = false;
+  const model = new RunnerModel({ seed: seedFromUrl(), step: readLadderStep(ladderStore), ports });
   let width = game.clientWidth || window.innerWidth;
   let height = game.clientHeight || window.innerHeight;
   let dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -153,7 +140,6 @@ export function renderLearningRunner(
     canvas.height = Math.round(height * dpr);
     view.resize(width, height, dpr);
     const L = view.layout;
-    walls.forEach((b, i) => place(b, L.walls[i]));
     place(left, L.buttons.left);
     place(right, L.buttons.right);
     place(go, L.buttons.go);
@@ -163,30 +149,30 @@ export function renderLearningRunner(
   const observer = new ResizeObserver(fit);
   observer.observe(game);
 
+  function rest(): void {
+    model.rest();
+    view.rest();
+    for (const b of [left, right, go]) b.hidden = true;
+    status.textContent = 'Time for a break';
+  }
+
   function sync(): void {
-    const s = model.stop;
-    const picking = s !== null && (s.phase === 'ready' || s.phase === 'bounce');
-    wallBox.hidden = s === null;
-    walls.forEach((b, i) => {
-      if (!s) return;
-      b.setAttribute('aria-label', choiceLabel(s.question.kind, s.question.choices[i]));
-      b.disabled = !picking || s.walls[i] !== 'idle';
-      b.dataset.state = s.walls[i];
-    });
-    go.setAttribute('aria-label', s ? 'Go' : 'Jump');
-    finish.hidden = model.phase !== 'finished';
+    if (!model.resting && sessionOver()) rest();
+    const g = model.gate;
     const d = game.dataset;
-    d.phase = model.phase;
-    d.stop = s ? s.phase : 'none';
+    d.scene = view.scene;
+    d.resting = String(model.resting);
+    const ahead = g.shown && !model.resting;
+    d.gate = ahead ? String(Math.max(0, Math.round(g.at - model.dist))) : 'none';
     d.step = String(model.step);
     d.right = String(model.right);
     d.stars = String(model.stars);
     d.wrongs = String(model.wrongs);
     d.bumps = String(model.bumps);
     d.lane = String(model.player.target);
-    d.answer = s ? String(s.question.correctIndex) : '';
-    d.kind = s ? s.question.kind : '';
-    d.hint = s?.hint ? 'true' : 'false';
+    d.answer = ahead ? String(g.question.correctIndex) : '';
+    d.kind = ahead ? g.question.kind : '';
+    d.hint = ahead && g.hint ? 'true' : 'false';
   }
 
   function step(dt: number): void {
@@ -194,21 +180,22 @@ export function renderLearningRunner(
     view.tick(dt, model);
     for (const e of model.drainEvents()) {
       view.onEvent(e, model);
-      if (e.type === 'wrong' || e.type === 'bump') status.textContent = 'Boing!';
+      if (e.type === 'gate') {
+        const q = e.question;
+        status.textContent = `Find ${choiceLabel(q.kind, q.answer)}`;
+      } else if (e.type === 'wrong' || e.type === 'bump') status.textContent = 'Boing!';
       else if (e.type === 'right') status.textContent = 'Yes!';
-      else if (e.type === 'finished' && !saved) {
-        saved = true;
-        saveLadderStep(ladderStore, model.nextStep);
-      }
+      else if (e.type === 'stage') saveLadderStep(ladderStore, e.step);
     }
   }
 
   let paused = document.hidden;
+  let frozen = false;
   let last: number | undefined;
   let acc = 0;
   let frame = 0;
   function loop(now: number): void {
-    if (last !== undefined && !paused) {
+    if (last !== undefined && !paused && !frozen) {
       acc += Math.min((now - last) / 1000, 0.1);
       let n = 0;
       while (acc >= STEP && n < MAX_STEPS) { step(STEP); acc -= STEP; n += 1; }
@@ -226,13 +213,6 @@ export function renderLearningRunner(
   left.addEventListener('click', () => act('left'), { signal });
   right.addEventListener('click', () => act('right'), { signal });
   go.addEventListener('click', () => act('up'), { signal });
-  walls.forEach((b, i) => b.addEventListener('click', () => { if (!paused) model.choose(i); }, { signal }));
-  again.addEventListener('click', () => {
-    model = new RunnerModel({ seed: seedFromUrl(), step: readLadderStep(ladderStore), ports });
-    saved = false;
-    status.textContent = '';
-    view.resize(width, height, dpr);
-  }, { signal });
 
   window.addEventListener('keydown', (event) => {
     const action = KEYS[event.code];
@@ -244,7 +224,8 @@ export function renderLearningRunner(
     if (!event.repeat) act(action);
   }, { signal });
 
-  // Swipe or tap on the track while running: left/right of the runner steers, on it jumps.
+  // Swipe to steer or jump. A tap on the runner jumps; a tap on a gate or a
+  // lane steers there (a tap on her own lane jumps too).
   let pointer: { id: number; x: number; y: number; done: boolean } | null = null;
   canvas.addEventListener('pointerdown', (event) => {
     pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, done: false };
@@ -260,9 +241,15 @@ export function renderLearningRunner(
   }, { signal });
   canvas.addEventListener('pointerup', (event) => {
     if (!pointer || pointer.id !== event.pointerId) return;
-    if (!pointer.done && !model.stop) {
-      const runnerX = width / 2 + model.player.x * view.layout.laneW * 0.78;
-      act(pointer.x < runnerX - 40 ? 'left' : pointer.x > runnerX + 40 ? 'right' : 'up');
+    if (!pointer.done && !paused) {
+      const rect = game.getBoundingClientRect();
+      const x = pointer.x - rect.left;
+      const y = pointer.y - rect.top;
+      const r = view.runnerRect(model);
+      const onRunner = x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+      const lane = onRunner ? null : view.laneAt(model, x, y);
+      if (onRunner || lane === model.player.target) act('up');
+      else if (lane !== null) model.steerTo(lane);
     }
     pointer = null;
   }, { signal });
@@ -278,6 +265,8 @@ export function renderLearningRunner(
     const debug: RunnerDebug = {
       advance(seconds: number) { for (let i = 0; i < Math.round(seconds / STEP); i += 1) step(STEP); },
       model: () => model,
+      gateRects: () => view.gateRects,
+      freeze: (on: boolean) => { frozen = on; acc = 0; },
     };
     (window as unknown as { __learningRunner?: RunnerDebug }).__learningRunner = debug;
   }

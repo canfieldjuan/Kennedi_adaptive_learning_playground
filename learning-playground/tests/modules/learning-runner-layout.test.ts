@@ -1,9 +1,11 @@
 /**
- * Learning Runner screen layout: the three walls are the answer buttons, so
- * nothing else on screen may cover them at any phone, tablet or desktop size.
+ * Learning Runner screen layout: at every phone, tablet and desktop size, no
+ * control, Home or the Find card covers the runner (on the ground or at the top
+ * of a jump, in any lane) or a gate she has to read as it comes in.
  */
 import { describe, expect, test } from 'vitest';
-import { computeLayout } from '../../src/modules/learning-runner/runner-art';
+import { computeLayout, gateAt, gateRect, runnerBox } from '../../src/modules/learning-runner/runner-art';
+import { GATE_AHEAD, JUMP_TOP } from '../../src/modules/learning-runner/runner-model';
 
 type Box = { x: number; y: number; w: number; h: number };
 
@@ -27,50 +29,68 @@ function screenSizes(): Array<[number, number]> {
 }
 
 describe('Learning Runner layout', () => {
-  test('nothing covers a wall, and walls and controls stay on screen, at every size', () => {
+  test('nothing covers the runner or an incoming gate, and controls stay on screen, at every size', () => {
     const sizes = screenSizes();
     expect(sizes.length).toBeGreaterThan(2000);
     const problems: string[] = [];
     for (const [w, h] of sizes) {
       const L = computeLayout(w, h);
       const controls = [L.buttons.left, L.buttons.right, L.buttons.go];
-      const covers = [...controls, L.home, L.card];
-      L.walls.forEach((wall, i) => {
-        if (!onScreen(wall, w, h)) problems.push(`${w}x${h} wall ${i} off screen`);
-        if (wall.h < 72) problems.push(`${w}x${h} wall ${i} only ${wall.h.toFixed(0)}px tall`);
-        if (wall.y < L.home.y + L.home.h) problems.push(`${w}x${h} wall ${i} reaches the top row`);
-        if (covers.some((c) => overlaps(wall, c))) problems.push(`${w}x${h} wall ${i} is covered`);
-        L.walls.forEach((other, j) => {
-          if (j > i && overlaps(wall, other)) problems.push(`${w}x${h} walls ${i} and ${j} overlap`);
-        });
-      });
-      controls.forEach((c, i) => {
-        if (!onScreen(c, w, h)) problems.push(`${w}x${h} control ${i} off screen`);
-        if (c.w < 80 || c.h < 80) problems.push(`${w}x${h} control ${i} under 80px`);
-        controls.forEach((o, j) => {
-          if (j > i && overlaps(c, o)) problems.push(`${w}x${h} controls ${i} and ${j} overlap`);
-        });
-      });
+      const covers = { Left: L.buttons.left, Right: L.buttons.right, Jump: L.buttons.go, Home: L.home, card: L.card };
+      for (const [name, c] of Object.entries(covers)) if (!onScreen(c, w, h)) problems.push(`${w}x${h} ${name} off screen`);
+      for (const c of controls) if (c.w < 80 || c.h < 80) problems.push(`${w}x${h} a control is under 80px`);
+      controls.forEach((a, i) => controls.forEach((b, j) => { if (i < j && overlaps(a, b)) problems.push(`${w}x${h} controls overlap`); }));
+      for (const x of [-1, 0, 1]) {
+        for (const lift of [0, JUMP_TOP]) {
+          const r = runnerBox(L, x, lift);
+          for (const [name, c] of Object.entries(covers)) if (overlaps(r, c)) problems.push(`${w}x${h} ${name} covers the runner in lane ${x} at height ${lift}`);
+        }
+        // A gate row is readable from the moment it shows until she reaches it.
+        for (let z = 0; z <= GATE_AHEAD; z += 2) {
+          for (const lane of [-1, 0, 1]) {
+            const g = gateRect(L, x, lane, z);
+            for (const [name, c] of Object.entries(covers)) if (overlaps(g, c)) problems.push(`${w}x${h} ${name} covers gate ${lane} at ${z} (runner lane ${x})`);
+          }
+        }
+      }
     }
-    expect(problems.slice(0, 10)).toEqual([]);
+    expect(problems.slice(0, 12)).toEqual([]);
   });
 
-  test('a landscape phone moves Go beside Right so the walls stay big', () => {
-    for (const [w, h] of [[844, 390], [667, 375], [915, 360], [568, 320]] as const) {
-      const L = computeLayout(w, h);
-      expect(L.buttons.go.y).toBe(L.buttons.right.y);
-      expect(L.buttons.go.x + L.buttons.go.w).toBeLessThan(L.buttons.right.x);
-      expect(L.walls[0].h).toBeGreaterThanOrEqual(h * 0.28);
+  test('Jump sits right above Right, or right beside it when above would cover the play', () => {
+    let beside = 0;
+    for (const [w, h] of screenSizes()) {
+      const { go, right } = computeLayout(w, h).buttons;
+      const above = go.x === right.x && go.y < right.y && right.y - (go.y + go.h) <= 12.01;
+      const next = go.y === right.y && go.x < right.x && right.x - (go.x + go.w) <= 12.01;
+      expect(above || next, `${w}x${h}`).toBe(true);
+      if (next) beside += 1;
     }
+    // Both placements are really used.
+    expect(beside).toBeGreaterThan(0);
+    const desk = computeLayout(1280, 720).buttons;
+    expect(desk.go.x).toBe(desk.right.x);
   });
 
-  test('portrait phones, tablets and desktops keep Go above Right', () => {
-    for (const [w, h] of [[390, 844], [768, 1024], [1024, 768], [1280, 720]] as const) {
+  test('a tap on a gate picks that gate, even far away where tap margins overlap', () => {
+    const problems: string[] = [];
+    for (const [w, h] of [[390, 844], [844, 390], [768, 1024], [1280, 720], [320, 568]]) {
       const L = computeLayout(w, h);
-      expect(L.buttons.go.x).toBe(L.buttons.right.x);
-      expect(L.buttons.go.y + L.buttons.go.h).toBeLessThan(L.buttons.right.y);
-      expect(L.walls[0].h).toBeGreaterThanOrEqual(h * 0.3);
-      expect(L.walls[0].w).toBeGreaterThanOrEqual(w * 0.28);
+      for (const x of [-1, 0, 1]) {
+        for (let z = 0; z <= GATE_AHEAD; z += 1) {
+          const rects = [-1, 0, 1].map((lane) => gateRect(L, x, lane, z));
+          rects.forEach((r, i) => {
+            for (const [fx, fy] of [[0.5, 0.35], [0.05, 0.5], [0.95, 0.5]]) {
+              const got = gateAt(rects, r.x + r.w * fx, r.y + r.h * fy);
+              if (got !== i) problems.push(`${w}x${h} z${z} lane ${x}: gate ${i} at ${fx},${fy} -> ${got}`);
+            }
+          });
+          // Just outside a gate's outer edge still counts for it; far outside counts for nothing.
+          expect(gateAt(rects, rects[2].x + rects[2].w + 4, rects[2].y + rects[2].h / 2)).toBe(2);
+          expect(gateAt(rects, rects[0].x - 40, rects[0].y + rects[0].h / 2)).toBeNull();
+        }
+      }
     }
+    expect(problems.slice(0, 8)).toEqual([]);
   });
 });
