@@ -130,6 +130,60 @@ Juan accepted this contract, including the child-ui amendment, on 2026-12-19
 ("Ok let's see if she likes it. Let's do it"), after the stage scenery was
 added.
 
+## Contract Amendments
+
+### 2026-12-19: spell her name (letter rows)
+
+**Why.** Juan, after hearing the Mia lines: "Find the letter D! D, like
+Kennedi!" makes no sense, because Kennedi only starts with K. "Let's spell
+your name ... and since it's a part of the game, we can just have her run and
+jump and move to the left and the right and find those letters herself." She
+can already spell her name quickly. Accepted: "yes, write the amendment and
+build it".
+
+**What she does.** This replaces the single letter rows ("letters K E N D I"
+above); every other kind is unchanged.
+
+- When the game picks a letter row, a **spelling turn** starts. The voice
+  says "Let's spell your name!" and the next 7 gate rows are her name in
+  order: K, E, N, N, E, D, I. Each prompt is "Find the K!", "Find the E!",
+  and so on.
+- The card shows her name with the letters she has found filled in, the
+  letter to find highlighted, and the rest as blanks.
+- A wrong gate works as for every question: it pops softly, the voice says
+  what it was ("That's the letter D."), and the next row asks the same letter
+  again in a new order with the right gate glowing gold. The turn does not
+  restart.
+- Hurdles, stars and steering carry on between rows as usual, and the row
+  spacing is the same.
+- After the I, the voice says "You spelled Kennedi!" (instead of "Yes! The
+  letter I!") while she keeps running. There is no pause, banner or extra
+  screen.
+- After a spelling turn, rows go back to the usual mix. The next row is not
+  another spelling turn.
+- Each letter's choices are the right letter plus two other letters of her
+  name (K, E, N, D, I). The lane rule (the right gate is never in the same
+  lane three rows running) still applies.
+- Right gates in a spelling turn count toward the ladder like any other. A
+  step up during a turn changes the scenery, and the turn carries on.
+- Turns are not saved: a new visit starts with no turn in progress.
+
+**Lines.** `intro.letter` becomes "Let's spell your name!" and is said at the
+start of every spelling turn, not only once per visit. `find.letter.<L>`
+becomes "Find the <L>!". The new line `spelled` is "You spelled Kennedi!".
+The `yes.letter.<L>` and `that.letter.<L>` lines are unchanged.
+
+**Must touch.** `runner-questions.ts` (the spelling question for a position;
+an optional kind to avoid), `runner-model.ts` (the turn's position, the
+intro at each turn's start, the closing line, no spelling turn twice in a
+row), `runner-lines.ts`, `runner-art.ts` (the name on the card),
+`LearningRunner.ts` (status text names the letter), model tests, a browser
+test, and the voice manifests. Clips for the changed and new lines follow in
+the voice PR.
+
+**Must not change.** Everything in the Must Not Change list above, the other
+kinds, gate timing, hurdles, stars, the ladder key, the session-limit stop.
+
 ## Cold Diff Audit
 
 ### Gaps
