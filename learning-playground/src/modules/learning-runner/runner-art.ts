@@ -156,6 +156,31 @@ export function runnerBox(L: RunnerLayout, playerX: number, h: number): Rect {
   return { x: feet.x - u * 1.1, y: feet.y - u * 3, w: u * 2.2, h: u * 3.3 };
 }
 
+/** Extra room around a gate that still counts as tapping it. */
+const GATE_TAP_SLOP = 10;
+
+/**
+ * Which gate (0..2) a tap at (x, y) hits: a tap inside a gate is that gate; a
+ * tap just outside counts for the nearest gate within GATE_TAP_SLOP (far gates
+ * are small and their margins overlap).
+ */
+export function gateAt(rects: ReadonlyArray<Rect | null>, x: number, y: number): number | null {
+  let best: number | null = null;
+  let bestD = Infinity;
+  for (let i = 0; i < rects.length; i += 1) {
+    const r = rects[i];
+    if (!r) continue;
+    const dx = Math.max(r.x - x, 0, x - (r.x + r.w));
+    const dy = Math.max(r.y - y, 0, y - (r.y + r.h));
+    const d = Math.hypot(dx, dy);
+    if (d > GATE_TAP_SLOP) continue;
+    const centre = Math.hypot(x - (r.x + r.w / 2), y - (r.y + r.h / 2));
+    const score = d * 1e6 + centre;
+    if (score < bestD) { bestD = score; best = i; }
+  }
+  return best;
+}
+
 type Ctx = CanvasRenderingContext2D;
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, Ctx] {
@@ -364,10 +389,8 @@ export class RunnerView {
 
   /** The lane a tap at (x, y) points at: a gate she taps, or the lane under the tap on the track. */
   laneAt(model: RunnerModel, x: number, y: number): -1 | 0 | 1 | null {
-    for (let i = 0; i < 3; i += 1) {
-      const r = this.gateRects[i];
-      if (r && x >= r.x - 10 && x <= r.x + r.w + 10 && y >= r.y - 10 && y <= r.y + r.h + 10) return (i - 1) as -1 | 0 | 1;
-    }
+    const gate = gateAt(this.gateRects, x, y);
+    if (gate !== null) return (gate - 1) as -1 | 0 | 1;
     const L = this.layout;
     if (y <= L.horizon + 4) return null;
     const k = Math.min(1.6, (y - L.horizon) / (L.ground - L.horizon));
