@@ -56,8 +56,15 @@ gate without stopping; the run keeps going until Home.
   row, and a hurdle never sits in the lane of the right gate's approach. There
   is always a clear lane.
 - **No finish.** No five-star progress row, no celebration banner, no finish
-  screen, no Run again. The run goes on until she or a parent taps Home, or the
-  parent session timer ends the session. The star count is a tally for this
+  screen, no Run again. The run goes on until she or a parent taps Home.
+- **The parent session limit stops it.** When the session limit
+  (`session_limit_minutes`, 20 by default) is reached, the app says "Time for a
+  break!" as it does today, and the runner slows to a quiet stop: the steering
+  and jump buttons go away and only Home is left. No stars, banner or sound.
+  The limit stays reached for the rest of the app session, so going Home and
+  back into the runner shows the same quiet stop. Today the timer fires once,
+  only speaks, and stops itself (`src/app/session.ts`, `src/app/main.ts`), so
+  this has to be built; it is not already there. The star count is a tally for this
   visit only; it is not stored and buys nothing.
 - **Unchanged:** the Home link, hidden tab pauses, reduced motion, voice through
   the voice packs, sounds through `AudioService`, controls at least 80x80 px,
@@ -68,10 +75,10 @@ gate without stopping; the run keeps going until Home.
 
 `docs/contracts/child-ui.contract.md` says "Activities must be short (15-300
 seconds)" and "No infinite feed". A run that keeps going until Home breaks the
-first, and arguably the second. The proposed amendment, scoped to games whose
-own work contract says so: a game may run until the child leaves, because the
-parent session limit (`session_limit_minutes`, "Time for a break!") already
-bounds play time. "No infinite feed" stays for content feeds (scrolling lists,
+first, and arguably the second. The amendment, scoped to games whose own work
+contract says so: a game may run until the child leaves, provided the game
+stops when the parent session limit is reached (above). The limit alone does
+not stop play today, so this game builds that stop rather than relying on it. "No infinite feed" stays for content feeds (scrolling lists,
 autoplay chains).
 
 ### Correct Fix Must Touch
@@ -92,7 +99,9 @@ Stacked PRs, about 1,000 lines each, tests included:
   draw gates, hurdles and floating stars; the seven stage sceneries and the
   fade between them; tapping a gate steers to its lane;
   remove the wall buttons, the progress stars, the banner and the finish
-  screen; delete `runner-stops-model.ts`, its tests, and the lines only the
+  screen; the quiet stop at the session limit (`SessionTimer` keeps a
+  reached-state that stays set, `main.ts` passes it to the runner, and a test
+  shows the runner stopping at the limit and on re-entry); delete `runner-stops-model.ts`, its tests, and the lines only the
   stops and the finish used (`five`). Browser tests at the five sizes: steering through the right gate
   counts, a wrong gate does not end anything, a jump clears a hurdle, Home
   exits, hidden tab pauses, no page errors.
