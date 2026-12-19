@@ -103,6 +103,29 @@ function shuffle<T>(items: T[], random: () => number): T[] {
 }
 
 /**
+ * The one lane rule: the right answer is never in the same lane three questions
+ * running. `recentLanes` holds the last right-answer lanes, oldest first.
+ */
+export function laneAllowed(index: number, recentLanes: readonly number[]): boolean {
+  const n = recentLanes.length;
+  return !(n >= 2 && recentLanes[n - 1] === index && recentLanes[n - 2] === index);
+}
+
+/**
+ * The same question again (same answer, same two other choices) in a different
+ * order that keeps the lane rule.
+ */
+export function repeatQuestion(q: RunnerQuestion, random: () => number, recentLanes: readonly number[]): RunnerQuestion {
+  const orders: Array<[0 | 1 | 2, 0 | 1 | 2, 0 | 1 | 2]> = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  const options = orders
+    .map((order) => order.map((i) => q.choices[i]) as RunnerQuestion['choices'])
+    .filter((choices) => choices.some((c, i) => c !== q.choices[i]))
+    .filter((choices) => laneAllowed(choices.indexOf(q.answer), recentLanes));
+  const choices = options[Math.floor(random() * options.length)];
+  return { kind: q.kind, answer: q.answer, choices, correctIndex: choices.indexOf(q.answer) as 0 | 1 | 2 };
+}
+
+/**
  * The question for one stop. `step` is her ladder step: 60% of questions are
  * the newest kind, the rest are earlier kinds. `recentLanes` holds the last
  * right-wall lanes (oldest first); `previous` avoids asking the same thing twice.
@@ -132,10 +155,7 @@ export function generateQuestion(
   if (wrong.length < 2) throw new Error(`Learning Runner could not find two choices for ${kind} ${answer}`);
 
   let index = Math.floor(random() * 3);
-  const n = recentLanes.length;
-  if (n >= 2 && recentLanes[n - 1] === index && recentLanes[n - 2] === index) {
-    index = (index + 1 + Math.floor(random() * 2)) % 3;
-  }
+  if (!laneAllowed(index, recentLanes)) index = (index + 1 + Math.floor(random() * 2)) % 3;
   const correctIndex = index as 0 | 1 | 2;
   const choices: RunnerChoice[] = [];
   for (let lane = 0, w = 0; lane < 3; lane += 1) {

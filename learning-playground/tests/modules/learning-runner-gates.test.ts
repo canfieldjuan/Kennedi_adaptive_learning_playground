@@ -146,6 +146,24 @@ describe('Learning Runner gates', () => {
     expect(h.model.stars).toBeGreaterThanOrEqual(1);
   });
 
+  it('repeat rows change the order and never put the right gate in one lane three rows running', () => {
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const h = harness(seed % 4, seed);
+      h.plan = 'wrong';
+      h.tick(120);
+      expect(h.rows.length).toBeGreaterThan(5);
+      for (let i = 1; i < h.rows.length; i += 1) {
+        const [a, b] = [h.rows[i - 1], h.rows[i]];
+        expect(b.hint).toBe(true);
+        expect(b.question.choices, `seed ${seed} row ${i}`).not.toEqual(a.question.choices);
+        if (i >= 2) {
+          const lanes = [h.rows[i - 2], a, b].map((r) => r.question.correctIndex);
+          expect(new Set(lanes).size, `seed ${seed} rows ${i - 2}-${i}: ${lanes}`).toBeGreaterThan(1);
+        }
+      }
+    }
+  });
+
   it('staying in one lane is just an answer: wrong rows repeat, right rows move on', () => {
     const h = harness(0);
     h.plan = 'none';

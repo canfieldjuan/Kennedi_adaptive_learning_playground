@@ -15,7 +15,7 @@
  */
 
 import { nextLadderStep } from './runner-ladder';
-import { generateQuestion, introKeyFor, lineKeyFor, RUNNER_KINDS, type RunnerQuestion } from './runner-questions';
+import { generateQuestion, introKeyFor, lineKeyFor, repeatQuestion, RUNNER_KINDS, type RunnerQuestion } from './runner-questions';
 import type { RunnerLineKey } from './runner-lines';
 
 // Track units and seconds.
@@ -232,13 +232,7 @@ export class RunnerModel {
     let question: RunnerQuestion;
     if (repeat) {
       // Same answer and choices, new order, so she has to look again.
-      const order: Array<0 | 1 | 2> = [0, 1, 2];
-      for (let i = order.length - 1; i > 0; i -= 1) {
-        const j = Math.floor(this.random() * (i + 1));
-        [order[i], order[j]] = [order[j], order[i]];
-      }
-      const choices = order.map((i) => repeat.choices[i]) as RunnerQuestion['choices'];
-      question = { ...repeat, choices, correctIndex: order.indexOf(repeat.correctIndex) as 0 | 1 | 2 };
+      question = repeatQuestion(repeat, this.random, this.recentLanes);
     } else {
       question = generateQuestion(this.step, this.random, this.recentLanes, this.previous);
       this.previous = question;
