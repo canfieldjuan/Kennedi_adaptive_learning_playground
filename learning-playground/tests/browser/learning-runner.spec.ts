@@ -1,6 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 
-type Debug = { advance(seconds: number): void; model(): { t: number } };
+type Rect = { x: number; y: number; w: number; h: number };
+type Model = {
+  t: number; dist: number; speed: number; bumps: number; step: number; resting: boolean;
+  player: { x: number; target: number; h: number; jumping: boolean };
+  gate: { at: number; shown: boolean; question: { correctIndex: number } };
+  objects: Array<{ type: string; at: number; lane: number; resolved: boolean }>;
+};
+type Debug = { advance(seconds: number): void; model(): Model; gateRects(): Array<Rect | null>; freeze(on: boolean): void };
 
 const SIZES = [
   { name: 'phone', width: 390, height: 844, touch: true },
@@ -20,39 +27,53 @@ async function advance(page: Page, seconds: number): Promise<void> {
   await page.evaluate((s) => (window as unknown as { __learningRunner: Debug }).__learningRunner.advance(s), seconds);
 }
 
-async function toReadyStop(page: Page): Promise<void> {
+/** Run until the next gate row is on the track; returns the right gate's index. */
+async function toGateRow(page: Page): Promise<number> {
   const game = page.getByRole('main', { name: 'Learning Runner' });
-  for (let i = 0; i < 40 && (await game.getAttribute('data-stop')) !== 'ready'; i += 1) {
-    await advance(page, 0.5);
-    await page.waitForTimeout(20);
-  }
-  await expect(game).toHaveAttribute('data-stop', 'ready');
+  // Step in the page until the row shows, so it stops right there (the attributes lag a frame).
+  await page.evaluate(() => {
+    const d = (window as unknown as { __learningRunner: Debug }).__learningRunner;
+    const before = d.model().gate.shown ? d.model().gate.at : -1;
+    for (let i = 0; i < 60 * 40; i += 1) {
+      const g = d.model().gate;
+      if (g.shown && g.at !== before) return;
+      d.advance(1 / 60);
+    }
+  });
+  await expect(game).not.toHaveAttribute('data-gate', 'none');
+  await page.waitForTimeout(50);
+  return Number(await game.getAttribute('data-answer'));
 }
 
-/** Index of the wall that takes a tap at (x, y), or -1 when something else does. */
-async function wallAt(page: Page, x: number, y: number): Promise<number> {
-  return page.evaluate(([px, py]) => {
-    const wall = document.elementFromPoint(px, py)?.closest('.runner-wall');
-    return wall ? [...document.querySelectorAll('.runner-wall')].indexOf(wall) : -1;
-  }, [x, y]);
-}
-
-async function finishRun(page: Page): Promise<void> {
+/** Press Left/Right until she is in `lane` (-1..1). */
+async function steerWithButtons(page: Page, lane: number, tap: boolean): Promise<void> {
   const game = page.getByRole('main', { name: 'Learning Runner' });
-  for (let n = 1; n <= 5; n += 1) {
-    await toReadyStop(page);
-    const { right } = await wallIndexes(page);
-    await page.locator('.runner-wall').nth(right).click();
-    await expect(game).toHaveAttribute('data-right', String(n));
-    await advance(page, 1.5);
+  for (let i = 0; i < 3; i += 1) {
+    const now = Number(await game.getAttribute('data-lane'));
+    if (now === lane) break;
+    const button = page.getByRole('button', { name: now < lane ? 'Right' : 'Left', exact: true });
+    await (tap ? button.tap() : button.click());
+    await expect(game).not.toHaveAttribute('data-lane', String(now));
   }
-  await advance(page, 6);
-  await expect(game).toHaveAttribute('data-phase', 'finished');
+  await expect(game).toHaveAttribute('data-lane', String(lane));
 }
 
-async function wallIndexes(page: Page): Promise<{ right: number; wrong: number }> {
-  const right = Number(await page.getByRole('main', { name: 'Learning Runner' }).getAttribute('data-answer'));
-  return { right, wrong: (right + 1) % 3 };
+/** Run through the next row's right gate, steering with the keyboard inside the page. */
+async function runThroughRight(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const d = (window as unknown as { __learningRunner: Debug }).__learningRunner;
+    const key = (code: string) => window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+    const before = d.model().gate.at;
+    for (let i = 0; i < 4000 && d.model().gate.at === before; i += 1) {
+      const m = d.model();
+      if (m.gate.shown) {
+        const want = m.gate.question.correctIndex - 1;
+        if (m.player.target < want) key('ArrowRight');
+        else if (m.player.target > want) key('ArrowLeft');
+      }
+      d.advance(1 / 20);
+    }
+  });
 }
 
 test('home opens Learning Runner and its Home link goes back', async ({ page }) => {
@@ -61,7 +82,7 @@ test('home opens Learning Runner and its Home link goes back', async ({ page }) 
   await page.getByRole('link', { name: 'Learning Runner' }).click();
   const game = page.getByRole('main', { name: 'Learning Runner' });
   await expect(game).toBeVisible();
-  await expect(game).toHaveAttribute('data-phase', 'running');
+  await expect(game).toHaveAttribute('data-resting', 'false');
   await page.getByRole('link', { name: 'Home' }).click();
   await expect(page.getByRole('link', { name: 'Hungry Worm' })).toBeVisible();
   await expect(page.getByRole('main', { name: 'Learning Runner' })).toHaveCount(0);
@@ -69,101 +90,124 @@ test('home opens Learning Runner and its Home link goes back', async ({ page }) 
 });
 
 for (const size of SIZES) {
-  test(`${size.name}: big walls, a wrong tap dims one, a right tap counts`, async ({ browser }) => {
+  test(`${size.name}: never stops; a wrong gate costs nothing and glows next time; the right gate counts`, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, hasTouch: size.touch });
     const page = await context.newPage();
     const errors = watchErrors(page);
     await page.goto('/?seed=7#learning-runner');
     const game = page.getByRole('main', { name: 'Learning Runner' });
-    await toReadyStop(page);
-
-    const walls = page.locator('.runner-wall');
-    for (let i = 0; i < 3; i += 1) {
-      const box = (await walls.nth(i).boundingBox())!;
-      expect(box.width).toBeGreaterThanOrEqual(size.width * 0.28 - 1);
-      expect(box.height).toBeGreaterThanOrEqual(size.height * 0.3);
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(size.width);
-      expect(box.y + box.height).toBeLessThanOrEqual(size.height);
-    }
-    for (const name of ['Left', 'Right', 'Go']) {
+    for (const name of ['Left', 'Right', 'Jump']) {
       const box = (await page.getByRole('button', { name, exact: true }).boundingBox())!;
       expect(box.width).toBeGreaterThanOrEqual(80);
       expect(box.height).toBeGreaterThanOrEqual(80);
-    }
-    // Nothing covers a wall: its middle and all four corners take the tap.
-    for (let i = 0; i < 3; i += 1) {
-      const box = (await walls.nth(i).boundingBox())!;
-      for (const [fx, fy] of [[0.5, 0.5], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]]) {
-        expect(await wallAt(page, box.x + box.width * fx, box.y + box.height * fy), `wall ${i} at ${fx},${fy}`).toBe(i);
-      }
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height).toBeLessThanOrEqual(size.height);
     }
 
-    const { right, wrong } = await wallIndexes(page);
-    const tap = (i: number) => (size.touch ? walls.nth(i).tap() : walls.nth(i).click());
-    await tap(wrong);
+    let right = await toGateRow(page);
+    await steerWithButtons(page, ((right + 1) % 3) - 1, size.touch);
+    await advance(page, 8);
     await expect(game).toHaveAttribute('data-wrongs', '1');
-    await expect(walls.nth(wrong)).toHaveAttribute('data-state', 'out');
-    await expect(walls.nth(wrong)).toBeDisabled();
     await expect(game).toHaveAttribute('data-right', '0');
-    await advance(page, 1);
-    await expect(game).toHaveAttribute('data-stop', 'ready');
-    await tap(right);
+    const speed = await page.evaluate(() => (window as unknown as { __learningRunner: Debug }).__learningRunner.model().speed);
+    expect(speed).toBeGreaterThan(3);
+
+    right = await toGateRow(page);
+    await expect(game).toHaveAttribute('data-hint', 'true');
+    await steerWithButtons(page, right - 1, size.touch);
+    await advance(page, 8);
     await expect(game).toHaveAttribute('data-right', '1');
     expect(errors).toEqual([]);
     await context.close();
   });
 }
 
-test('turning the tablet mid-question keeps every wall on screen and tappable', async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+test('tapping a gate steers her into its lane', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
   const page = await context.newPage();
-  await page.goto('/?seed=3#learning-runner');
-  await toReadyStop(page);
-  await page.setViewportSize({ width: 1024, height: 768 });
-  await page.waitForTimeout(100);
-  const walls = page.locator('.runner-wall');
-  for (let i = 0; i < 3; i += 1) {
-    const box = (await walls.nth(i).boundingBox())!;
-    expect(box.x + box.width).toBeLessThanOrEqual(1024);
-    expect(box.y + box.height).toBeLessThanOrEqual(768);
-    expect(box.height).toBeGreaterThanOrEqual(768 * 0.3);
+  await page.goto('/?seed=4#learning-runner');
+  const game = page.getByRole('main', { name: 'Learning Runner' });
+  await page.evaluate(() => (window as unknown as { __learningRunner: Debug }).__learningRunner.freeze(true));
+  await toGateRow(page);
+  await advance(page, 3);
+  for (const lane of [-1, 1, 0]) {
+    await page.waitForTimeout(60);
+    const r = await page.evaluate((i) => (window as unknown as { __learningRunner: Debug }).__learningRunner.gateRects()[i], lane + 1);
+    expect(r).not.toBeNull();
+    await page.touchscreen.tap(r!.x + r!.w / 2, r!.y + r!.h * 0.35);
+    await expect(game).toHaveAttribute('data-lane', String(lane));
+    // Let the camera follow her before reading the next gate.
+    await advance(page, 0.6);
   }
-  const { right } = await wallIndexes(page);
-  await walls.nth(right).tap();
-  await expect(page.getByRole('main', { name: 'Learning Runner' })).toHaveAttribute('data-right', '1');
   await context.close();
 });
 
-test('arrow keys and Enter pick the wall in her lane', async ({ page }) => {
-  await page.goto('/?seed=9#learning-runner');
-  await toReadyStop(page);
-  const game = page.getByRole('main', { name: 'Learning Runner' });
-  await page.keyboard.press('ArrowLeft');
-  await expect(game).toHaveAttribute('data-lane', '-1');
-  await page.keyboard.press('Enter');
-  const right = Number(await game.getAttribute('data-answer'));
-  if (right === 0) await expect(game).toHaveAttribute('data-right', '1');
-  else await expect(game).toHaveAttribute('data-wrongs', '1');
+test('Space jumps, and a jump in time clears a hurdle', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/?seed=11#learning-runner');
+  const result = await page.evaluate(() => {
+    const d = (window as unknown as { __learningRunner: Debug }).__learningRunner;
+    const key = (code: string) => window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+    let cleared = 0;
+    let jumped = false;
+    for (let i = 0; i < 60 * 20; i += 1) {
+      const m = d.model();
+      const lane = Math.round(m.player.x);
+      const ahead = m.objects.find((o) => o.type === 'hurdle' && !o.resolved && o.lane === lane && o.at - m.dist > 0 && o.at - m.dist < 2.8);
+      if (ahead) { key('Space'); jumped ||= d.model().player.jumping; }
+      const before = m.objects.filter((o) => o.type === 'hurdle' && o.resolved && o.lane === lane).length;
+      d.advance(1 / 20);
+      cleared += Math.max(0, d.model().objects.filter((o) => o.type === 'hurdle' && o.resolved && o.lane === lane).length - before);
+    }
+    return { cleared, jumped, bumps: d.model().bumps };
+  });
+  expect(result.jumped).toBe(true);
+  expect(result.cleared).toBeGreaterThan(0);
+  expect(result.bumps).toBe(0);
+  expect(errors).toEqual([]);
 });
 
-test('five right answers finish the run, store the next step, and Run again uses it', async ({ page }) => {
+test('five right gates move her up a stage: the scenery changes and the stage is remembered', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/?seed=5#learning-runner');
   await page.evaluate(() => window.localStorage.removeItem('learning-runner.ladder-step'));
   await page.reload();
   const game = page.getByRole('main', { name: 'Learning Runner' });
   await expect(game).toHaveAttribute('data-step', '0');
-  await finishRun(page);
-  await expect(page.getByRole('button', { name: 'Run again' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Home' }).last()).toBeVisible();
-  expect(await page.evaluate(() => window.localStorage.getItem('learning-runner.ladder-step'))).toBe('1');
-  await advance(page, 30);
-  await expect(game).toHaveAttribute('data-stop', 'none');
-  await page.getByRole('button', { name: 'Run again' }).click();
-  await expect(game).toHaveAttribute('data-phase', 'running');
+  await expect(game).toHaveAttribute('data-scene', 'meadow');
+  for (let n = 1; n <= 5; n += 1) {
+    await runThroughRight(page);
+    await expect(game).toHaveAttribute('data-right', String(n));
+  }
   await expect(game).toHaveAttribute('data-step', '1');
-  await expect(game).toHaveAttribute('data-right', '0');
+  await expect(game).toHaveAttribute('data-scene', 'beach');
+  expect(await page.evaluate(() => window.localStorage.getItem('learning-runner.ladder-step'))).toBe('1');
+  // No finish: nothing to dismiss, and she keeps running.
+  await expect(page.getByRole('button', { name: 'Run again' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Jump', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(game).toHaveAttribute('data-step', '1');
+  await expect(game).toHaveAttribute('data-scene', 'beach');
+  expect(errors).toEqual([]);
+});
+
+test('at the parent session limit she slows to a quiet stop with only Home, also after coming back', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/#home');
+  await page.evaluate(() => window.localStorage.setItem('lp_parent_settings', JSON.stringify({ session_limit_minutes: 0.03 })));
+  await page.goto('/?seed=3#learning-runner');
+  const game = page.getByRole('main', { name: 'Learning Runner' });
+  await expect(game).toHaveAttribute('data-resting', 'true', { timeout: 5000 });
+  for (const name of ['Left', 'Right', 'Jump']) await expect(page.getByRole('button', { name, exact: true })).toBeHidden();
+  await advance(page, 5);
+  const m = await page.evaluate(() => (window as unknown as { __learningRunner: Debug }).__learningRunner.model());
+  expect(m.speed).toBe(0);
+  await expect(game).toHaveAttribute('data-gate', 'none');
+  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('link', { name: 'Learning Runner' }).click();
+  await expect(game).toHaveAttribute('data-resting', 'true');
+  await expect(page.getByRole('button', { name: 'Jump', exact: true })).toBeHidden();
+  await page.evaluate(() => window.localStorage.removeItem('lp_parent_settings'));
   expect(errors).toEqual([]);
 });
 
@@ -185,17 +229,10 @@ test('a hidden tab pauses the run', async ({ page }) => {
   await expect.poll(clock).toBeGreaterThan(before + 0.2);
 });
 
-test('Enter on a focused Home link goes home, during the run and on the finish screen', async ({ page }) => {
+test('Enter on the focused Home link goes home', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/?seed=9#learning-runner');
   await page.locator('a.runner-home').focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('link', { name: 'Hungry Worm' })).toBeVisible();
-  await expect(page.getByRole('main', { name: 'Learning Runner' })).toHaveCount(0);
-
-  await page.goto('/?seed=5#learning-runner');
-  await finishRun(page);
-  await page.locator('a.runner-finish__home').focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('link', { name: 'Hungry Worm' })).toBeVisible();
   await expect(page.getByRole('main', { name: 'Learning Runner' })).toHaveCount(0);

@@ -129,3 +129,79 @@ values for Kennedi to try; changing them later is tuning, not a contract change.
 Juan accepted this contract, including the child-ui amendment, on 2026-12-19
 ("Ok let's see if she likes it. Let's do it"), after the stage scenery was
 added.
+
+## Cold Diff Audit
+
+### Gaps
+
+PR 2 (model, #208):
+- Not reachable in the app on its own; the screen kept the old model until PR 3.
+- About 1,150 counted lines, because the old model was kept as a byte-identical
+  copy (`runner-stops-model.ts`, 457 lines) so main stayed green between PRs.
+
+PR 3 (screen):
+- Sounds are still the app's two child-safe cues: a right gate plays
+  `soft_chime`; a wrong gate or bump plays `soft_boing`. Jump, hop, star and
+  lane sounds stay silent until `src/core/audio.ts` gets more cues (follow-up,
+  unchanged from the first port).
+- Voice for the runner lines is still device speech until PR 4 renders the
+  voice packs; the `five` line is gone from the table.
+- Gates are drawn on the canvas, so they are not separate accessible buttons.
+  Left, Right and Jump stay real buttons, and the status region announces each
+  prompt ("Find cat"), a right gate ("Yes!") and a wrong gate or bump ("Boing!").
+- The dev-only debug hook gained `gateRects()` and `freeze()` so browser tests
+  can tap a drawn gate and move time without races; both are stripped from
+  production builds (`import.meta.env.DEV`).
+- The session-limit stop is only built for this game; the other games still
+  only hear "Time for a break!" (issue #209).
+
+### Change By Change Reconstruction
+
+- `src/app/session.ts`: `limitReached()` is true once elapsed time reaches the
+  limit and stays true after the timer stops.
+- `src/app/main.ts`: passes `() => sessionTimer.limitReached()` to the runner.
+- `runner-model.ts`: `rest()` and `resting` (speed eases to 0; no rows,
+  prompts, stars, hurdles or input after); exports `JUMP_TOP` from its own jump
+  constants.
+- `runner-art.ts`: seven stage sceneries (`RUNNER_SCENES`) with a 2 s fade
+  (track colours switch halfway); gate rows on posts with a dashed outline on her
+  lane and a gold glow on a repeat row; logs and hay bales; big sparkle stars; a
+  star count without the five-star row; no walls or banner. `project`,
+  `gateRect`, `runnerBox` and `coversPlay` are pure geometry shared by the
+  drawing, the tap handling and the layout test; Jump stacks above Right only
+  when that spot covers neither the runner nor an incoming gate, and the track
+  rises a little when needed so no control covers play.
+- `LearningRunner.ts`: no walls, finish or Run again; a tap on a gate or a lane
+  steers there and a tap on the runner (or her own lane) jumps; the ladder is
+  saved on each `stage` event; the quiet stop at the session limit hides
+  Left/Right/Jump.
+- `learning-runner.css`: wall, finish and Go-highlight rules removed;
+  `.runner-btn[hidden]` hides a control.
+- `runner-lines.ts`, `runner-questions.ts`: the `five` line removed.
+- `runner-stops-model.ts` and its tests deleted.
+
+### Contract Traceability
+
+| Contract rule | Test |
+| --- | --- |
+| Never stops; gates about every 15 s, 5-6 s to steer | `learning-runner-gates.test.ts` "never stops", "shows a row GATE_AHEAD before it"; browser "never stops" at five sizes |
+| Right gate: star + praise | gates test "right gate"; browser five sizes |
+| Wrong gate: nothing lost, same question, new order, gold glow | gates tests "wrong gate", "repeat rows"; browser five sizes (`data-hint`) |
+| Tapping a gate steers there | browser "tapping a gate" |
+| Hurdles from stage 1, fair spacing, jump clears, bump slows | gates hurdle tests; browser "Space jumps, and a jump in time clears a hurdle" |
+| Floating stars only in the air; big star 3 | gates "floating stars" |
+| Stage per five right gates, scenery changes, remembered | gates "every five right gates"; browser "five right gates move her up a stage" |
+| No finish | gates "has no finish"; browser stage test (no Run again) |
+| Session limit stops quietly, also on re-entry | gates "session-limit stop"; `tests/core/session-timer.test.ts`; browser "parent session limit" |
+| Nothing covers the runner or an incoming gate, controls at least 80 px | `learning-runner-layout.test.ts` (2,000+ sizes); browser five sizes |
+
+### Verification
+
+- `npm run typecheck`, `npm test`, `npm run build`, and `npx playwright test`
+  (whole browser suite) on the PR 3 head; the Learning Runner browser file was
+  also run three times in a row, and the gate-tap test 20 times.
+- Planted bugs: 17 model rules plus the two repeat-row rules, each caught, with
+  passing controls (PR 2 and its Codex fix).
+- Looked at in a real browser: all seven sceneries, a gate row far and near, the
+  gold-glow repeat row, a portrait phone, and the session-limit stop.
+

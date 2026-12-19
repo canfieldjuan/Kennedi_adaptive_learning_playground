@@ -284,3 +284,35 @@ describe('Learning Runner hurdles and floating stars', () => {
     expect(high.every((e) => e.value === 1 || e.value === 3)).toBe(true);
   });
 });
+
+describe('Learning Runner session-limit stop', () => {
+  it('slows to a stop and nothing new comes; steering and jumping do nothing', () => {
+    const h = harness(0);
+    h.hopper = true;
+    h.tick(30);
+    const before = { said: h.said.length, rows: h.rows.length, x: h.model.player.target };
+    h.model.rest();
+    h.events.length = 0;
+    h.tick(4);
+    expect(h.model.speed).toBe(0);
+    const dist = h.model.dist;
+    h.model.steerTo(h.model.player.target === 1 ? -1 : 1);
+    h.model.act('left');
+    h.model.act('up');
+    h.tick(30);
+    expect(h.model.dist).toBe(dist);
+    expect(h.model.player.target).toBe(before.x);
+    expect(h.model.player.jumping).toBe(false);
+    expect(h.said.length).toBe(before.said);
+    expect(h.rows.length).toBe(before.rows);
+    expect(h.events.filter((e) => e.type !== 'land')).toEqual([]);
+  });
+
+  it('a model that starts resting never moves', () => {
+    const h = harness(0);
+    h.model.rest();
+    h.tick(20);
+    expect(h.model.dist).toBe(0);
+    expect(h.events.filter((e) => e.type === 'gate')).toEqual([]);
+  });
+});

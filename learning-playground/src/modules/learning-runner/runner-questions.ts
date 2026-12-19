@@ -76,7 +76,7 @@ export function introKeyFor(kind: RunnerKind): RunnerLineKey {
 
 /** Every line the game can say: used to prove the table and the voice packs are complete. */
 export function allRunnerLineKeys(): RunnerLineKey[] {
-  const keys = new Set<RunnerLineKey>(['start', 'five']);
+  const keys = new Set<RunnerLineKey>(['start']);
   for (const kind of RUNNER_KINDS) {
     keys.add(introKeyFor(kind));
     for (const value of choicePool(kind)) {

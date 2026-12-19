@@ -140,7 +140,7 @@ function handleRoute(route: Route): void {
       renderHungryWorm(app, audio);
       break;
     case 'learning-runner':
-      renderLearningRunner(app, speech, audio);
+      renderLearningRunner(app, speech, audio, () => sessionTimer.limitReached());
       break;
     case 'math':
       renderMathGardenMenu(app, speech);

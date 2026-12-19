@@ -54,4 +54,9 @@ export class SessionTimer {
   onLimitReached(handler: () => void): void {
     this._onLimitReached = handler;
   }
+
+  /** True from the moment the limit is reached until the app reloads (it does not reset when the timer stops). */
+  limitReached(): boolean {
+    return this._startTime !== 0 && this.elapsedMs() >= this._limitMs;
+  }
 }
