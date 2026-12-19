@@ -184,6 +184,43 @@ the voice PR.
 **Must not change.** Everything in the Must Not Change list above, the other
 kinds, gate timing, hurdles, stars, the ladder key, the session-limit stop.
 
+### 2026-12-19: a pause button
+
+**Why.** Juan: "she wants a pause button too". The only pause today is
+automatic, when the tab is hidden.
+
+**What she does.**
+
+- A round **Pause** button (at least 80x80 px, a ⏸ icon, labelled "Pause")
+  sits in the top row just left of Home.
+- Tapping it freezes the run where it is. Running, gate rows, hurdles, stars
+  and the scenery fade all stop, and the voice stops mid-line. The screen
+  dims, and a big **Play** button (▶, at least 120 px) appears in the middle.
+  Left, Right and Jump are hidden while paused, and steering or jumping does
+  nothing.
+- Tapping Play, or the Pause button again, carries on from exactly where she
+  was. If a gate row is on the track, the voice says its prompt again
+  ("Find the cat!"), so she knows what to look for.
+- Keyboard: P or Escape pauses and resumes. Space still only jumps.
+- Hiding the tab still pauses on its own. Coming back to the tab after she
+  paused leaves the game paused until she taps Play.
+- Home still works while paused.
+- The parent session timer keeps counting while paused, since it measures
+  time on the device. If the limit passes during a pause, Play leads straight
+  to the quiet stop. The Pause button is hidden in the quiet stop.
+
+**Must touch.** `LearningRunner.ts` (the button, the overlay, input while
+paused, the prompt on resume), `learning-runner.css`, `runner-art.ts` (the
+top-row slot for Pause in the layout), `runner-model.ts` (repeat the current
+prompt), the layout test (Pause covers nothing in play and stays clear of
+Home and the card), the browser tests (pause stops time and input, resume
+carries on and repeats the prompt, Home works while paused, the quiet stop
+hides Pause), and the model test for the repeated prompt.
+
+**Must not change.** Everything in the Must Not Change list above, the
+gate, hurdle, star and spelling rules, the session timer, the hidden-tab
+pause.
+
 ## Cold Diff Audit
 
 ### Gaps
