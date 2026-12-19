@@ -1,0 +1,7 @@
+{
+  "comment": "How long a clip of a line may be. Measured on the approved Emma and Dad packs (0.05-0.41 s per character). An empty clip from a dropped model server is too short; a runaway Orpheus render is too long. Read by generate_voice_pack.py and tests/contract/voice-pack.test.ts.",
+  "min_seconds": 0.3,
+  "min_seconds_per_char": 0.035,
+  "max_seconds": 2.5,
+  "max_seconds_per_char": 0.2
+}

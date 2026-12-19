@@ -180,6 +180,15 @@ describe('voice pack speech', () => {
     expect(MockAudio.instances[1].src).toContain('/voice/emma/');
   });
 
+  test('a saved pack the app no longer ships (the retired Dad pack) plays the default pack', async () => {
+    const base = createBase();
+    const second: VoiceManifest = { pack: 'other', voice: 'x/other', lines: manifest.lines };
+    const speech = new VoicePackSpeech(base, [second, manifest], 'voice-pack:dad');
+    void speech.speak(PACKED_LINE);
+    expect(MockAudio.instances[0].src).toContain('/voice/other/');
+    expect(base.spoken).toEqual([]);
+  });
+
   test('disabled speech stays silent but remembers the line for repeat', async () => {
     const base = createBase();
     base.enabled = false;
