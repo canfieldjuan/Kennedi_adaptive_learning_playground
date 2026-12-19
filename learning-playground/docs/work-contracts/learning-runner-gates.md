@@ -107,7 +107,8 @@ Stacked PRs, about 1,000 lines each, tests included:
   counts, a wrong gate does not end anything, a jump clears a hurdle, Home
   exits, hidden tab pauses, no page errors.
 - **PR 4, voice**: replaces the held voice branch. Mia renders every app line;
-  the runner's final lines render in all four packs. The generator checks each
+  the runner's final lines render in every pack (three since the Dad pack was
+  retired, amendment 2026-12-19 below). The generator checks each
   clip's length and retries, so a dropped model server cannot save silent
   clips. Juan listens to the Mia set before it merges.
 
@@ -225,6 +226,38 @@ hides Pause), and the model test for the repeated prompt.
 **Must not change.** Everything in the Must Not Change list above, the
 gate, hurdle, star and spelling rules, the session timer, the hidden-tab
 pause.
+
+### 2026-12-19: retire the Dad voice; runner lines must not depend on device speech
+
+Juan: "she doesnt like my voice in the games she plays. doesnt sound exactly
+like me." Approved: "yes, remove the Dad voice and its clips". Also: "i cant
+hear anything comming from the game".
+
+Why the game was silent: the recorded packs on main do not have the runner's
+lines, so every runner line goes to the device voice, and a device with no
+speech voices (a Linux desktop browser, for one) says nothing. PR 4 fixes
+that by shipping the runner lines recorded in every pack.
+
+What changes:
+- The Dad pack leaves the app: no Dad choice in the parent panel; its
+  manifest, its clips and the generator's `--pack dad` recipe are removed
+  (still in git history). The owner's reference recording stays outside the
+  repository.
+- A device still set to Dad (or to any pack the app no longer ships) plays
+  the default pack, Mia. It must not drop to device speech, which can be
+  silent.
+- Mia, Tara and Emma ship every runner line, including the spelling lines.
+- The Dad asset record is kept and marked retired.
+
+Must touch: `voice-packs.ts`, `ParentPanel.ts`, `voice-pack.ts` (unknown pack
+falls back to the default pack), `storage.ts` comment, the manifest builder,
+the generator, the voice tests, the Dad contract and asset record.
+
+Settling evidence: a core test that a saved retired pack plays the default
+pack (and fails without the fallback); the contract test that every runner
+line is packed and every clip exists; a real browser run that records each
+line played as a Mia clip, with the default setting and with a saved Dad
+setting.
 
 ## Cold Diff Audit
 

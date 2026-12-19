@@ -470,9 +470,12 @@ and must also document every legacy asset family it modifies or re-exports.
 
 - **Asset family:** Recorded prompt/narration voice pack ("Dad")
 - **Game:** All games; parent-picker option (Tara remains the default)
-- **Status:** `look_approved` (owner listen-approvals 2026-07-13: v2 sample
-  set signed off; story pacing tuned to calm + atempo 0.96 by the owner;
-  phonics respelling variant A picked by the owner)
+- **Status:** `retired` 2026-12-19 — Kennedi doesn't like it ("doesn't
+  sound exactly like me", the owner). The pack, its manifest, its clips and
+  its generator recipe were removed from the app and the repository; a
+  device still set to Dad plays the default pack (Mia). The record below is
+  kept for history; the files are in git history before the removal.
+  (Was `look_approved`, owner listen-approvals 2026-07-13.)
 - **Production path(s):** `public/assets/audio/voice/dad/<id>.mp3`
 - **Editable source path(s):** `src/content/voice/dad-voice-manifest.json`
   + `scripts/voice/generate_voice_pack.py` (--pack dad recipe incl. the

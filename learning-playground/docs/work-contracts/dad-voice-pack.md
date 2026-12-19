@@ -1,5 +1,12 @@
 # Change Contract: Dad voice pack (owner's cloned voice, third pack)
 
+> **Retired 2026-12-19.** Kennedi doesn't like the Dad voice: "doesnt sound
+> exactly like me" (the owner). The owner approved removing it: "yes, remove
+> the Dad voice and its clips". The pack, its manifest, its clips and the
+> generator's `--pack dad` recipe are gone from the app and the repository
+> (still in git history). A device still set to Dad plays the default pack
+> (Mia). The owner's reference recording stays outside the repository.
+
 ## Root Cause
 
 The owner wants his own voice in the games — the strongest
