@@ -23,7 +23,7 @@ import {
   STOPS_PER_RUN,
   type RunnerEvent,
   type RunnerPorts,
-} from '../../src/modules/learning-runner/runner-model';
+} from '../../src/modules/learning-runner/runner-stops-model';
 import type { RunnerLineKey } from '../../src/modules/learning-runner/runner-lines';
 
 const DT = 1 / 60;
