@@ -209,6 +209,15 @@ PR 3 (screen):
 - The session-limit stop is only built for this game; the other games still
   only hear "Time for a break!" (issue #209).
 
+Spelling amendment (2026-12-19):
+- The voice manifests on main do not list the runner lines yet; they arrive
+  with the voice PR, which rebuilds them from this table. So this change
+  touches no manifest, although the amendment's Must Touch names them.
+- "You spelled Kennedi!" is spoken; the screen shows the full name filled in
+  with the usual right-gate check, and adds no new animation.
+- A step up during a spelling turn moves the ladder as before; the turn's
+  letters keep coming, as the amendment says.
+
 ### Change By Change Reconstruction
 
 - `src/app/session.ts`: `limitReached()` is true once elapsed time reaches the
@@ -234,6 +243,25 @@ PR 3 (screen):
 - `runner-lines.ts`, `runner-questions.ts`: the `five` line removed.
 - `runner-stops-model.ts` and its tests deleted.
 
+Spelling amendment (2026-12-19):
+
+- `runner-questions.ts:25-26` `RUNNER_NAME`, her name letter by letter.
+  `:97-98` a question can carry `spell`, the letter's position.
+  `:129` `repeatQuestion` keeps every field, so a repeat keeps its `spell`.
+  `:141-150` `generateQuestion` takes an optional kind to avoid.
+  `:165-185` `spellingQuestion` (the name letter plus two other letters of her
+  name) and `placeChoices`, now the one place that applies the lane rule for
+  both kinds of question.
+- `runner-model.ts:147-150` the turn's position and the no-repeat flag.
+  `:252-262` a letter row from `generateQuestion` becomes the first spelling
+  row; later rows come from `spellingQuestion`; a wrong gate still uses
+  `repeatQuestion` first. `:275-278` the intro at every turn's first row (not
+  on its repeat). `:299-304` the last letter says `spelled` and ends the turn.
+- `runner-lines.ts:9` new `spelled`; `:14` the new intro; `:119-131` "Find
+  the <L>!".
+- `runner-art.ts:747-751, 762-782` the name on the card.
+- `LearningRunner.ts:176` `data-spell` for tests.
+
 ### Contract Traceability
 
 | Contract rule | Test |
@@ -248,6 +276,9 @@ PR 3 (screen):
 | No finish | gates "has no finish"; browser stage test (no Run again) |
 | Session limit stops quietly, also on re-entry | gates "session-limit stop"; `tests/core/session-timer.test.ts`; browser "parent session limit" |
 | Nothing covers the runner or an incoming gate, controls at least 80 px | `learning-runner-layout.test.ts` (2,000+ sizes); browser five sizes |
+| Spelling turn: name in order, intro each turn, closing line, no back-to-back turn | gates "spelling turn" tests (5 seeds + 25 seeds); browser "a letter row spells her name" |
+| Wrong letter repeats the same letter in a new order with the glow; no restart | gates "a wrong letter 0/2" |
+| Choices are letters of her name; lane rule holds | gates spelling tests; `learning-runner.test.ts` "a spelling question" |
 
 ### Verification
 
@@ -258,4 +289,9 @@ PR 3 (screen):
   passing controls (PR 2 and its Codex fix).
 - Looked at in a real browser: all seven sceneries, a gate row far and near, the
   gold-glow repeat row, a portrait phone, and the session-limit stop.
-
+- Spelling amendment: `npm test` (76 files / 1087 tests), typecheck, build,
+  the Learning Runner browser file (13 passed). Planted bugs, one per rule,
+  each caught with the unchanged code passing: no intro, no closing line,
+  back-to-back turns, wrong gate skips to the next letter, intro on a repeat,
+  letters out of name order, avoid ignored, turn never ends. Card checked in
+  a real browser on a desktop size and a portrait phone.

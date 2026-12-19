@@ -15,7 +15,7 @@
  */
 
 import { nextLadderStep } from './runner-ladder';
-import { generateQuestion, introKeyFor, lineKeyFor, repeatQuestion, RUNNER_KINDS, type RunnerQuestion } from './runner-questions';
+import { generateQuestion, introKeyFor, lineKeyFor, repeatQuestion, RUNNER_KINDS, RUNNER_NAME, spellingQuestion, type RunnerQuestion } from './runner-questions';
 import type { RunnerLineKey } from './runner-lines';
 
 // Track units and seconds.
@@ -144,6 +144,10 @@ export class RunnerModel {
   private readonly introduced = new Set<string>();
   private readonly recentLanes: number[] = [];
   private previous: RunnerQuestion | null = null;
+  /** The letter of her name the spelling turn is on, or null outside a turn. */
+  private spellAt: number | null = null;
+  /** The last turn was a spelling turn, so the next row is something else. */
+  private justSpelled = false;
   private rightsThisStage = 0;
   /** Track distance up to which stars and hurdles have been placed. */
   private placedTo = 0;
@@ -245,8 +249,16 @@ export class RunnerModel {
     if (repeat) {
       // Same answer and choices, new order, so she has to look again.
       question = repeatQuestion(repeat, this.random, this.recentLanes);
+    } else if (this.spellAt !== null) {
+      question = spellingQuestion(this.spellAt, this.random, this.recentLanes);
     } else {
-      question = generateQuestion(this.step, this.random, this.recentLanes, this.previous);
+      question = generateQuestion(this.step, this.random, this.recentLanes, this.previous, this.justSpelled ? 'letter' : undefined);
+      this.justSpelled = false;
+      if (question.kind === 'letter') {
+        // A letter row starts a spelling turn: her name, in order.
+        this.spellAt = 0;
+        question = spellingQuestion(0, this.random, this.recentLanes);
+      }
       this.previous = question;
     }
     this.recentLanes.push(question.correctIndex);
@@ -260,7 +272,10 @@ export class RunnerModel {
     g.shown = true;
     const q = g.question;
     const keys: RunnerLineKey[] = [];
-    if (q.kind === RUNNER_KINDS[this.step] && !this.introduced.has(q.kind)) {
+    if (q.spell === 0 && !g.hint) {
+      // Every spelling turn starts with "Let's spell your name!".
+      keys.push(introKeyFor('letter'));
+    } else if (q.kind !== 'letter' && q.kind === RUNNER_KINDS[this.step] && !this.introduced.has(q.kind)) {
       keys.push(introKeyFor(q.kind));
       this.introduced.add(q.kind);
     }
@@ -281,7 +296,12 @@ export class RunnerModel {
       this.right += 1;
       this.stars += 1;
       this.ports.sound('right');
-      this.ports.say([lineKeyFor(q.kind, 'yes', q.answer)]);
+      const last = q.spell === RUNNER_NAME.length - 1;
+      this.ports.say([last ? 'spelled' : lineKeyFor(q.kind, 'yes', q.answer)]);
+      if (q.spell !== undefined) {
+        this.spellAt = last ? null : q.spell + 1;
+        this.justSpelled = last;
+      }
       this.emit({ type: 'right', gate });
       this.rightsThisStage += 1;
       if (this.rightsThisStage >= RIGHTS_PER_STAGE) {

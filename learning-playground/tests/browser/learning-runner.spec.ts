@@ -4,7 +4,7 @@ type Rect = { x: number; y: number; w: number; h: number };
 type Model = {
   t: number; dist: number; speed: number; bumps: number; step: number; resting: boolean;
   player: { x: number; target: number; h: number; jumping: boolean };
-  gate: { at: number; shown: boolean; question: { correctIndex: number } };
+  gate: { at: number; shown: boolean; question: { correctIndex: number; answer: string | number } };
   objects: Array<{ type: string; at: number; lane: number; resolved: boolean }>;
 };
 type Debug = { advance(seconds: number): void; model(): Model; gateRects(): Array<Rect | null>; freeze(on: boolean): void };
@@ -188,6 +188,34 @@ test('five right gates move her up a stage: the scenery changes and the stage is
   await page.reload();
   await expect(game).toHaveAttribute('data-step', '1');
   await expect(game).toHaveAttribute('data-scene', 'beach');
+  expect(errors).toEqual([]);
+});
+
+test('a letter row spells her name: K E N N E D I, one gate row per letter, then back to the mix', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/?seed=3#learning-runner');
+  await page.evaluate(() => window.localStorage.setItem('learning-runner.ladder-step', '4'));
+  await page.reload();
+  const game = page.getByRole('main', { name: 'Learning Runner' });
+  await expect(game).toHaveAttribute('data-step', '4');
+  for (let i = 0; i < 20 && (await game.getAttribute('data-spell')) !== '0'; i += 1) {
+    await toGateRow(page);
+    if ((await game.getAttribute('data-spell')) === '0') break;
+    await runThroughRight(page);
+  }
+  const letters: string[] = [];
+  for (let at = 0; at < 7; at += 1) {
+    if (at > 0) await toGateRow(page);
+    await expect(game).toHaveAttribute('data-spell', String(at));
+    await expect(game).toHaveAttribute('data-kind', 'letter');
+    letters.push(await page.evaluate(() => String((window as unknown as { __learningRunner: Debug }).__learningRunner.model().gate.question.answer)));
+    await expect(page.getByRole('status')).toHaveText(`Find letter ${letters.at(-1)}`);
+    await runThroughRight(page);
+  }
+  expect(letters.join('')).toBe('KENNEDI');
+  await toGateRow(page);
+  await expect(game).not.toHaveAttribute('data-kind', 'letter');
+  await expect(game).toHaveAttribute('data-spell', '');
   expect(errors).toEqual([]);
 });
 

@@ -173,6 +173,7 @@ export function renderLearningRunner(
     d.answer = ahead ? String(g.question.correctIndex) : '';
     d.kind = ahead ? g.question.kind : '';
     d.hint = ahead && g.hint ? 'true' : 'false';
+    d.spell = ahead && g.question.spell !== undefined ? String(g.question.spell) : '';
   }
 
   function step(dt: number): void {
