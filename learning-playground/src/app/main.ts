@@ -29,10 +29,7 @@ import {
 import { AudioService } from '../core/audio';
 import { SpeechService } from '../core/speech';
 import { VoicePackSpeech } from '../core/voice-pack';
-import type { VoiceManifest } from '../core/voice-lines';
-import emmaVoiceManifest from '../content/voice/emma-voice-manifest.json';
-import taraVoiceManifest from '../content/voice/tara-voice-manifest.json';
-import dadVoiceManifest from '../content/voice/dad-voice-manifest.json';
+import { VOICE_PACKS } from '../content/voice/voice-packs';
 import { StorageService } from '../core/storage';
 import { applyParentApprovedDifficulty } from '../core/parent-difficulty-application';
 import type { LearningActivity } from '../types/activity';
@@ -87,13 +84,10 @@ for (const activity of APPROVED_ACTIVITIES) {
 // — Services —
 const storage = new StorageService();
 const settings = storage.getSettings();
-// The Emma voice pack speaks known lines from local recorded clips; anything
-// unpacked (or a parent-chosen device voice) goes through speech synthesis.
-const speech = new VoicePackSpeech(new SpeechService(settings.speech_enabled), [
-  taraVoiceManifest as unknown as VoiceManifest,
-  emmaVoiceManifest as unknown as VoiceManifest,
-  dadVoiceManifest as unknown as VoiceManifest,
-]);
+// Recorded voice packs speak known lines from local clips; the first pack
+// (Mia) is the default. Anything unpacked (or a parent-chosen device voice)
+// goes through speech synthesis.
+const speech = new VoicePackSpeech(new SpeechService(settings.speech_enabled), VOICE_PACKS);
 speech.setVoiceURI(settings.speech_voice_uri);
 const audio = new AudioService(settings.sound_enabled);
 const sessionId = createSessionId();

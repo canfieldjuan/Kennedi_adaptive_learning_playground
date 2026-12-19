@@ -74,8 +74,12 @@ export class VoicePackSpeech implements SpeechServiceInterface {
       return this.packs.get(this.defaultPack) ?? null;
     }
     if (this.voiceURI.startsWith(VOICE_PACK_URI_PREFIX)) {
+      // A pack the app no longer ships (the retired Dad pack) plays the
+      // default pack rather than dropping to device speech.
       return (
-        this.packs.get(this.voiceURI.slice(VOICE_PACK_URI_PREFIX.length)) ?? null
+        this.packs.get(this.voiceURI.slice(VOICE_PACK_URI_PREFIX.length)) ??
+        this.packs.get(this.defaultPack) ??
+        null
       );
     }
     return null;

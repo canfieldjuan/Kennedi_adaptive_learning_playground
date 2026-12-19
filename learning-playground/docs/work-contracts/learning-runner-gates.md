@@ -107,7 +107,8 @@ Stacked PRs, about 1,000 lines each, tests included:
   counts, a wrong gate does not end anything, a jump clears a hurdle, Home
   exits, hidden tab pauses, no page errors.
 - **PR 4, voice**: replaces the held voice branch. Mia renders every app line;
-  the runner's final lines render in all four packs. The generator checks each
+  the runner's final lines render in every pack (three since the Dad pack was
+  retired, amendment 2026-12-19 below). The generator checks each
   clip's length and retries, so a dropped model server cannot save silent
   clips. Juan listens to the Mia set before it merges.
 
@@ -225,6 +226,38 @@ hides Pause), and the model test for the repeated prompt.
 **Must not change.** Everything in the Must Not Change list above, the
 gate, hurdle, star and spelling rules, the session timer, the hidden-tab
 pause.
+
+### 2026-12-19: retire the Dad voice; runner lines must not depend on device speech
+
+Juan: "she doesnt like my voice in the games she plays. doesnt sound exactly
+like me." Approved: "yes, remove the Dad voice and its clips". Also: "i cant
+hear anything comming from the game".
+
+Why the game was silent: the recorded packs on main do not have the runner's
+lines, so every runner line goes to the device voice, and a device with no
+speech voices (a Linux desktop browser, for one) says nothing. PR 4 fixes
+that by shipping the runner lines recorded in every pack.
+
+What changes:
+- The Dad pack leaves the app: no Dad choice in the parent panel; its
+  manifest, its clips and the generator's `--pack dad` recipe are removed
+  (still in git history). The owner's reference recording stays outside the
+  repository.
+- A device still set to Dad (or to any pack the app no longer ships) plays
+  the default pack, Mia. It must not drop to device speech, which can be
+  silent.
+- Mia, Tara and Emma ship every runner line, including the spelling lines.
+- The Dad asset record is kept and marked retired.
+
+Must touch: `voice-packs.ts`, `ParentPanel.ts`, `voice-pack.ts` (unknown pack
+falls back to the default pack), `storage.ts` comment, the manifest builder,
+the generator, the voice tests, the Dad contract and asset record.
+
+Settling evidence: a core test that a saved retired pack plays the default
+pack (and fails without the fallback); the contract test that every runner
+line is packed and every clip exists; a real browser run that records each
+line played as a Mia clip, with the default setting and with a saved Dad
+setting.
 
 ## Cold Diff Audit
 
@@ -376,4 +409,61 @@ Pause amendment (2026-12-19):
   Escape ignored, controls stay while paused, Pause overlaps Home,
   repeatPrompt in the quiet stop, repeatPrompt with no row. Paused screen
   checked in a real browser.
+
+### PR 4 (voice) audit
+
+Gaps:
+- **Tara has 16 bad old clips** (15 empty and one 44 s runaway, all from
+  before this PR; none are runner lines). `--check` lists them. They still
+  fall back to device speech; a separate repair PR re-renders them. The new
+  length test covers Mia and the runner lines only, so it does not fail on
+  them.
+- **First line before any tap:** browsers block sound until the page is
+  tapped. A game opened straight from a link says its first line ("Let's go,
+  Kennedi!") through the device voice. From Home (a tap) it plays the clip.
+- **Mia listen:** Juan heard the Mia listen page (all 612 lines then); the 7
+  spelling lines were rendered after it and are not on that page.
+- Six clips per pack rendered on this branch for the old "Find the letter D!
+  D, like Kennedi!" wording are left out (no line uses them).
+
+Change by change:
+- `src/content/voice/voice-packs.ts:12` `VOICE_PACKS`: Mia, Tara, Emma; the
+  first is the default. `src/app/main.ts:32,90` and
+  `ParentPanel.ts:37,866` read it; `ParentPanel.ts:786` Mia is the default
+  choice; the Dad choice is gone.
+- `src/core/voice-pack.ts:76-85` a pack the app no longer ships plays the
+  default pack instead of device speech.
+- `scripts/voice/collect-voice-lines.ts:41,214` the runner lines are voice
+  lines; `build-voice-manifest.ts:35` the Mia pack; the Dad entry is gone.
+  Manifests: 613 lines each (447 prompt, 142 story, 24 phonics).
+- `scripts/voice/generate_voice_pack.py:84` `clip_problem` (length bounds,
+  silence); `:110-131` `render_lines` writes a candidate, checks it, retries,
+  and only then replaces the clip; `:193` `--check`; `:211-213` `--check`
+  and `--ids`. The Dad recipe is removed.
+- `scripts/voice/clip-bounds.json` + `clip-bounds.ts:7,19` one owner for the
+  length rule, read by the generator and the repo test; `mp3Seconds` reads an
+  MP3's length from its frames.
+- Clips: Mia 613; Tara and Emma gain the 125 runner lines plus the 7 spelling
+  lines; Dad's 487 clips and manifest are deleted.
+- Tests: `tests/contract/voice-pack.test.ts:60` sane clip length for Mia and
+  the runner lines in every pack; `:89` every runner line is packed;
+  `tests/core/voice-pack.test.ts:183` a saved retired pack plays the default.
+
+Traceability:
+
+| Amendment rule | Evidence |
+| --- | --- |
+| Dad gone from the app and repo | `voice-packs.ts:12`; `voice-pack.test.ts` "ships every pack" (mia, tara, emma) |
+| Saved Dad setting plays Mia, not device speech | core test `:183` (fails with the fallback removed); browser run with `voice-pack:dad` saved |
+| Runner lines recorded in every pack | contract test `:89`; `--check`: Mia 613/613, Emma 613/613 |
+| No silent or runaway clip saved | `render_lines` check-before-replace; length test `:60` |
+
+Verification:
+- `npm test` (76 files / 1097 tests), typecheck, build.
+- `--check`: Mia 613/613, Emma 613/613, Tara 597/613 (the 16 old clips).
+- Real browser (Chromium, no device voices installed, which is the setup that
+  was silent): every runner line after the first played as a Mia clip, and no
+  clip failed to load, both with the default setting and with
+  `voice-pack:dad` saved.
+- Planted bug: the retired-pack fallback removed; the core test failed.
 

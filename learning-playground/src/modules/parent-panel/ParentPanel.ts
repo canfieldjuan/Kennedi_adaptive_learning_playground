@@ -34,10 +34,7 @@ import {
   VOICE_PACK_URI_PREFIX,
   DEVICE_VOICE_URI,
 } from '../../core/voice-pack';
-import type { VoiceManifest } from '../../core/voice-lines';
-import emmaVoiceManifest from '../../content/voice/emma-voice-manifest.json';
-import taraVoiceManifest from '../../content/voice/tara-voice-manifest.json';
-import dadVoiceManifest from '../../content/voice/dad-voice-manifest.json';
+import { VOICE_PACKS } from '../../content/voice/voice-packs';
 import {
   buildParentSessionReview,
   type ParentSessionReview,
@@ -784,24 +781,24 @@ function createVoiceSettingsSection(
   select.className = 'parent-voice-settings__select';
   select.id = 'parent-voice-setting';
 
-  const taraOption = document.createElement('option');
-  taraOption.value = `${VOICE_PACK_URI_PREFIX}tara`;
-  taraOption.textContent = 'Tara — storyteller (recorded, default)';
+  const miaOption = document.createElement('option');
+  miaOption.value = `${VOICE_PACK_URI_PREFIX}mia`;
+  miaOption.textContent = 'Mia — recorded (default)';
   if (
     !settings.speech_voice_uri ||
-    settings.speech_voice_uri === `${VOICE_PACK_URI_PREFIX}tara`
+    settings.speech_voice_uri === `${VOICE_PACK_URI_PREFIX}mia`
   ) {
+    miaOption.selected = true;
+  }
+  select.appendChild(miaOption);
+
+  const taraOption = document.createElement('option');
+  taraOption.value = `${VOICE_PACK_URI_PREFIX}tara`;
+  taraOption.textContent = 'Tara — storyteller (recorded)';
+  if (settings.speech_voice_uri === `${VOICE_PACK_URI_PREFIX}tara`) {
     taraOption.selected = true;
   }
   select.appendChild(taraOption);
-
-  const dadOption = document.createElement('option');
-  dadOption.value = `${VOICE_PACK_URI_PREFIX}dad`;
-  dadOption.textContent = 'Dad — recorded at home';
-  if (settings.speech_voice_uri === `${VOICE_PACK_URI_PREFIX}dad`) {
-    dadOption.selected = true;
-  }
-  select.appendChild(dadOption);
 
   const emmaOption = document.createElement('option');
   emmaOption.value = `${VOICE_PACK_URI_PREFIX}emma`;
@@ -863,12 +860,11 @@ function createVoiceSettingsSection(
   testButton.textContent = '🔊 Test voice';
   testButton.addEventListener('click', () => {
     // Preview honors the parent speech toggle (silent when speech is off) and
-    // routes through the pack so the Emma option previews the real recording.
-    const preview = new VoicePackSpeech(new SpeechService(settings.speech_enabled), [
-      taraVoiceManifest as unknown as VoiceManifest,
-      emmaVoiceManifest as unknown as VoiceManifest,
-      dadVoiceManifest as unknown as VoiceManifest,
-    ]);
+    // routes through the packs so each recorded option previews its real clip.
+    const preview = new VoicePackSpeech(
+      new SpeechService(settings.speech_enabled),
+      VOICE_PACKS
+    );
     preview.setVoiceURI(select.value || undefined);
     preview.speak('Hi! Let us play and learn.');
   });

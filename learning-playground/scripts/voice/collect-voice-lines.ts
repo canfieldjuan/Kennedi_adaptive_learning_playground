@@ -38,6 +38,7 @@ import {
   loadSeatCapacity,
 } from '../../src/modules/number-train/train-lines';
 import { getFixFeedback } from '../../src/modules/kennedis-orders/cafe-lines';
+import { RUNNER_LINES } from '../../src/modules/learning-runner/runner-lines';
 import type { BearCafeContent } from '../../src/modules/kennedis-orders/kennedis-orders.types';
 import {
   normalizeVoiceLine,
@@ -209,7 +210,10 @@ export function collectVoiceLines(): VoiceLineEntry[] {
   add("Let's check the order.");
   add('Bear starts with b-b-b. Banana starts with b-b-b.', 'phonics');
 
-  // — 4. System lines —
+  // — 4. Learning Runner: every line in its table (prompts, never phonics) —
+  for (const text of Object.values(RUNNER_LINES)) add(text, 'prompt');
+
+  // — 5. System lines —
   add('Time for a break! You did great today.'); // session timer (main.ts)
   add('Hi! Let us play and learn.'); // parent panel voice preview
   add('All done.'); // video vault completion default
