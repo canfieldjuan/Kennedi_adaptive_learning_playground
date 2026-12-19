@@ -41,7 +41,9 @@ Show it on contact and let the player recover through ordinary play right away.
 Use neutral or playful feedback. Earned stars, unlocks and collected items stay safe.
 
 ## Session rules
-- Activities must be short (15-300 seconds).
+- Activities must be short (15-300 seconds). Exception (owner, 2026-12-19): a
+  game whose own work contract says so may run until the child leaves; the
+  parent session limit still bounds play time.
 - Parent may set session limits.
 - No autoplay next activity.
-- No infinite feed.
+- No infinite feed (scrolling content lists or autoplay chains).
