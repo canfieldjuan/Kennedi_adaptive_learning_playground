@@ -79,19 +79,21 @@ autoplay chains).
 Stacked PRs, about 1,000 lines each, tests included:
 
 - **PR 1, this contract** and the child-ui amendment text.
-- **PR 2, model** (`src/modules/learning-runner/runner-model.ts`,
-  `runner-questions.ts`, `runner-lines.ts`, model tests): gate rows replace
+- **PR 2, model** (`src/modules/learning-runner/runner-model.ts`, model
+  tests). The screen cannot build against the new model, so the current model
+  moves unchanged to `runner-stops-model.ts` and the screen keeps using it until
+  PR 3; main stays green and playable between the PRs. Gate rows replace
   stops; lane at gate crossing decides right or wrong; the repeat-with-glow
   after a wrong gate; hurdles from step 0 with the airborne clear window and
   the spacing rule; floating stars collected only in the air; the ladder per
-  five right gates; no finish phase; drop lines that only the stops and the
-  finish used. Each rule gets a planted bug that a test must catch, with a
+  five right gates; no finish phase. Each rule gets a planted bug that a test must catch, with a
   passing control.
 - **PR 3, screen** (`runner-art.ts`, `LearningRunner.ts`, CSS, browser tests):
   draw gates, hurdles and floating stars; the seven stage sceneries and the
   fade between them; tapping a gate steers to its lane;
   remove the wall buttons, the progress stars, the banner and the finish
-  screen. Browser tests at the five sizes: steering through the right gate
+  screen; delete `runner-stops-model.ts`, its tests, and the lines only the
+  stops and the finish used (`five`). Browser tests at the five sizes: steering through the right gate
   counts, a wrong gate does not end anything, a jump clears a hurdle, Home
   exits, hidden tab pauses, no page errors.
 - **PR 4, voice**: replaces the held voice branch. Mia renders every app line;
