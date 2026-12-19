@@ -54,6 +54,62 @@
 .runner-btn[hidden] {
   display: none;
 }
+.runner-pause {
+  position: absolute;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 2px solid rgba(205, 185, 255, 0.5);
+  border-radius: 50%;
+  background: rgba(40, 22, 90, 0.8);
+  cursor: pointer;
+}
+/* Two bars: pause. */
+.runner-pause span {
+  width: 26px;
+  height: 30px;
+  border-left: 9px solid #fff;
+  border-right: 9px solid #fff;
+  box-sizing: border-box;
+}
+.runner-pause[aria-pressed='true'] {
+  border-color: #ffe27a;
+}
+.runner-pause[hidden] {
+  display: none;
+}
+/* While she has paused: the screen dims and a big Play button waits. */
+.runner-paused {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 5, 30, 0.55);
+}
+.runner-paused[hidden] {
+  display: none;
+}
+.runner-play {
+  display: grid;
+  place-items: center;
+  width: 140px;
+  height: 140px;
+  padding: 0;
+  border: 4px solid #fff;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #6ff6e9, #1f8fd6);
+  box-shadow: 0 0 30px rgba(111, 246, 233, 0.6);
+  cursor: pointer;
+}
+.runner-play span {
+  width: 0;
+  height: 0;
+  border-top: 30px solid transparent;
+  border-bottom: 30px solid transparent;
+  border-left: 46px solid #fff;
+  margin-left: 12px;
+}
 .runner-status {
   position: absolute;
   width: 1px;

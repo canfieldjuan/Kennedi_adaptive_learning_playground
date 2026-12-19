@@ -36,7 +36,12 @@ describe('Learning Runner layout', () => {
     for (const [w, h] of sizes) {
       const L = computeLayout(w, h);
       const controls = [L.buttons.left, L.buttons.right, L.buttons.go];
-      const covers = { Left: L.buttons.left, Right: L.buttons.right, Jump: L.buttons.go, Home: L.home, card: L.card };
+      const covers = { Left: L.buttons.left, Right: L.buttons.right, Jump: L.buttons.go, Home: L.home, Pause: L.pause, card: L.card };
+      // The top row: star count, card, Pause and Home never overlap each other.
+      const top = { stars: { x: 12, y: 12, w: L.panelW, h: 60 }, card: L.card, Pause: L.pause, Home: L.home };
+      const topItems = Object.entries(top);
+      topItems.forEach(([a, ra], i) => topItems.forEach(([b, rb], j) => { if (i < j && overlaps(ra, rb)) problems.push(`${w}x${h} ${a} overlaps ${b}`); }));
+      if (L.pause.w < 80 || L.pause.h < 80) problems.push(`${w}x${h} Pause is under 80px`);
       for (const [name, c] of Object.entries(covers)) if (!onScreen(c, w, h)) problems.push(`${w}x${h} ${name} off screen`);
       for (const c of controls) if (c.w < 80 || c.h < 80) problems.push(`${w}x${h} a control is under 80px`);
       controls.forEach((a, i) => controls.forEach((b, j) => { if (i < j && overlaps(a, b)) problems.push(`${w}x${h} controls overlap`); }));

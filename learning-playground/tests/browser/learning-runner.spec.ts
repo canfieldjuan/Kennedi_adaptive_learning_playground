@@ -226,7 +226,7 @@ test('at the parent session limit she slows to a quiet stop with only Home, also
   await page.goto('/?seed=3#learning-runner');
   const game = page.getByRole('main', { name: 'Learning Runner' });
   await expect(game).toHaveAttribute('data-resting', 'true', { timeout: 5000 });
-  for (const name of ['Left', 'Right', 'Jump']) await expect(page.getByRole('button', { name, exact: true })).toBeHidden();
+  for (const name of ['Left', 'Right', 'Jump', 'Pause']) await expect(page.getByRole('button', { name, exact: true })).toBeHidden();
   await advance(page, 5);
   const m = await page.evaluate(() => (window as unknown as { __learningRunner: Debug }).__learningRunner.model());
   expect(m.speed).toBe(0);
@@ -237,6 +237,83 @@ test('at the parent session limit she slows to a quiet stop with only Home, also
   await expect(page.getByRole('button', { name: 'Jump', exact: true })).toBeHidden();
   await page.evaluate(() => window.localStorage.removeItem('lp_parent_settings'));
   expect(errors).toEqual([]);
+});
+
+test('Pause stops everything until Play; Play carries on and says the prompt again', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/?seed=2#learning-runner');
+  const game = page.getByRole('main', { name: 'Learning Runner' });
+  const clock = () => page.evaluate(() => (window as unknown as { __learningRunner: Debug }).__learningRunner.model().t);
+  await expect(game).not.toHaveAttribute('data-gate', 'none', { timeout: 15000 });
+  const lane = await game.getAttribute('data-lane');
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(game).toHaveAttribute('data-paused', 'true');
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  for (const name of ['Left', 'Right', 'Jump']) await expect(page.getByRole('button', { name, exact: true })).toBeHidden();
+  await expect(page.getByRole('status')).toHaveText('Paused');
+  const before = await clock();
+  await page.keyboard.press(lane === '-1' ? 'ArrowRight' : 'ArrowLeft');
+  await page.keyboard.press('KeyW');
+  await page.waitForTimeout(800);
+  expect(await clock()).toBe(before);
+  await expect(game).toHaveAttribute('data-lane', lane!);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(game).toHaveAttribute('data-paused', 'false');
+  await expect(page.getByRole('status')).toHaveText(/^Find /);
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeHidden();
+  for (const name of ['Left', 'Right', 'Jump']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+  await expect.poll(clock).toBeGreaterThan(before + 0.2);
+  expect(errors).toEqual([]);
+});
+
+test('P and Escape pause and resume; tapping Pause again resumes too', async ({ page }) => {
+  await page.goto('/?seed=2#learning-runner');
+  const game = page.getByRole('main', { name: 'Learning Runner' });
+  await page.waitForTimeout(300);
+  await page.keyboard.press('KeyP');
+  await expect(game).toHaveAttribute('data-paused', 'true');
+  await page.keyboard.press('Escape');
+  await expect(game).toHaveAttribute('data-paused', 'false');
+  await page.keyboard.press('Escape');
+  await expect(game).toHaveAttribute('data-paused', 'true');
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(game).toHaveAttribute('data-paused', 'false');
+});
+
+test('her own pause holds when the tab comes back, and Home still works while paused', async ({ page }) => {
+  await page.goto('/?seed=2#learning-runner');
+  const game = page.getByRole('main', { name: 'Learning Runner' });
+  const clock = () => page.evaluate(() => (window as unknown as { __learningRunner: Debug }).__learningRunner.model().t);
+  await page.waitForTimeout(300);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const setHidden = (hidden: boolean) => page.evaluate((h) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  await setHidden(true);
+  await setHidden(false);
+  const before = await clock();
+  await page.waitForTimeout(800);
+  expect(await clock()).toBe(before);
+  await expect(game).toHaveAttribute('data-paused', 'true');
+  await page.getByRole('link', { name: 'Home' }).click();
+  await expect(page).toHaveURL(/#home$/);
+  await expect(page.getByRole('link', { name: 'Learning Runner' })).toBeVisible();
+});
+
+test('if the session limit passes during a pause, Play leads to the quiet stop', async ({ page }) => {
+  await page.goto('/#home');
+  await page.evaluate(() => window.localStorage.setItem('lp_parent_settings', JSON.stringify({ session_limit_minutes: 0.03 })));
+  await page.goto('/?seed=3#learning-runner');
+  const game = page.getByRole('main', { name: 'Learning Runner' });
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(game).toHaveAttribute('data-resting', 'true', { timeout: 5000 });
+  await expect(game).toHaveAttribute('data-paused', 'true');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(game).toHaveAttribute('data-paused', 'false');
+  for (const name of ['Left', 'Right', 'Jump', 'Pause']) await expect(page.getByRole('button', { name, exact: true })).toBeHidden();
+  await expect(page.getByRole('status')).toHaveText('Time for a break');
+  await page.evaluate(() => window.localStorage.removeItem('lp_parent_settings'));
 });
 
 test('a hidden tab pauses the run', async ({ page }) => {
