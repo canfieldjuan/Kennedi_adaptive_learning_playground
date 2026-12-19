@@ -40,6 +40,11 @@ gate without stopping; the run keeps going until Home.
   look-alike pairs in one row). The ladder moves one kind after every five
   right gates and is remembered under the same key
   (`learning-runner.ladder-step`).
+- **Stages she can see.** Each of the 7 ladder steps has its own scenery:
+  meadow, beach, forest, snow, sunset desert, candy land, space. When she moves
+  up a step, the new scenery fades in over about 2 s while she keeps running.
+  No pause, no banner, no extra sound. A visit starts in the scenery of her
+  stored step. Juan (2026-12-19): "let's see if she likes it."
 - **Things to jump over, from the very first step:** soft low hurdles (a log, a
   hay bale) in one lane. Being in the air while a hurdle passes her clears it
   (a generous window); she can also steer around it. Running into one is a
@@ -59,7 +64,7 @@ gate without stopping; the run keeps going until Home.
   everything on screen at phone (both ways round), tablet (both ways round) and
   desktop sizes.
 
-### Rule amendment this needs (Juan to accept with this contract)
+### Rule amendment this needs (accepted with this contract)
 
 `docs/contracts/child-ui.contract.md` says "Activities must be short (15-300
 seconds)" and "No infinite feed". A run that keeps going until Home breaks the
@@ -83,7 +88,8 @@ Stacked PRs, about 1,000 lines each, tests included:
   finish used. Each rule gets a planted bug that a test must catch, with a
   passing control.
 - **PR 3, screen** (`runner-art.ts`, `LearningRunner.ts`, CSS, browser tests):
-  draw gates, hurdles and floating stars; tapping a gate steers to its lane;
+  draw gates, hurdles and floating stars; the seven stage sceneries and the
+  fade between them; tapping a gate steers to its lane;
   remove the wall buttons, the progress stars, the banner and the finish
   screen. Browser tests at the five sizes: steering through the right gate
   counts, a wrong gate does not end anything, a jump clears a hurdle, Home
@@ -105,3 +111,9 @@ deployment.
 Like the first port, the game records no `ActivityAttemptEvent`. The 15 s
 gate spacing, 5 s approach, hurdle sizes and the airborne window are starting
 values for Kennedi to try; changing them later is tuning, not a contract change.
+
+## Acceptance
+
+Juan accepted this contract, including the child-ui amendment, on 2026-12-19
+("Ok let's see if she likes it. Let's do it"), after the stage scenery was
+added.
