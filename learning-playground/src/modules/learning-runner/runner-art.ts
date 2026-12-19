@@ -5,7 +5,7 @@
  */
 
 import type { RunnerChoice, RunnerQuestion } from './runner-questions';
-import { APPROACH_T, GO_T, SPAWN_AHEAD, STOPS_PER_RUN, type RunnerEvent, type RunnerModel, type RunnerStop } from './runner-model';
+import { APPROACH_T, GO_T, SPAWN_AHEAD, STOPS_PER_RUN, type RunnerEvent, type RunnerModel, type RunnerStop } from './runner-stops-model';
 
 const D = 7;
 const FONT = '"Baloo 2","Fredoka","Trebuchet MS","Segoe UI",system-ui,sans-serif';

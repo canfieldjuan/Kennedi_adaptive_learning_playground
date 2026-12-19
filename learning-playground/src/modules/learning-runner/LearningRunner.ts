@@ -10,7 +10,7 @@ import type { AudioServiceInterface, SpeechServiceInterface } from '../../types/
 import { choiceLabel, RunnerView, type Rect } from './runner-art';
 import { readLadderStep, saveLadderStep } from './runner-ladder';
 import { RUNNER_LINES, type RunnerLineKey } from './runner-lines';
-import { RunnerModel, type RunnerAction, type RunnerPorts, type RunnerSound } from './runner-model';
+import { RunnerModel, type RunnerAction, type RunnerPorts, type RunnerSound } from './runner-stops-model';
 import './learning-runner.css';
 
 const STEP = 1 / 60;

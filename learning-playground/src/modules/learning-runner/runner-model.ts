@@ -1,13 +1,16 @@
 /**
- * Learning Runner model: one run, DOM-free and deterministic for a seed.
+ * Learning Runner model: DOM-free and deterministic for a seed.
  *
- * She runs down three lanes collecting stars. About every 15 s the runner
- * stops in front of three walls and the voice asks a question; she picks a
- * wall. A wrong wall dims and she tries again; nothing is ever taken away.
- * After five right answers the run celebrates and finishes.
+ * She runs down three lanes and never stops for a question. About every 15 s
+ * a row of three gates comes toward her and the voice asks a question; the
+ * lane she is in when she crosses the row is her answer. A wrong gate pops and
+ * the same question comes back on the next row with the right gate glowing.
+ * Soft hurdles can be jumped or dodged; some stars float and need a jump.
+ * Every five right gates move her up one stage. There is no finish: the run
+ * goes on until the screen is closed.
  *
  * The screen owns drawing, input and sound. It advances the model with
- * `update(dt)`, forwards input with `act` and `choose`, and plays what the
+ * `update(dt)`, forwards input with `act` and `steerTo`, and plays what the
  * model asks for through `ports` and the drained events.
  */
 
@@ -18,30 +21,24 @@ import type { RunnerLineKey } from './runner-lines';
 // Track units and seconds.
 export const SPAWN_AHEAD = 60;
 export const RUN_SPEED = 8;
-export const FIRST_STOP = 6;
-export const STOP_EVERY = 14;
-/** A stop waits until no unresolved block is this close ahead. */
-export const STOP_CLEAR = 16;
-/** A block must pass her at least this long before the next stop is due. */
-export const BLOCK_STOP_MARGIN = 1.5;
-export const APPROACH_T = 1.1;
-export const GO_T = 0.45;
-export const BOUNCE_T = 0.6;
-export const DONE_T = 0.9;
-/** Help while she thinks: the prompt repeats at 8 s, then every 12 s; the right wall glows at 16 s. */
-export const REPEAT_FIRST = 8;
-export const REPEAT_EVERY = 12;
-export const HINT_AT = 16;
+/** Track distance from the start to the first gate row, and between rows (about 15 s of running). */
+export const FIRST_GATE = 56;
+export const GATE_EVERY = 120;
+/** A gate row appears this far ahead of her (about 6 s at full speed). */
+export const GATE_AHEAD = 48;
+/** No hurdle within this much track (1.5 s of running) before or after a gate row. */
+export const GATE_CLEAR = 12;
+/** Least track between two hurdles, so there is always time to land and a clear lane. */
+export const HURDLE_GAP = 14;
 export const BUMP_SLOW_T = 1;
-export const STOPS_PER_RUN = 5;
-/** Least time the finish celebration lasts before the finish screen. */
-export const CELEBRATE_T = 2.6;
+/** Right gates per stage. */
+export const RIGHTS_PER_STAGE = 5;
 const GRAVITY = 12;
 const JUMP_V = 4.3;
-/** Height that clears a block or reaches a floating star. */
-const CLEAR_H = 0.35;
+/** Height that clears a hurdle or reaches a floating star. */
+export const CLEAR_H = 0.35;
 
-export type RunnerSound = 'start' | 'lane' | 'jump' | 'land' | 'star' | 'go' | 'right' | 'boing' | 'hop' | 'level';
+export type RunnerSound = 'start' | 'lane' | 'jump' | 'land' | 'star' | 'right' | 'boing' | 'hop';
 
 export interface RunnerPorts {
   /** Say these lines in order, cutting off anything still playing. Returns how long they take, in seconds. */
@@ -51,49 +48,39 @@ export interface RunnerPorts {
 }
 
 export type RunnerEvent =
-  | { type: 'stop'; question: RunnerQuestion }
+  | { type: 'gate'; question: RunnerQuestion; hint: boolean }
   | { type: 'prompt'; keys: RunnerLineKey[] }
-  | { type: 'repeat' }
-  | { type: 'hint' }
-  | { type: 'pick'; wall: number }
-  | { type: 'refused'; wall: number }
-  | { type: 'right'; wall: number }
-  | { type: 'wrong'; wall: number; keys: RunnerLineKey[] }
+  | { type: 'right'; gate: number }
+  | { type: 'wrong'; gate: number; keys: RunnerLineKey[] }
+  | { type: 'stage'; step: number }
   | { type: 'star'; lane: number; high: boolean; value: number }
   | { type: 'bump'; lane: number }
   | { type: 'hop'; lane: number }
-  | { type: 'land' }
-  | { type: 'celebrate' }
-  | { type: 'finished' };
+  | { type: 'land' };
 
-export type WallState = 'idle' | 'out' | 'gone' | 'leave';
-export type StopPhase = 'approach' | 'ready' | 'going' | 'bounce' | 'done';
-export type RunPhase = 'running' | 'celebrating' | 'finished';
-
-export interface RunnerStop {
+export interface RunnerGateRow {
   question: RunnerQuestion;
-  phase: StopPhase;
-  /** Seconds in the current phase. */
-  t: number;
-  pick: number;
-  /** Seconds she has been thinking since the prompt ended (resets after a wrong pick). */
-  waitT: number;
-  promptEndsAt: number;
-  nextRepeat: number;
+  /** Track distance where the row stands. */
+  at: number;
+  /** The right gate glows: this row repeats a question she missed. */
   hint: boolean;
-  walls: [WallState, WallState, WallState];
+  /** True once the row is on the track (the prompt has been said). */
+  shown: boolean;
+  /** Gate she ran through, once she has crossed the row. */
+  crossed: number | null;
 }
 
 export interface RunnerObject {
-  type: 'star' | 'block';
+  type: 'star' | 'hurdle';
   /** Track distance where it sits. */
   at: number;
   lane: -1 | 0 | 1;
+  /** Floats at jump height: only collected while she is in the air. */
   high: boolean;
+  /** A big sparkle star (worth 3). */
+  big: boolean;
   got: boolean;
   resolved: boolean;
-  /** Seconds since it started fading out (0 = not fading). */
-  fade: number;
 }
 
 export interface RunnerPlayer {
@@ -109,7 +96,7 @@ export type RunnerAction = 'left' | 'right' | 'up';
 
 export interface RunnerOptions {
   seed: number;
-  /** Ladder step this run starts at. */
+  /** Ladder step (stage) this visit starts at. */
   step: number;
   ports: RunnerPorts;
 }
@@ -131,10 +118,10 @@ function laneOf(value: number): -1 | 0 | 1 {
 }
 
 export class RunnerModel {
-  readonly step: number;
   readonly player: RunnerPlayer = { x: 0, target: 0, h: 0, vy: 0, jumping: false };
-  phase: RunPhase = 'running';
-  /** Stars this run: one per right answer plus the ones she runs into. Not stored. */
+  /** Current stage (ladder step); moves up every five right gates. */
+  step: number;
+  /** Stars this visit: one per right gate plus the ones she collects. Not stored. */
   stars = 0;
   right = 0;
   wrongs = 0;
@@ -144,7 +131,8 @@ export class RunnerModel {
   t = 0;
   dist = 0;
   speed = 0;
-  stop: RunnerStop | null = null;
+  /** The next gate row, scheduled ahead of time so hurdles can keep clear of it. */
+  gate: RunnerGateRow;
   objects: RunnerObject[] = [];
 
   private readonly random: () => number;
@@ -152,24 +140,19 @@ export class RunnerModel {
   private readonly introduced = new Set<string>();
   private readonly recentLanes: number[] = [];
   private previous: RunnerQuestion | null = null;
-  private runT = 0;
-  private nextStopIn = FIRST_STOP;
-  private starIn = 0.5;
-  private blockIn = 3;
-  private finishAt = Infinity;
+  private rightsThisStage = 0;
+  /** Track distance up to which stars and hurdles have been placed. */
+  private placedTo = 0;
   private events: RunnerEvent[] = [];
 
   constructor(options: RunnerOptions) {
     this.random = mulberry32(options.seed);
     this.ports = options.ports;
     this.step = Math.max(0, Math.min(RUNNER_KINDS.length - 1, Math.floor(options.step)));
+    this.gate = this.scheduleGate(FIRST_GATE, null);
+    this.placedTo = 4;
     this.ports.sound('start');
     this.ports.say(['start']);
-  }
-
-  /** Ladder step to store once the run has finished. */
-  get nextStep(): number {
-    return nextLadderStep(this.step);
   }
 
   drainEvents(): RunnerEvent[] {
@@ -178,73 +161,42 @@ export class RunnerModel {
     return out;
   }
 
-  /** Left/right steer; up jumps while running, or picks the wall in her lane at a stop. */
+  /** Left/right steer one lane; up jumps. */
   act(action: RunnerAction): void {
-    if (this.phase === 'finished') return;
-    const s = this.stop;
-    if (s && s.phase !== 'ready' && s.phase !== 'bounce') return;
-    if (action === 'left' || action === 'right') {
-      const target = laneOf(this.player.target + (action === 'left' ? -1 : 1));
-      if (target !== this.player.target) {
-        this.player.target = target;
-        this.ports.sound('lane');
-      }
+    if (action === 'up') {
+      this.jump();
       return;
     }
-    if (s) {
-      if (s.phase === 'ready') this.choose(this.player.target + 1);
-      return;
-    }
-    this.jump(JUMP_V, 'jump');
+    this.steerTo(laneOf(this.player.target + (action === 'left' ? -1 : 1)));
   }
 
-  /** She picked wall `wall` (0..2). Only counts while the walls are ready and that wall is still in play. */
-  choose(wall: number): boolean {
-    const s = this.stop;
-    if (this.phase === 'finished' || !s || s.phase !== 'ready' || !Number.isInteger(wall) || wall < 0 || wall > 2) {
-      return false;
-    }
-    if (s.walls[wall] !== 'idle') {
-      this.emit({ type: 'refused', wall });
-      return false;
-    }
-    s.pick = wall;
-    s.phase = 'going';
-    s.t = 0;
-    this.player.target = laneOf(wall - 1);
-    this.jump(JUMP_V * 0.7, null);
-    this.ports.stopVoice();
-    this.ports.sound('go');
-    this.emit({ type: 'pick', wall });
-    return true;
+  /** Steer straight to a lane (a tap on a gate or a lane). */
+  steerTo(lane: number): void {
+    if (!Number.isInteger(lane) || lane < -1 || lane > 1) return;
+    const target = lane as -1 | 0 | 1;
+    if (target === this.player.target) return;
+    this.player.target = target;
+    this.ports.sound('lane');
   }
 
   update(dt: number): void {
     this.t += dt;
     this.movePlayer(dt);
 
-    if (this.phase === 'running') {
-      if (this.stop) this.stopStep(dt);
-      else this.spawnStep(dt);
-    } else if (this.phase === 'celebrating' && this.t >= this.finishAt) {
-      this.phase = 'finished';
-      this.emit({ type: 'finished' });
-    }
-
-    let target = this.phase === 'running' ? RUN_SPEED : this.phase === 'celebrating' ? RUN_SPEED / 2 : 0;
-    if (this.stop && this.stop.phase !== 'done') target = 0;
+    let target = RUN_SPEED;
     if (this.slowT > 0) {
       this.slowT = Math.max(0, this.slowT - dt);
       target *= 0.5;
     }
-    this.speed += (target - this.speed) * (1 - Math.exp(-dt * (this.stop ? 5 : 2.5)));
-    if (target === 0 && this.speed < 0.05) this.speed = 0;
+    this.speed += (target - this.speed) * (1 - Math.exp(-dt * 2.5));
     this.dist += this.speed * dt;
 
-    if (this.phase === 'running' && !this.stop) this.collide();
+    this.showGate();
+    this.place();
+    this.collide();
+    this.crossGate();
 
-    for (const o of this.objects) if (o.fade > 0) o.fade += dt;
-    this.objects = this.objects.filter((o) => o.at - this.dist > -4 && !o.got && !(o.fade > 0.4));
+    this.objects = this.objects.filter((o) => o.at - this.dist > -4 && !o.got);
   }
 
   private emit(event: RunnerEvent): void {
@@ -252,12 +204,12 @@ export class RunnerModel {
     if (this.events.length > MAX_EVENTS) this.events.shift();
   }
 
-  private jump(velocity: number, sound: RunnerSound | null): void {
+  private jump(): void {
     const p = this.player;
     if (p.jumping) return;
     p.jumping = true;
-    p.vy = velocity;
-    if (sound) this.ports.sound(sound);
+    p.vy = JUMP_V;
+    this.ports.sound('jump');
   }
 
   private movePlayer(dt: number): void {
@@ -275,161 +227,119 @@ export class RunnerModel {
     }
   }
 
-  private beginStop(): void {
-    const question = generateQuestion(this.step, this.random, this.recentLanes, this.previous);
+  /** Pick the next row's question now, so the track ahead of it can be kept fair. */
+  private scheduleGate(at: number, repeat: RunnerQuestion | null): RunnerGateRow {
+    let question: RunnerQuestion;
+    if (repeat) {
+      // Same answer and choices, new order, so she has to look again.
+      const order: Array<0 | 1 | 2> = [0, 1, 2];
+      for (let i = order.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(this.random() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      const choices = order.map((i) => repeat.choices[i]) as RunnerQuestion['choices'];
+      question = { ...repeat, choices, correctIndex: order.indexOf(repeat.correctIndex) as 0 | 1 | 2 };
+    } else {
+      question = generateQuestion(this.step, this.random, this.recentLanes, this.previous);
+      this.previous = question;
+    }
     this.recentLanes.push(question.correctIndex);
     if (this.recentLanes.length > 2) this.recentLanes.shift();
-    this.previous = question;
-    this.stop = {
-      question,
-      phase: 'approach',
-      t: 0,
-      pick: -1,
-      waitT: 0,
-      promptEndsAt: Infinity,
-      nextRepeat: REPEAT_FIRST,
-      hint: false,
-      walls: ['idle', 'idle', 'idle'],
-    };
-    // Clear the stage: far stars would otherwise show through the walls.
-    for (const o of this.objects) if (o.type === 'star' && o.fade === 0) o.fade = 0.001;
-    this.emit({ type: 'stop', question });
+    return { question, at, hint: repeat !== null, shown: false, crossed: null };
   }
 
-  private stopStep(dt: number): void {
-    const s = this.stop as RunnerStop;
-    const q = s.question;
-    s.t += dt;
-    if (s.phase === 'approach') {
-      if (s.t < APPROACH_T) return;
-      s.phase = 'ready';
-      s.t = 0;
-      const keys: RunnerLineKey[] = [];
-      if (q.kind === RUNNER_KINDS[this.step] && !this.introduced.has(q.kind)) {
-        keys.push(introKeyFor(q.kind));
-        this.introduced.add(q.kind);
-      }
-      keys.push(lineKeyFor(q.kind, 'find', q.answer));
-      s.promptEndsAt = this.t + this.ports.say(keys);
-      this.emit({ type: 'prompt', keys });
-    } else if (s.phase === 'ready' || s.phase === 'bounce') {
-      if (s.phase === 'bounce' && s.t >= BOUNCE_T) {
-        s.phase = 'ready';
-        s.t = 0;
-      }
-      if (this.t < s.promptEndsAt) return;
-      s.waitT += dt;
-      if (s.waitT >= HINT_AT && !s.hint) {
-        s.hint = true;
-        this.emit({ type: 'hint' });
-      }
-      if (s.waitT >= s.nextRepeat) {
-        this.ports.say([lineKeyFor(q.kind, 'find', q.answer)]);
-        s.nextRepeat += REPEAT_EVERY;
-        this.emit({ type: 'repeat' });
-      }
-    } else if (s.phase === 'going') {
-      if (s.t >= GO_T) this.resolvePick(s);
-    } else if (s.t >= DONE_T) {
-      this.stop = null;
-      if (this.right >= STOPS_PER_RUN) {
-        this.phase = 'celebrating';
-        return;
-      }
-      this.runT = 0;
-      this.nextStopIn = STOP_EVERY + this.random() * 2;
+  private showGate(): void {
+    const g = this.gate;
+    if (g.shown || g.at - this.dist > GATE_AHEAD) return;
+    g.shown = true;
+    const q = g.question;
+    const keys: RunnerLineKey[] = [];
+    if (q.kind === RUNNER_KINDS[this.step] && !this.introduced.has(q.kind)) {
+      keys.push(introKeyFor(q.kind));
+      this.introduced.add(q.kind);
     }
+    keys.push(lineKeyFor(q.kind, 'find', q.answer));
+    this.ports.say(keys);
+    this.emit({ type: 'gate', question: q, hint: g.hint });
+    this.emit({ type: 'prompt', keys });
   }
 
-  private resolvePick(s: RunnerStop): void {
-    const q = s.question;
-    const wall = s.pick;
-    if (wall === q.correctIndex) {
-      s.walls = s.walls.map((_, i) => (i === wall ? 'gone' : 'leave')) as RunnerStop['walls'];
+  private crossGate(): void {
+    const g = this.gate;
+    if (g.at - this.dist > 0) return;
+    const q = g.question;
+    const gate = laneOf(this.player.x) + 1;
+    g.crossed = gate;
+    let repeat: RunnerQuestion | null = null;
+    if (gate === q.correctIndex) {
       this.right += 1;
       this.stars += 1;
       this.ports.sound('right');
-      const keys: RunnerLineKey[] = [lineKeyFor(q.kind, 'yes', q.answer)];
-      if (this.right >= STOPS_PER_RUN) {
-        keys.push('five');
-        this.ports.sound('level');
-        this.emit({ type: 'celebrate' });
+      this.ports.say([lineKeyFor(q.kind, 'yes', q.answer)]);
+      this.emit({ type: 'right', gate });
+      this.rightsThisStage += 1;
+      if (this.rightsThisStage >= RIGHTS_PER_STAGE) {
+        this.rightsThisStage = 0;
+        const next = nextLadderStep(this.step);
+        if (next !== this.step) {
+          this.step = next;
+          this.emit({ type: 'stage', step: next });
+        }
       }
-      const sayT = this.ports.say(keys);
-      if (this.right >= STOPS_PER_RUN) this.finishAt = this.t + Math.max(CELEBRATE_T, sayT);
-      this.emit({ type: 'right', wall });
-      s.phase = 'done';
-      s.t = 0;
-      return;
+    } else {
+      this.wrongs += 1;
+      this.ports.sound('boing');
+      const keys = [lineKeyFor(q.kind, 'that', q.choices[gate as 0 | 1 | 2])];
+      this.ports.say(keys);
+      this.emit({ type: 'wrong', gate, keys });
+      repeat = q;
     }
-    s.walls[wall] = 'out';
-    this.wrongs += 1;
-    this.ports.sound('boing');
-    const keys = [lineKeyFor(q.kind, 'that', q.choices[wall]), lineKeyFor(q.kind, 'find', q.answer)];
-    s.promptEndsAt = this.t + this.ports.say(keys);
-    s.waitT = 0;
-    s.nextRepeat = REPEAT_FIRST;
-    this.emit({ type: 'wrong', wall, keys });
-    s.phase = 'bounce';
-    s.t = 0;
+    this.gate = this.scheduleGate(g.at + GATE_EVERY, repeat);
   }
 
-  private clearOf(at: number, gap: number, type: RunnerObject['type']): boolean {
-    return !this.objects.some((o) => o.type === type && Math.abs(o.at - at) < gap);
-  }
-
-  private addObject(type: RunnerObject['type'], at: number, lane: -1 | 0 | 1, high = false): void {
-    this.objects.push({ type, at, lane, high, got: false, resolved: false, fade: 0 });
-  }
-
-  private spawnStep(dt: number): void {
-    this.runT += dt;
-    const blockNear = this.objects.some(
-      (o) => o.type === 'block' && !o.resolved && o.at - this.dist > -1 && o.at - this.dist < STOP_CLEAR
+  private hurdleFits(at: number, lane: -1 | 0 | 1): boolean {
+    const g = this.gate;
+    if (Math.abs(at - g.at) < GATE_CLEAR) return false;
+    // Keep the right gate's lane open all the way in.
+    if (at < g.at && at > g.at - GATE_AHEAD && lane === g.question.correctIndex - 1) return false;
+    // The row after this one is placed GATE_EVERY on; keep clear of it too.
+    if (Math.abs(at - (g.at + GATE_EVERY)) < GATE_CLEAR) return false;
+    return !this.objects.some(
+      (o) => (o.type === 'hurdle' && Math.abs(o.at - at) < HURDLE_GAP) || (o.type === 'star' && Math.abs(o.at - at) < 3)
     );
-    if (this.runT >= this.nextStopIn && !blockNear) {
-      this.beginStop();
-      return;
-    }
-    const at = this.dist + SPAWN_AHEAD;
-    const travel = SPAWN_AHEAD / RUN_SPEED;
-    if (this.step >= 2) {
-      this.blockIn -= dt;
-      if (this.blockIn <= 0) {
-        // Only blocks that will have passed her well before the next stop.
-        if (
-          this.runT + travel < this.nextStopIn - BLOCK_STOP_MARGIN &&
-          this.clearOf(at, 12, 'block') &&
-          this.clearOf(at, 5, 'star')
-        ) {
-          this.addObject('block', at, laneOf(Math.floor(this.random() * 3) - 1));
-          this.blockIn = 3.5 + this.random() * 1.5;
-        } else {
-          this.blockIn = 0.4;
-        }
+  }
+
+  /** Lay stars and hurdles along the track up to SPAWN_AHEAD in front of her. */
+  private place(): void {
+    const horizon = this.dist + SPAWN_AHEAD;
+    while (this.placedTo < horizon) {
+      const at = this.placedTo;
+      const lane = laneOf(Math.floor(this.random() * 3) - 1);
+      const roll = this.random();
+      let used = 6 + this.random() * 6;
+      if (roll < 0.35 && this.hurdleFits(at, lane)) {
+        this.add('hurdle', at, lane);
+      } else if (roll < 0.6 && Math.abs(at + 1 - this.gate.at) > 6) {
+        // Something to jump for: a floating star, now and then a big one.
+        this.add('star', at + 1, lane, true, this.random() < 0.3);
+      } else if (Math.abs(at - this.gate.at) > 8 && Math.abs(at + 5 - this.gate.at) > 8) {
+        for (let i = 0; i < 4; i += 1) this.add('star', at + i * 1.6, lane);
+        used = Math.max(used, 8);
       }
+      this.placedTo += used;
     }
-    this.starIn -= dt;
-    if (this.starIn <= 0) {
-      if (this.clearOf(at, 7, 'block') && this.clearOf(at + 2.4, 7, 'block')) {
-        const lane = laneOf(Math.floor(this.random() * 3) - 1);
-        if (this.step >= 1 && this.random() < 0.25) {
-          this.addObject('star', at + 2, lane, true);
-        } else {
-          for (let i = 0; i < 4; i += 1) this.addObject('star', at + i * 1.6, lane);
-        }
-        this.starIn = 1.6 + this.random();
-      } else {
-        this.starIn = 0.4;
-      }
-    }
+  }
+
+  private add(type: RunnerObject['type'], at: number, lane: -1 | 0 | 1, high = false, big = false): void {
+    if (type === 'star' && this.objects.some((o) => o.type === 'hurdle' && o.lane === lane && Math.abs(o.at - at) < 3)) return;
+    this.objects.push({ type, at, lane, high, big, got: false, resolved: false });
   }
 
   private collide(): void {
     const p = this.player;
     for (const o of this.objects) {
       const z = o.at - this.dist;
-      if (o.type === 'block') {
+      if (o.type === 'hurdle') {
         if (o.resolved || z > 0) continue;
         o.resolved = true;
         if (Math.abs(o.lane - p.x) >= 0.6) continue;
@@ -442,11 +352,11 @@ export class RunnerModel {
           this.ports.sound('boing');
           this.emit({ type: 'bump', lane: o.lane });
         }
-      } else if (!o.got && o.fade === 0 && z <= 0.3 && z > -1.5) {
+      } else if (!o.got && z <= 0.3 && z > -1.5) {
         const reach = o.high ? p.h > CLEAR_H : p.h < 1.0;
         if (Math.abs(o.lane - p.x) < 0.5 && reach) {
           o.got = true;
-          const value = o.high ? 3 : 1;
+          const value = o.big ? 3 : 1;
           this.stars += value;
           this.ports.sound('star');
           this.emit({ type: 'star', lane: o.lane, high: o.high, value });
