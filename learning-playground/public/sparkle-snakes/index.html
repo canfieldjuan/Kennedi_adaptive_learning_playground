@@ -938,7 +938,7 @@ function setPaused(on) {
 // only play counts, at most 5 s per tick, a new session after an hour without
 // play, a broken stored value starts fresh.
 const ON_PLAYGROUND = /^https?:$/.test(location.protocol) && location.pathname.includes('/sparkle-snakes/');
-const SESSION = { key: 'lp_session_clock', newAfter: 60 * 60000, maxTick: 5000, lastTick: null };
+const SESSION = { key: 'lp_session_clock', newAfter: 60 * 60000, maxTick: 5000, lastTick: null, memory: null };
 function sessionLimitMs() {
   try {
     const s = JSON.parse(localStorage.getItem('lp_parent_settings') || '{}');
@@ -946,11 +946,16 @@ function sessionLimitMs() {
     return (Number.isFinite(m) ? m : 20) * 60000;
   } catch (e) { return 20 * 60000; }
 }
-function sessionSave(st) { try { localStorage.setItem(SESSION.key, JSON.stringify(st)); } catch (e) { /* private mode */ } }
+// When storage refuses a write (private mode, full), keep counting in memory for this page.
+function sessionSave(st) {
+  const v = JSON.stringify(st);
+  if (SESSION.memory === null) { try { localStorage.setItem(SESSION.key, v); return; } catch (e) { /* fall through */ } }
+  SESSION.memory = v;
+}
 function sessionRead(now) {
   let st = null;
   try {
-    const v = JSON.parse(localStorage.getItem(SESSION.key));
+    const v = JSON.parse(SESSION.memory !== null ? SESSION.memory : localStorage.getItem(SESSION.key));
     if (v && typeof v.played_ms === 'number' && Number.isFinite(v.played_ms) && v.played_ms >= 0 &&
         typeof v.last_played_at === 'number' && Number.isFinite(v.last_played_at)) {
       st = { played_ms: v.played_ms, last_played_at: v.last_played_at };

@@ -118,11 +118,10 @@ game did not open. Sparkle Snakes shows its break message without a voice
     `destroyViews` (`main.ts:148`) is not observable, because the same
     function empties the app container, which removes the break screen too.
     The call stays so the module's reference is cleared.
-  - Storage that cannot be written: the app falls back to an in-memory clock
-    (`session.ts:88`), so the limit still works for that page load but does
-    not survive a reload. Sparkle Snakes in the same state never reaches the
-    limit (it keeps no in-memory copy). This only happens in private
-    browsing modes that block storage.
+  - Storage that cannot be written (private mode, full storage, at start or
+    mid-session): both the app clock and Sparkle Snakes keep counting in
+    memory from the latest state, so the limit still arrives on that page;
+    it does not survive a reload in that state.
   - Sparkle Snakes has no voice, so its break message is silent (amendment).
 
 ### Change By Change Reconstruction
@@ -185,14 +184,20 @@ game did not open. Sparkle Snakes shows its break message without a voice
   (`LearningRunner.ts` `isLearningRunnerResting`) and `main.ts` `isPlaying`
   asks it. New browser test "still does not count after the hour resets"
   (fake clock, 61 min); the old predicate fails it (3000 ms counted).
+- Codex round 3 (head e2d205a): a storage write failing mid-session threw
+  away each tick, so the limit never arrived. `session-clock.ts` `save` now
+  switches to an in-memory store seeded with the latest state; Sparkle
+  Snakes does the same (`sessionSave` / `SESSION.memory`). New core test
+  "keeps counting when storage stops accepting writes mid-session" and
+  browser test "still stops at the limit when storage refuses the clock".
 - Each fix has a planted bug that its test catches.
 - The CI failure on 2b22d82 was `hungry-worm.spec.ts` "touch play unlocks
   bugs", which also failed on main at b9f6a68: an existing flaky test, not
   this change. It passed locally here.
 
 ### Verification
-- `npm test`: 77 files / 1108 tests passed; typecheck; build.
-- Whole browser suite: 78 passed (the new file: 16).
+- `npm test`: 77 files / 1109 tests passed; typecheck; build.
+- Whole browser suite: 79 passed (the new file: 17).
 - Planted bugs, one per rule, 16 in all: 15 caught, with the unchanged code
   passing (unit 13/13, browser 13/13); the survivor is explained above.
 - Screenshots of the app's break screen (phone, desktop) and Sparkle Snakes'

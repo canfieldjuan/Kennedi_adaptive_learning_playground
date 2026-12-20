@@ -48,7 +48,7 @@ function parse(raw: string | null): ClockState | null {
 
 export class SessionClock {
   private lastTickAt: number | null = null;
-  private readonly store: ClockStore;
+  private store: ClockStore;
   private readonly now: () => number;
 
   constructor(store: ClockStore, now: () => number = () => Date.now()) {
@@ -108,10 +108,14 @@ export class SessionClock {
   }
 
   private save(state: ClockState): void {
+    const value = JSON.stringify(state);
     try {
-      this.store.setItem(SESSION_CLOCK_KEY, JSON.stringify(state));
+      this.store.setItem(SESSION_CLOCK_KEY, value);
     } catch {
-      // private mode or full storage: the clock still runs for this page
+      // Private mode or full storage: keep counting in memory for this page,
+      // starting from the latest state, so the limit still arrives.
+      this.store = memoryStore();
+      this.store.setItem(SESSION_CLOCK_KEY, value);
     }
   }
 }

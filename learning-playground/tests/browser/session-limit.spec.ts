@@ -187,6 +187,20 @@ test.describe('Sparkle Snakes', () => {
     expect(errors).toEqual([]);
   });
 
+  test('still stops at the limit when storage refuses the clock', async ({ page }) => {
+    await setLimit(page);
+    await page.addInitScript(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key === 'lp_session_clock') throw new DOMException('full', 'QuotaExceededError');
+        return set.call(this, key, value);
+      };
+    });
+    await page.goto('/sparkle-snakes/index.html');
+    await page.getByRole('button', { name: 'Play' }).first().click();
+    await expect(breakPanel(page)).toBeVisible({ timeout: 10_000 });
+  });
+
   test('opened after the limit (reached in the app), it shows the break message and will not start', async ({ page }) => {
     await setLimit(page);
     await page.goto('/#hungry-worm');

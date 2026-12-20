@@ -107,6 +107,23 @@ describe('session clock', () => {
     expect(() => clock.tick(true)).not.toThrow();
     expect(clock.limitReached(60_000)).toBe(false);
   });
+
+  it('keeps counting when storage stops accepting writes mid-session', () => {
+    let full = false;
+    const values = new Map<string, string>();
+    const store: ClockStore = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => { if (full) throw new Error('quota'); values.set(key, value); },
+    };
+    let now = 1_000_000;
+    const clock = new SessionClock(store, () => now);
+    for (let i = 0; i <= 60; i++, now += 1_000) clock.tick(true);
+    expect(clock.playedMs()).toBe(60_000);
+    full = true;
+    for (let i = 0; i < 60; i++, now += 1_000) clock.tick(true);
+    expect(clock.playedMs()).toBe(120_000);
+    expect(clock.limitReached(120_000)).toBe(true);
+  });
 });
 
 describe('SessionTimer on the clock', () => {
