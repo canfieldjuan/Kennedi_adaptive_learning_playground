@@ -41,10 +41,17 @@ interface RunnerDebug {
 }
 
 let dispose: (() => void) | undefined;
+let shownModel: RunnerModel | undefined;
 
 export function destroyLearningRunner(): void {
   dispose?.();
   dispose = undefined;
+  shownModel = undefined;
+}
+
+/** Whether the runner on screen has come to its quiet stop. Resting is not play, for the session clock. */
+export function isLearningRunnerResting(): boolean {
+  return shownModel?.resting ?? false;
 }
 
 function place(el: HTMLElement, r: Rect): void {
@@ -134,6 +141,7 @@ export function renderLearningRunner(
   };
 
   const model = new RunnerModel({ seed: seedFromUrl(), step: readLadderStep(ladderStore), ports });
+  shownModel = model;
   let width = game.clientWidth || window.innerWidth;
   let height = game.clientHeight || window.innerHeight;
   let dpr = Math.min(2, window.devicePixelRatio || 1);

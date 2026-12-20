@@ -105,6 +105,12 @@
   <button class="big" id="btnResume" aria-label="Keep playing"><svg width="64" height="64" viewBox="0 0 64 64"><path d="M18 8 56 32 18 56z" fill="#3a2461" stroke="#3a2461" stroke-width="6" stroke-linejoin="round"/></svg></button>
 </div>
 
+<div class="layer panel hidden" id="breakTime" role="dialog" aria-label="Time for a break">
+  <div class="title">Time for a break!</div>
+  <div class="level">You did great today.</div>
+  <button class="big" id="btnBreakHome" aria-label="Home"><svg width="64" height="64" viewBox="0 0 34 34"><path d="M4 17 17 5l13 12h-4v12H8V17z" fill="#3a2461"/></svg></button>
+</div>
+
 <div class="layer panel hidden" id="end">
   <div class="title" id="endTitle"></div>
   <canvas id="endFace"></canvas>
@@ -883,7 +889,8 @@ const $ = id => document.getElementById(id);
 function showScreen(which) {
   $('menu').classList.toggle('hidden', which !== 'menu');
   $('end').classList.toggle('hidden', which !== 'end');
-  $('hud').classList.toggle('hidden', which === 'menu');
+  $('breakTime').classList.toggle('hidden', which !== 'break');
+  $('hud').classList.toggle('hidden', which === 'menu' || which === 'break');
   for (const id of ['btnHome', 'btnPause', 'btnSound', 'timer', 'bossbar', 'eaten', 'bigcount']) $(id).classList.toggle('hidden', which !== 'hud');
 }
 function banner(on) { $('banner').classList.toggle('show', on); }
@@ -924,9 +931,68 @@ function setPaused(on) {
   $('paused').classList.toggle('hidden', !on);
 }
 
+// ---------- session limit ----------
+// On the Playground site, the parent's session limit stops this game too. It
+// shares the Playground's session clock (localStorage 'lp_session_clock') and
+// follows the same rules as learning-playground/src/core/session-clock.ts:
+// only play counts, at most 5 s per tick, a new session after an hour without
+// play, a broken stored value starts fresh.
+const ON_PLAYGROUND = /^https?:$/.test(location.protocol) && location.pathname.includes('/sparkle-snakes/');
+const SESSION = { key: 'lp_session_clock', newAfter: 60 * 60000, maxTick: 5000, lastTick: null, memory: null };
+function sessionLimitMs() {
+  try {
+    const s = JSON.parse(localStorage.getItem('lp_parent_settings') || '{}');
+    const m = s ? Number(s.session_limit_minutes) : NaN;
+    return (Number.isFinite(m) ? m : 20) * 60000;
+  } catch (e) { return 20 * 60000; }
+}
+// When storage refuses a write (private mode, full), keep counting in memory for this page.
+function sessionSave(st) {
+  const v = JSON.stringify(st);
+  if (SESSION.memory === null) { try { localStorage.setItem(SESSION.key, v); return; } catch (e) { /* fall through */ } }
+  SESSION.memory = v;
+}
+function sessionRead(now) {
+  let st = null;
+  try {
+    const v = JSON.parse(SESSION.memory !== null ? SESSION.memory : localStorage.getItem(SESSION.key));
+    if (v && typeof v.played_ms === 'number' && Number.isFinite(v.played_ms) && v.played_ms >= 0 &&
+        typeof v.last_played_at === 'number' && Number.isFinite(v.last_played_at)) {
+      st = { played_ms: v.played_ms, last_played_at: v.last_played_at };
+    }
+  } catch (e) { /* broken: start fresh */ }
+  if (!st || now - st.last_played_at >= SESSION.newAfter) { st = { played_ms: 0, last_played_at: now }; sessionSave(st); }
+  else if (st.last_played_at > now) { st.last_played_at = now; sessionSave(st); }
+  return st;
+}
+function sessionTick(playing) {
+  const now = Date.now();
+  const st = sessionRead(now);
+  if (!playing) { SESSION.lastTick = null; return; }
+  if (SESSION.lastTick !== null) st.played_ms += Math.min(Math.max(0, now - SESSION.lastTick), SESSION.maxTick);
+  st.last_played_at = now;
+  SESSION.lastTick = now;
+  sessionSave(st);
+}
+function sessionOver() { return ON_PLAYGROUND && sessionRead(Date.now()).played_ms >= sessionLimitMs(); }
+function inRound() { return ['play', 'boss-intro', 'boss', 'dead', 'won'].includes(G.phase); }
+function showBreak() {
+  G.phase = 'break'; G.phaseT = 0; banner(false); setPaused(false);
+  showScreen('break');
+}
+function playOrBreak() { audio(); if (sessionOver()) showBreak(); else startRound(); }
+if (ON_PLAYGROUND) {
+  setInterval(() => {
+    const playing = inRound() && !G.paused && document.visibilityState === 'visible';
+    sessionTick(playing);
+    if (playing && sessionOver()) showBreak();
+  }, 1000);
+}
+
 // ---------- input ----------
-$('btnPlay').addEventListener('click', () => { audio(); startRound(); });
-$('btnAgain').addEventListener('click', () => { audio(); startRound(); });
+$('btnPlay').addEventListener('click', playOrBreak);
+$('btnAgain').addEventListener('click', playOrBreak);
+$('btnBreakHome').addEventListener('click', () => { location.href = '../#home'; });
 $('btnEndHome').addEventListener('click', goMenu);
 $('btnHome').addEventListener('click', goMenu);
 $('btnPause').addEventListener('click', () => setPaused(true));
@@ -1003,7 +1069,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   let dt = (now - last) / 1000; last = now;
   if (dt > 0.1) dt = 0.1;
-  if (!G.paused && !(TEST && window.__ss && window.__ss.manual)) {
+  if (!G.paused && G.phase !== 'break' && !(TEST && window.__ss && window.__ss.manual)) {
     acc += dt;
     let n = 0;
     while (acc >= STEP && n < 6) { update(STEP); acc -= STEP; n++; }
@@ -1017,6 +1083,7 @@ drawSoundIcon();
 // On Kennedi's Playground site the start screen gets a way back to the Playground.
 if (/^https?:$/.test(location.protocol) && location.pathname.includes('/sparkle-snakes/')) $('backLink').classList.remove('hidden');
 goMenu();
+if (sessionOver()) showBreak();
 requestAnimationFrame(frame);
 
 // ---------- test hooks (only with ?test in the address) ----------
