@@ -97,8 +97,12 @@ const childId = 'local-child';
 // (contract: docs/work-contracts/session-limit-every-game.md).
 let onGameScreen = false;
 let currentRoute: Route | null = null;
-const sessionTimer = new SessionTimer(settings.session_limit_minutes, {
-  isPlaying: () => onGameScreen && document.visibilityState === 'visible',
+const sessionTimer: SessionTimer = new SessionTimer(settings.session_limit_minutes, {
+  // The Learning Runner rests at the limit (its own stop); resting is not play.
+  isPlaying: (): boolean =>
+    onGameScreen &&
+    document.visibilityState === 'visible' &&
+    !(currentRoute?.view === 'learning-runner' && sessionTimer.limitReached()),
 });
 const parentGateState = createParentGateState();
 

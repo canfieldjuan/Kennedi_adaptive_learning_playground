@@ -122,19 +122,55 @@ test('the Learning Runner keeps its own quiet stop, not the break screen', async
   await expect(breakScreen(page)).toHaveCount(0);
 });
 
+test('a break screen left open unlocks after an hour without play, with no reload', async ({ page }) => {
+  await page.clock.install();
+  await setLimit(page);
+  await page.goto('/#hungry-worm');
+  await expect(breakScreen(page)).toBeVisible({ timeout: 10_000 });
+  await page.clock.fastForward('59:00');
+  await page.locator('a.break-screen__home').click();
+  await page.locator('a[href="#hungry-worm"]').click();
+  await expect(breakScreen(page)).toBeVisible();
+  await page.clock.fastForward('02:00');
+  await page.locator('a.break-screen__home').click();
+  await page.locator('a[href="#hungry-worm"]').click();
+  await expect(page.getByRole('group', { name: 'Hungry Worm arena' })).toBeVisible();
+  await expect(breakScreen(page)).toHaveCount(0);
+});
+
+test('the resting Learning Runner does not count as play', async ({ page }) => {
+  await pastLimit(page);
+  await page.goto('/?seed=3#learning-runner');
+  await expect(page.getByRole('main', { name: 'Learning Runner' })).toHaveAttribute('data-resting', 'true', { timeout: 5_000 });
+  const clock = () => page.evaluate(() => JSON.parse(localStorage.getItem('lp_session_clock')!));
+  const before = await clock();
+  await page.waitForTimeout(2_500);
+  expect(await clock()).toEqual(before);
+});
+
 test.describe('Sparkle Snakes', () => {
   const breakPanel = (page: Page) => page.getByRole('dialog', { name: 'Time for a break' });
 
   test('stops the round at the limit and shows the break message with Home', async ({ page }) => {
     const errors = watchErrors(page);
     await setLimit(page);
-    await page.goto('/sparkle-snakes/index.html');
+    await page.goto('/sparkle-snakes/index.html?test');
     await expect(breakPanel(page)).toBeHidden();
     await page.getByRole('button', { name: 'Play' }).first().click();
     await expect(breakPanel(page)).toBeVisible({ timeout: 10_000 });
     // It shares the app's clock.
     const played = await page.evaluate(() => JSON.parse(localStorage.getItem('lp_session_clock')!).played_ms);
     expect(played).toBeGreaterThanOrEqual(3_000);
+    // The round is frozen behind the break message: nothing moves, nothing ends it.
+    const state = () => page.evaluate(() => {
+      const g = (window as unknown as { __ss: { G: { phase: string; her: { segs: { x: number; y: number }[] } } } }).__ss.G;
+      return { phase: g.phase, x: g.her.segs[0].x, y: g.her.segs[0].y };
+    });
+    const frozen = await state();
+    expect(frozen.phase).toBe('break');
+    await page.waitForTimeout(1_500);
+    expect(await state()).toEqual(frozen);
+    await expect(breakPanel(page)).toBeVisible();
     await breakPanel(page).getByRole('button', { name: 'Home' }).click();
     await expect(page).toHaveURL(/#home$/);
     expect(errors).toEqual([]);

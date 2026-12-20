@@ -1064,7 +1064,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   let dt = (now - last) / 1000; last = now;
   if (dt > 0.1) dt = 0.1;
-  if (!G.paused && !(TEST && window.__ss && window.__ss.manual)) {
+  if (!G.paused && G.phase !== 'break' && !(TEST && window.__ss && window.__ss.manual)) {
     acc += dt;
     let n = 0;
     while (acc >= STEP && n < 6) { update(STEP); acc -= STEP; n++; }

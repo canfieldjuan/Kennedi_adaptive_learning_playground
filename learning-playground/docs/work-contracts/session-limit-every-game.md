@@ -41,8 +41,10 @@ trip to Sparkle Snakes (a separate page) and back, starts it at zero again.
   - `tick(now, playing)`: while playing, add the time since the last tick
     (capped at 5 s, so a sleeping device does not jump the clock) and set
     `last_played_at`.
-  - On load: if `now - last_played_at` is an hour or more, start a new
-    session (`played_ms = 0`).
+  - On every read (each tick, and each limit check): if
+    `now - last_played_at` is an hour or more, start a new session
+    (`played_ms = 0`). So a page left open on the break screen unlocks after
+    an hour without a reload.
   - `limitReached(limitMinutes)`: `played_ms >= limit`.
   - A broken or missing stored value starts a new session, never an error.
 - `SessionTimer` keeps its public shape (`start`, `stop`, `onLimitReached`,
@@ -166,9 +168,25 @@ game did not open. Sparkle Snakes shows its break message without a voice
 | Learning Runner unchanged | browser "keeps its own quiet stop"; its own browser file passes |
 | Sparkle Snakes stops and shares the clock | browser Sparkle Snakes ×3 |
 
+### Review fixes (Codex, head 2b22d82)
+- A break screen left open for an hour: the code already re-read the clock
+  on every tick and limit check (`session-clock.ts` `read`); the contract
+  said "on load", now corrected. New browser test "a break screen left open
+  unlocks after an hour" (fake clock, no reload).
+- The resting Learning Runner kept counting as play, so the hour without
+  play never started: `main.ts` `isPlaying` now excludes the runner once the
+  limit is reached (it rests exactly then). New browser test.
+- Sparkle Snakes kept simulating behind the break message, so a collision
+  could replace it with the end screen: the frame loop now skips updates in
+  the `break` phase. The Sparkle Snakes test now checks the round is frozen.
+- Each fix has a planted bug that its test catches.
+- The CI failure on 2b22d82 was `hungry-worm.spec.ts` "touch play unlocks
+  bugs", which also failed on main at b9f6a68: an existing flaky test, not
+  this change. It passed locally here.
+
 ### Verification
 - `npm test`: 77 files / 1108 tests passed; typecheck; build.
-- Whole browser suite: 75 passed (the new file: 13).
+- Whole browser suite: 77 passed (the new file: 15).
 - Planted bugs, one per rule, 16 in all: 15 caught, with the unchanged code
   passing (unit 13/13, browser 13/13); the survivor is explained above.
 - Screenshots of the app's break screen (phone, desktop) and Sparkle Snakes'
