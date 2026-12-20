@@ -148,6 +148,17 @@ test('the resting Learning Runner does not count as play', async ({ page }) => {
   expect(await clock()).toEqual(before);
 });
 
+test('the resting Learning Runner still does not count after the hour resets the session', async ({ page }) => {
+  await page.clock.install();
+  await pastLimit(page);
+  await page.goto('/?seed=3#learning-runner');
+  await expect(page.getByRole('main', { name: 'Learning Runner' })).toHaveAttribute('data-resting', 'true', { timeout: 5_000 });
+  await page.clock.fastForward('01:01:00');
+  await page.waitForTimeout(3_000);
+  const played = await page.evaluate(() => JSON.parse(localStorage.getItem('lp_session_clock')!).played_ms);
+  expect(played).toBe(0);
+});
+
 test.describe('Sparkle Snakes', () => {
   const breakPanel = (page: Page) => page.getByRole('dialog', { name: 'Time for a break' });
 

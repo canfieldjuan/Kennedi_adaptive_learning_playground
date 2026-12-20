@@ -9,7 +9,7 @@ import { renderGarden, destroyGarden, renderLinkedPicnicAdventure, renderMathGar
 import { renderBearTakeaway, destroyBearTakeaway } from '../modules/addition-garden/BearTakeaway';
 import { destroyLinkedPicnic } from '../modules/addition-garden/LinkedPicnic';
 import { destroyHungryWorm, renderHungryWorm } from '../modules/hungry-worm/HungryWorm';
-import { destroyLearningRunner, renderLearningRunner } from '../modules/learning-runner/LearningRunner';
+import { destroyLearningRunner, isLearningRunnerResting, renderLearningRunner } from '../modules/learning-runner/LearningRunner';
 import { renderBreakScreen, destroyBreakScreen } from '../modules/break-screen/BreakScreen';
 import '../styles/base.css';
 import '../styles/child-ui.css';
@@ -97,12 +97,10 @@ const childId = 'local-child';
 // (contract: docs/work-contracts/session-limit-every-game.md).
 let onGameScreen = false;
 let currentRoute: Route | null = null;
-const sessionTimer: SessionTimer = new SessionTimer(settings.session_limit_minutes, {
-  // The Learning Runner rests at the limit (its own stop); resting is not play.
-  isPlaying: (): boolean =>
-    onGameScreen &&
-    document.visibilityState === 'visible' &&
-    !(currentRoute?.view === 'learning-runner' && sessionTimer.limitReached()),
+const sessionTimer = new SessionTimer(settings.session_limit_minutes, {
+  // The Learning Runner rests at the limit (its own stop) and stays resting;
+  // resting is not play, even after a new session starts.
+  isPlaying: () => onGameScreen && document.visibilityState === 'visible' && !isLearningRunnerResting(),
 });
 const parentGateState = createParentGateState();
 

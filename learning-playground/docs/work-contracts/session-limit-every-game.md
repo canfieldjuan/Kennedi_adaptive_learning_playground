@@ -179,6 +179,12 @@ game did not open. Sparkle Snakes shows its break message without a voice
 - Sparkle Snakes kept simulating behind the break message, so a collision
   could replace it with the end screen: the frame loop now skips updates in
   the `break` phase. The Sparkle Snakes test now checks the round is frozen.
+- Codex round 2 (head 5bee46b): basing the runner exclusion on the limit
+  failed once the hour reset the session, because the runner stays resting
+  but play counted again. The runner now owns its resting state
+  (`LearningRunner.ts` `isLearningRunnerResting`) and `main.ts` `isPlaying`
+  asks it. New browser test "still does not count after the hour resets"
+  (fake clock, 61 min); the old predicate fails it (3000 ms counted).
 - Each fix has a planted bug that its test catches.
 - The CI failure on 2b22d82 was `hungry-worm.spec.ts` "touch play unlocks
   bugs", which also failed on main at b9f6a68: an existing flaky test, not
@@ -186,7 +192,7 @@ game did not open. Sparkle Snakes shows its break message without a voice
 
 ### Verification
 - `npm test`: 77 files / 1108 tests passed; typecheck; build.
-- Whole browser suite: 77 passed (the new file: 15).
+- Whole browser suite: 78 passed (the new file: 16).
 - Planted bugs, one per rule, 16 in all: 15 caught, with the unchanged code
   passing (unit 13/13, browser 13/13); the survivor is explained above.
 - Screenshots of the app's break screen (phone, desktop) and Sparkle Snakes'
