@@ -18,8 +18,9 @@ trip to Sparkle Snakes (a separate page) and back, starts it at zero again.
 - **At the limit, in any game:** the game ends right away and a calm break
   screen appears: "Time for a break!" with one big Home button (at least
   80 px). The voice says "Time for a break! You did great today." once.
-  Any video or voice that was playing stops. The Learning Runner keeps its
-  own accepted behaviour (it slows to a quiet stop with only Home).
+  Any video or voice that was playing stops (the break screen replaces the
+  game, whose views are destroyed). The Learning Runner keeps its own
+  accepted behaviour (it slows to a quiet stop with only Home).
 - **Home after the limit:** Home looks the same. Every game she taps opens
   the break screen instead (the Learning Runner opens its quiet stop).
   The parent area stays reachable.
@@ -90,5 +91,13 @@ trip to Sparkle Snakes (a separate page) and back, starts it at zero again.
 - The browser tests above, each run with the session limit set very low.
 - Planted bugs, one per rule, each caught, with the unchanged code passing.
 
+Accepted by the owner 2026-12-19: "Yes I accept".
+
 ## Contract Amendments
-None yet.
+
+### 2026-12-19 (during the build): the break line is said each time the break screen opens
+The voice says "Time for a break! You did great today." whenever the app's
+break screen opens: at the limit, and again when she taps a game after it.
+She is 4 and cannot read the screen, so the line is how she knows why the
+game did not open. Sparkle Snakes shows its break message without a voice
+(it has no voice pack).
