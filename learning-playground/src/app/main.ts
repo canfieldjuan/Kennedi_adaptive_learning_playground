@@ -10,6 +10,7 @@ import { renderBearTakeaway, destroyBearTakeaway } from '../modules/addition-gar
 import { destroyLinkedPicnic } from '../modules/addition-garden/LinkedPicnic';
 import { destroyHungryWorm, renderHungryWorm } from '../modules/hungry-worm/HungryWorm';
 import { destroyLearningRunner, renderLearningRunner } from '../modules/learning-runner/LearningRunner';
+import { renderBreakScreen, destroyBreakScreen } from '../modules/break-screen/BreakScreen';
 import '../styles/base.css';
 import '../styles/child-ui.css';
 import '../styles/parent-ui.css';
@@ -92,21 +93,59 @@ speech.setVoiceURI(settings.speech_voice_uri);
 const audio = new AudioService(settings.sound_enabled);
 const sessionId = createSessionId();
 const childId = 'local-child';
-const sessionTimer = new SessionTimer(settings.session_limit_minutes);
+// Session time counts only while a game is on screen and the page is visible
+// (contract: docs/work-contracts/session-limit-every-game.md).
+let onGameScreen = false;
+let currentRoute: Route | null = null;
+const sessionTimer = new SessionTimer(settings.session_limit_minutes, {
+  isPlaying: () => onGameScreen && document.visibilityState === 'visible',
+});
 const parentGateState = createParentGateState();
 
 // — App container —
 const app = document.getElementById('app')!;
 
 // — Session timer —
+const BREAK_LINE = 'Time for a break! You did great today.';
+
+/** Every screen except Home and the parent area is a game. */
+function isGameRoute(route: Route): boolean {
+  return route.view !== 'home' && route.view !== 'parent';
+}
+
+/** The Learning Runner has its own quiet stop at the limit (its own contract). */
+function usesBreakScreen(route: Route): boolean {
+  return isGameRoute(route) && route.view !== 'learning-runner';
+}
+
+function showBreakScreen(): void {
+  destroyViews();
+  onGameScreen = false;
+  renderBreakScreen(app);
+  speech.speak(BREAK_LINE);
+}
+
 sessionTimer.onLimitReached(() => {
-  speech.speak("Time for a break! You did great today.");
+  if (currentRoute && usesBreakScreen(currentRoute)) showBreakScreen();
+  else speech.speak(BREAK_LINE);
 });
 sessionTimer.start();
 
 // — Route handler —
 function handleRoute(route: Route): void {
-  // Destroy existing views
+  currentRoute = route;
+  if (usesBreakScreen(route) && sessionTimer.limitReached()) {
+    showBreakScreen();
+    return;
+  }
+  destroyViews();
+  onGameScreen = isGameRoute(route);
+  renderRoute(route);
+}
+
+/** Destroy every view, the break screen included. */
+function destroyViews(): void {
+  destroyBreakScreen();
   destroyGarden();
   destroyHungryWorm();
   destroyLearningRunner();
@@ -125,7 +164,9 @@ function handleRoute(route: Route): void {
   destroyWordBuilderActivity();
   destroyNumberTrainActivity();
   app.innerHTML = '';
+}
 
+function renderRoute(route: Route): void {
   switch (route.view) {
     case 'home':
       renderHomeScreen(app, speech);

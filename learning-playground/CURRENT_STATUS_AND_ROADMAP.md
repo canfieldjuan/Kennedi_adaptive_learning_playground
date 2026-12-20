@@ -127,6 +127,12 @@ The important shift is that Phase 2 is complete: the app has a parent-approved f
 - Recent Attempts includes Bear Cafe delivered-order completion events with prompt, selected tray, correct order, outcome, hint state, and response time, while collapsing only the specific matching Bear Cafe tray-check success row so other evidence is not crowded out.
 - Applied Guidance Review summarizes the attempts after active guidance affected a supported activity and offers a keep/reset/support review.
 - Parent notes are stored locally as `ParentObservation` records.
+- The parent session limit (default 20 minutes) stops every game: a calm
+  break screen with only Home (the Learning Runner slows to its own quiet
+  stop, Sparkle Snakes shows its own break message). Session time counts only
+  while a game is on screen, survives reloads, and starts over after an hour
+  without play (`src/core/session-clock.ts`; contract
+  `docs/work-contracts/session-limit-every-game.md`).
 - Shows Parent Gate Settings for changing the local adult gate phrase.
 - Export now includes settings, progress profile, raw activity events, parent observations, parent difficulty actions, active parent guidance, parent transfer decisions, parent activity brief decisions, mastery snapshots, review schedule records, export metadata, and local data health.
 - Clear progress clears events, progress, observations, parent difficulty actions, active parent guidance, parent transfer decisions, parent activity brief decisions, mastery snapshots, and review schedule records.

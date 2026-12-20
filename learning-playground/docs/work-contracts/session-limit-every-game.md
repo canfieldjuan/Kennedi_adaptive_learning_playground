@@ -101,3 +101,76 @@ break screen opens: at the limit, and again when she taps a game after it.
 She is 4 and cannot read the screen, so the line is how she knows why the
 game did not open. Sparkle Snakes shows its break message without a voice
 (it has no voice pack).
+
+## Cold Diff Audit
+
+### Gaps
+- change without contract trace: none.
+- contract requirement not delivered: none. The status doc line lives under
+  "What We Have Built" (the doc had no session-limit line to edit).
+- protected surface touched: none. The limit setting, its default and where
+  a parent edits it are unchanged; the app still reads the limit when it
+  loads (a changed limit applies on the next load, as before).
+- Notes:
+  - Surviving planted bug, explained: removing `destroyBreakScreen()` from
+    `destroyViews` (`main.ts:148`) is not observable, because the same
+    function empties the app container, which removes the break screen too.
+    The call stays so the module's reference is cleared.
+  - Storage that cannot be written: the app falls back to an in-memory clock
+    (`session.ts:88`), so the limit still works for that page load but does
+    not survive a reload. Sparkle Snakes in the same state never reaches the
+    limit (it keeps no in-memory copy). This only happens in private
+    browsing modes that block storage.
+  - Sparkle Snakes has no voice, so its break message is silent (amendment).
+
+### Change By Change Reconstruction
+- `src/core/session-clock.ts` (new): `:19-20` the one-hour and 5 s rules;
+  `:32` `parse` refuses a broken value; `:60` `read` starts a new session
+  when the stored one is missing, broken or an hour stale, and `:69` pulls a
+  future `last_played_at` back to now; `:77-85` `tick` counts only while
+  playing, capped at 5 s; `:98` `limitReached`; `:120` an in-memory store.
+- `src/app/session.ts`: `SessionTimer` keeps its public shape on the clock;
+  `:46-57` ticks once a second, fires once per session (`:53`) and re-arms
+  when a new session starts (`:57`); `:48` a session already past the limit
+  at load does not fire again; `:88` localStorage, or memory if unusable.
+- `src/app/main.ts`: `:98-101` time counts only on a game screen with the
+  page visible; `:112` every screen but Home and the parent area is a game;
+  `:117` the Learning Runner keeps its own stop; `:121` `showBreakScreen`
+  destroys the game and says the break line; `:128` the limit handler;
+  `:137` the gate on game routes after the limit; `:147` `destroyViews`;
+  `:169` `renderRoute` (the old switch, unchanged).
+- `src/modules/break-screen/` (new): the break screen (title, one line, a
+  Home link at least 96 px tall) and its styles.
+- `public/sparkle-snakes/index.html` (and its kennedi-games source,
+  byte-identical): `:108` the break panel; `:892` its screen state; `:940`
+  only on the Playground site; `:950-972` the clock rules for the same key;
+  `:974-978` the break, and Play/Again refuse to start past the limit;
+  `:980` the 1 s tick, counting only during a round, not paused, page
+  visible; `:990` Home goes to the Playground's Home; `:1081` opened past
+  the limit, it shows the break at once.
+- `CURRENT_STATUS_AND_ROADMAP.md`: one line under "What We Have Built".
+
+### Contract Traceability
+| Contract item | Evidence |
+| --- | --- |
+| At the limit, a game ends and the break screen appears | browser "at the limit, … ends" ×3 (tap-choice, Hungry Worm, video vault: no `<video>` left) |
+| Home works; Home button large | browser "break screen Home button is big" |
+| After the limit, games from Home open the break screen | browser "a game tapped from Home" |
+| Parent area reachable | browser "the parent area stays reachable" |
+| Survives reloads | browser "a reload keeps the session"; core "survives a reload" |
+| Only play counts; Home does not | core "counts … while playing"; browser "Home does not use up" |
+| 5 s cap | core "caps one tick at 5 s" |
+| New session after an hour (59 vs 61 min) | core "under an hour … at an hour"; browser "an hour without play" |
+| Broken value starts fresh | core "a missing or broken stored value" (and a valid one kept) |
+| Fires once, at exactly the limit; re-arms per session | core SessionTimer tests |
+| Learning Runner unchanged | browser "keeps its own quiet stop"; its own browser file passes |
+| Sparkle Snakes stops and shares the clock | browser Sparkle Snakes ×3 |
+
+### Verification
+- `npm test`: 77 files / 1108 tests passed; typecheck; build.
+- Whole browser suite: 75 passed (the new file: 13).
+- Planted bugs, one per rule, 16 in all: 15 caught, with the unchanged code
+  passing (unit 13/13, browser 13/13); the survivor is explained above.
+- Screenshots of the app's break screen (phone, desktop) and Sparkle Snakes'
+  (phone, desktop), checked by eye.
+- `cmp` of the two Sparkle Snakes copies: identical.
