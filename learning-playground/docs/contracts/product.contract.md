@@ -1,7 +1,20 @@
 # Learning Playground Product Contract
 
 ## Purpose
-Create a private, local-first educational playground for an advanced preschool child.
+Create a private, local-first playground where a child can learn, play and create.
+
+## Kinds of play
+
+- **Learn** gives the child a skill to practice with hints and gentle retries.
+- **Play** can offer a standalone arcade challenge with real stakes in the
+  round. No lesson or quiz is required to play.
+- **Create** lets the child make and revisit something of her own. Expressive
+  choices have no right answer.
+
+These describe the goal of a mode. They require no change to Home or the
+activity schema. Only modes identified as arcade by their design or work
+contract use the [arcade rules](arcade-play.contract.md) for challenge,
+damage and outcomes. Existing modes keep their rules by default.
 
 ## Adaptation fit principle
 The purpose of adaptation is not to measure the child.
@@ -23,7 +36,7 @@ A 3-year-old child with advanced cognitive ability in selected domains.
 Parent/admin who configures learning packs, reviews AI-generated content, monitors progress, and controls safety.
 
 ## Product principles
-1. Challenge by mastery, not age.
+1. Fit learning challenges to mastery and arcade challenges to play skill.
 2. Preserve preschool-safe interaction design.
 3. The child should change the world, not merely answer questions about it.
 4. Completion should create ownership, not payment: the child finishes with

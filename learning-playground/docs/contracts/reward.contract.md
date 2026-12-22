@@ -22,6 +22,13 @@ The completed result must satisfy
 `docs/contracts/ownership-completion.contract.md`; praise, animation, confetti,
 or a disconnected sticker chest cannot substitute for a child-owned result.
 
+## Round outcomes
+
+In [arcade play](arcade-play.contract.md), losing a round can end the attempt
+and reset temporary play state. A visible defeat explains the outcome.
+It never removes earned rewards or the child's access to a favorite look.
+Round points can decide a contest and have no spending value.
+
 ## Forbidden rewards
 - Streaks
 - Daily pressure

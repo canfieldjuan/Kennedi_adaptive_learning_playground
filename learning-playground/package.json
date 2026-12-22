@@ -12,9 +12,15 @@
     "test:content-foundry": "python3 -m unittest discover -s tools/content-foundry/tests -p 'test_*.py'",
     "test": "npm run check:work-contract && npm run test:content-foundry && vitest run",
     "test:viewport": "playwright test",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "snakes": "vite prototype",
+    "snakes:build": "tsc -p prototype && vite build prototype --base=./",
+    "snakes:preview": "vite preview prototype"
   },
   "devDependencies": {
+    "@babylonjs/core": "9.40.0",
+    "@babylonjs/loaders": "9.40.0",
+    "@fontsource/lilita-one": "5.3.1",
     "@playwright/test": "^1.61.1",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",

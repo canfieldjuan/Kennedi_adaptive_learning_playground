@@ -612,3 +612,23 @@ Paths in this entry are from the repository root, not `learning-playground/`.
 - **Owner direction:** after the playable preview the operator said "Looks good", then explicitly requested a visible per-apple handoff. Existing identities stay intact; the canonical explorer right arm is grouped and the Bear arm is animated from its existing group, with invisible hand landmarks. Bear is rendered inline to articulate the original source. No replacement artwork or external asset.
 - **Proof artifacts:** durable aliases `garden-contact-sheet`, `garden-desktop`, `garden-mobile`, `garden-picnic`, `garden-mobile-picnic`; hashes in the implementation report/PR. Proof lives outside the worktree.
 - **Scope:** one representative first playable. New narration uses the existing device-speech fallback. No mastery, learning-progress or durable ownership-history claim.
+
+## Sparkle Snakes · lagoon prototype
+
+- **Status** — draft, 2026-12-21. No production or owner look approval.
+- **Source and creator** — original scripted meshes by Codex for this project
+  in `design-source/sparkle-3d/sculpt.py` using Blender 5.2.2. Editable water,
+  lighting, materials and motion in `prototype/light.ts` and `prototype/scene.ts`.
+  Original small vector icon in `prototype/public/spark.svg`.
+- **Export** — `prototype/pond.glb`, containing the head, dragon, armor,
+  rival body, pearl and pond plants. Category A original procedural geometry.
+  AI-assisted code, no image generation, stock models or third-party characters.
+  This is a local visual reference. Production rights review and look decision
+  remain open.
+- **Third party** — Lilita One by Juan Montoreano from
+  [Fontsource](https://fontsource.org/fonts/lilita-one), Category C, SIL OFL
+  1.1. The unmodified font may be bundled with the app including its notice
+  at `prototype/public/Lilita-One-OFL.txt`. Babylon.js core and glTF loader
+  are Apache-2.0 software. The Vite build includes dependency licenses.
+- **Visual checks** — regenerate picker, arena, showdown, result and portrait
+  views via `prototype/check.mjs`. Physical iPad verification remains open.

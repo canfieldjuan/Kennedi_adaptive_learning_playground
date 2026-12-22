@@ -10,6 +10,12 @@ A mature learning game must keep the child experience simple while making the le
 
 The app adapts cognitive difficulty upward while keeping physical interaction and emotional feedback preschool-safe.
 
+For [arcade modes](arcade-play.contract.md), challenge can come from movement,
+timing and opponents. Judge the fit by whether the child can anticipate a
+hazard, act on it and understand the result. Keep controls easy to reach.
+The learning requirements below apply to lessons, including lessons in a
+game that also offers free play.
+
 ## Child UI Rule
 
 Child mode must follow:
@@ -42,7 +48,7 @@ A game-maturity pass must not:
 - weaken safety rules
 - weaken mastery or transfer rules
 - create a second progress system
-- turn challenge into speed pressure, shame, or punishment
+- rush a learning answer, shame the child or punish mistakes
 
 ## Ownership Completion Standard
 
@@ -51,7 +57,7 @@ A mature primary game must satisfy
 
 The game must define and test:
 
-- the world state created or changed by the learning action;
+- the world state created or changed by the core action;
 - one unscored choice that makes the result distinctly the child's;
 - a structured completion object containing the exact visible choices;
 - a payoff rendered from that same completion object;
@@ -60,7 +66,7 @@ The game must define and test:
 - an evidence boundary that keeps expressive choices out of scoring, mastery,
   transfer strength, and recommendations.
 
-The default bounded flow is one core learning action, one or two ownership
+The default bounded flow is one core action, one or two ownership
 actions, and one payoff. Open-ended creation games may use more because
 creation is their primary action.
 
@@ -90,7 +96,8 @@ Child mode should reduce or remove:
 
 Game maturity must improve observation, not hide it.
 
-Use the existing `ActivityAttemptEvent` shape. A mature game should emit events for:
+Use the existing `ActivityAttemptEvent` shape for learning. Arcade results
+stay outside assessment. A mature learning game should emit events for:
 
 - meaningful correct selections
 - meaningful incorrect selections
@@ -119,7 +126,7 @@ Feedback must remain gentle:
 - incorrect actions may wiggle or prompt checking
 - no harsh sounds
 - no red X as primary feedback
-- no timers
-- no failure screens
+- keep timers and failure screens out of lessons and creative activities
+- in arcade modes, clocks and win or defeat scenes follow [arcade play](arcade-play.contract.md)
 - no public sharing
 - no external content
