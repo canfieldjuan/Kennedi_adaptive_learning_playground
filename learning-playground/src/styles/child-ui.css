@@ -219,6 +219,44 @@
     0 2px 14px rgba(252, 239, 221, 0.9);
 }
 
+/* Keep each game in its own tap target below the activity cards. */
+.home-games {
+  display: grid;
+  width: min(100%, 536px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.home-games > a {
+  justify-content: center;
+  min-height: 52px;
+  text-align: center;
+  line-height: 1.15;
+}
+
+@media (max-width: 540px) {
+  .home-games > a {
+    gap: 4px;
+    padding-inline: 5px;
+    font-size: clamp(13px, 3.7vw, 16px);
+  }
+}
+
+@media (max-height: 500px) and (min-width: 800px) {
+  .home-games {
+    width: min(100% - 96px, 800px);
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .home-games > a {
+    padding-inline: 6px;
+    font-size: 14px;
+  }
+  #home-screen .home-card {
+    padding-block: var(--space-sm);
+    min-height: 27dvh;
+  }
+}
+
 /* — Parent gate hint — */
 .parent-gate-hint {
   position: fixed;
@@ -5437,7 +5475,7 @@
 @media (min-width: 769px) and (min-height: 711px) {
   .home-card {
     min-height: 200px;
-    padding: var(--space-3xl) var(--space-xl);
+    padding: clamp(2rem, 25dvh - 9.75rem, var(--space-3xl)) var(--space-xl);
   }
 
   .home-card__icon {

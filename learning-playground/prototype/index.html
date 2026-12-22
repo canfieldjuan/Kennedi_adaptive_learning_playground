@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <link rel="icon" href="./spark.svg" />
-    <title>Sparkle Snakes</title>
+    <title>Sparkle Snakes 3D</title>
   </head>
   <body>
     <canvas aria-label="Sparkle Snakes lagoon" id="pond"></canvas>
@@ -62,17 +62,22 @@
       <section id="rest" hidden>
         <h2>Paused</h2>
         <button id="resume" class="gold">Resume</button>
-        <button id="home">Home</button>
+        <button id="home">Skins</button>
       </section>
       <section id="done" hidden>
         <h2 id="outcome"></h2>
         <div>
-          <button id="leave">Home</button><button id="again" class="gold">Play again</button>
+          <button id="leave">Skins</button><button id="again" class="gold">Play again</button>
         </div>
       </section>
     </main>
     <aside id="stats" hidden><output></output><button id="skip" hidden>Boss preview</button></aside>
     <div id="notice" role="status">Loading the lagoon…</div>
+    <a id="playground" class="circle" href="../#home" aria-label="Home">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M2 15 15 3q1-1 2 0l13 12-3 3-2-2v12h-6v-9h-6v9H7V16l-2 2Z" />
+      </svg>
+    </a>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

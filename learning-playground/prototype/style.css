@@ -36,7 +36,8 @@ main,
 section {
   pointer-events: none;
 }
-button {
+button,
+a {
   pointer-events: auto;
   font: inherit;
   border: none;
@@ -58,10 +59,12 @@ button {
     inset 0 0 0 3px #b9fbff80;
   transition: transform 0.14s;
 }
-button:active {
+button:active,
+#playground:active {
   transform: translateY(4px);
 }
-button:focus-visible {
+button:focus-visible,
+#playground:focus-visible {
   outline: 4px solid white;
   outline-offset: 4px;
 }
@@ -191,6 +194,13 @@ h1:before {
   right: max(2.5vmin, env(safe-area-inset-right));
   display: flex;
   gap: 1.5vmin;
+}
+#playground {
+  width: clamp(56px, 10vmin, 80px);
+  height: clamp(56px, 10vmin, 80px);
+  position: absolute;
+  top: max(2.5vmin, env(safe-area-inset-top));
+  left: max(2.5vmin, env(safe-area-inset-left));
 }
 .circle {
   height: max(48px, 7.2vmin);
@@ -391,6 +401,7 @@ meter::-webkit-meter-optimum-value {
   }
 }
 #levels {
+  isolation: isolate;
   position: absolute;
   inset: 0;
   overflow: hidden;

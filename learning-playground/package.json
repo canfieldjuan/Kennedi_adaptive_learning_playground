@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && npm run snakes:build -- --outDir ../dist/prototype",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "check:work-contract": "node scripts/check-work-contract.mjs",
