@@ -27,7 +27,7 @@ Every interaction must produce feedback:
 - Correct: snap/glow/sound/speech/animation
 - Incorrect: bounce/gentle cue/retry
 - Idle: subtle prompt after delay
-- Completion: short celebration, then return or next choice
+- Completion: show the result, then let the child choose what happens next
 
 ## Failure behavior
 Wrong answers must:
@@ -36,9 +36,13 @@ Wrong answers must:
 - Not display red X as primary feedback
 - Offer one hint after repeated miss
 
-A clearly signaled in-game obstacle may have a small, reversible consequence.
+By default, a clearly signaled obstacle may have a small, reversible consequence.
 Show it on contact and let the player recover through ordinary play right away.
 Use neutral or playful feedback. Earned stars, unlocks and collected items stay safe.
+
+In an [arcade mode](arcade-play.contract.md), a signaled hazard can damage
+the character or end an attempt. The child must be able to see what caused
+the outcome, even with sound off. Touch errors alone never count as hits.
 
 ## Session rules
 - Activities must be short (15-300 seconds). Exception (owner, 2026-12-19): a

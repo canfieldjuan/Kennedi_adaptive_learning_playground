@@ -10,11 +10,18 @@ documented in the game's work contract before implementation.
 
 ## Style
 
-Extend the established language of Bear Cafe's characters/foods, Pip, and the
-illustrated word cards:
+Bear Cafe, Pip and the illustrated word cards set the default look. Keep
+their purple ink outlines (`#3a2461` family), rounded shapes, warm flat fills
+and soft depth for scenes that share that style.
 
-- Purple ink outlines (`#3a2461` family), rounded child-friendly geometry.
-- Warm flat fills; soft depth (overlap + softened tone), never photorealism.
+A game can choose a different visual direction. Realistic materials,
+sculpted forms, dimensional lighting, cast shadows and camera depth can
+give an original creature weight while keeping its expression approachable.
+For example, scales can catch the light as a snake turns. The outline of a
+dangerous head must remain clear against the ground on a small screen.
+
+All styles share these features.
+
 - Clear silhouettes, large readable subjects, friendly expressions.
 - Restrained decorative detail with intentional areas of rest — no even
   scatter of props.
@@ -55,6 +62,13 @@ explain the art.
 
 ## Motion
 
+Movement that communicates play can be continuous. A following camera,
+moving rivals, a bite reaction and a short boss entrance can show position,
+danger and impact. In reduced motion, keep the cues and outcome legible
+without shake, dramatic zoom or extended transitions.
+
+### Decorative motion
+
 Sparing, purposeful, one-shot. Allowed: a sign settling when a scene begins,
 steam over a finished order, a leaf shifting during a transition, a character
 reacting to an answer, a train arriving, a one-time finishing flourish, a
@@ -65,15 +79,17 @@ that pressures the child. All motion respects `prefers-reduced-motion`.
 
 ## Implementation
 
-- Runtime scenes are **game-owned** (`src/modules/<game>/…`) and use either
-  small focused inline-art modules or optimized local exports under the
+- Runtime scenes are **game-owned** (a game module or its standalone page).
+  Use small focused inline-art modules or optimized local exports under the
   production-art contract. No universal background component with per-game
   conditions; shared primitives are extracted only after two real game
   implementations need the same behavior.
-- Decorative layers are `aria-hidden="true"` with `pointer-events: none`,
+- Decorative DOM layers are `aria-hidden="true"` with `pointer-events: none`,
   scoped CSS, and stable DOM hooks (a `*-scene` class per game) for tests.
-- No canvas without proven need, no new runtime dependencies, no global CSS
-  changes that affect other activities, no text baked into SVG.
+- A moving arena can use a game-owned canvas. Keep controls accessible and
+  scenery outside hit testing. A visual pass alone does not select an engine,
+  add runtime dependencies or change global CSS for other activities.
+  Keep instructions out of artwork.
 - Decorative elements are never rendered as buttons or focusable elements.
 
 ## Mobile
@@ -93,11 +109,11 @@ load growth, no noticeable input delay on mobile hardware.
 
 ## Verification
 
-Automated tests prove: the scene renders for its game only; decorative layers
-are `aria-hidden` and cannot intercept taps; existing controls, accessible
-labels, events, navigation, and single-emission completion behavior are
-unchanged; reduced-motion disables nonessential animation; mobile structural
-contracts hold; no external URLs. Do not assert every SVG path.
+Automated tests verify the scene appears only in its game, decorative DOM
+layers are `aria-hidden` and scenery cannot intercept taps. A visual pass
+preserves controls, accessible labels, events, navigation and single-emission
+completion. Check reduced motion, mobile layout and absence of external URLs.
+Do not assert every SVG path.
 
 Every game PR also ships screenshots or preview captures — desktop start,
 mobile start, main interaction, incorrect/hint state where applicable,
