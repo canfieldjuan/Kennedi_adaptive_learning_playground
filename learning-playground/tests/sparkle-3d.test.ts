@@ -126,3 +126,92 @@ describe('contact and recovery in the arena', () => {
     expect(rival.score).toBe(120);
   });
 });
+
+describe('directional eating', () => {
+  function pursuit() {
+    const game = new Game();
+    game.start(0);
+    game.food = [];
+    game.player = new Snake({ x: 0, z: 0 }, 0, 0, 100);
+    game.heading = 0;
+    const rival = new Snake({ x: 0, z: 0 }, 0, 1, 99);
+    game.rivals = [rival];
+    return { game, rival };
+  }
+
+  it('switches from danger through a tie to edible as soon as the player passes the rival', () => {
+    const { game, rival } = pursuit();
+    rival.score = 101;
+    expect(rival.relationTo(game.player)).toBe('danger');
+    game.player.feed(1);
+    expect(rival.relationTo(game.player)).toBe('equal');
+    game.step(0);
+    expect(rival.stopped).toBe(false);
+    game.player.feed(1);
+    expect(rival.relationTo(game.player)).toBe('edible');
+    game.step(0);
+    expect(rival.relationTo(game.player)).toBe('food');
+  });
+
+  it('takes the actual tail first and follows it all the way through the moving head', () => {
+    const { game, rival } = pursuit();
+    const tail = rival.body.at(-1)!;
+    game.player = new Snake(tail, 0, 0, 100);
+    game.step(0);
+    expect(game.sparks[0]).toMatchObject(tail);
+    expect(rival.stopped).toBe(false);
+    expect(rival.score).toBe(99);
+    const remaining = rival.body.length;
+    // Follow the tail, including any turns the AI makes.
+    for (let i = 0; i < 300 && !rival.stopped; i++) {
+      game.heading = facing(game.player.head, rival.body.at(-1)!);
+      game.step(1 / 60);
+    }
+    expect(rival.body.length).toBeLessThan(remaining);
+    expect(rival.stopped).toBe(true);
+    expect(rival.body).toHaveLength(0);
+    expect(game.rivals).not.toContain(rival);
+  });
+
+  it('stops on the head, then lets the player sweep every remaining piece in one pass', () => {
+    const { game, rival } = pursuit();
+    game.player = new Snake({ x: 0, z: 0 }, Math.PI, 0, 100);
+    game.heading = Math.PI;
+    const pieces = rival.body.slice(1);
+    game.step(0);
+    expect(rival.stopped).toBe(true);
+    expect(rival.body).toEqual(pieces);
+    for (let i = 0; i < 110; i++) game.step(1 / 60);
+    expect(rival.body).toHaveLength(0);
+    expect(game.player.score).toBe(100 + 40 + 8 * pieces.length);
+  });
+
+  it('keeps loose pieces still even when the other end leaves the local area', () => {
+    const { game, rival } = pursuit();
+    rival.bite(0);
+    rival.body = [
+      { x: 20, z: 0 },
+      { x: 3, z: 0 },
+    ];
+    game.step(0.1);
+    expect(game.rivals).toContain(rival);
+    expect(rival.body).toEqual([
+      { x: 20, z: 0 },
+      { x: 3, z: 0 },
+    ]);
+  });
+
+  it('lets the shortened rival swim away at its own level', () => {
+    const { game, rival } = pursuit();
+    const head = { ...rival.head };
+    game.player = new Snake(rival.body.at(-1)!, Math.PI, 0, 100);
+    game.heading = Math.PI;
+    game.step(0);
+    const remaining = rival.body.length;
+    for (let i = 0; i < 50; i++) game.step(1 / 60);
+    expect(rival.body).toHaveLength(remaining);
+    expect(rival.score).toBe(99);
+    expect(gap(head, rival.head)).toBeGreaterThan(1);
+    expect(rival.stopped).toBe(false);
+  });
+});

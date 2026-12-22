@@ -36,7 +36,42 @@ try {
     return gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL);
   });
   console.log(gpu);
+  async function checkLevels() {
+    await page.locator('#levels .player:visible').waitFor();
+    const snapshot = await page.evaluate(() => {
+      const tags = Array.from(document.querySelectorAll('#levels span:not([hidden])'));
+      return {
+        own: document.getElementById('points').textContent,
+        levels: tags.map((tag) => {
+          const box = tag.getBoundingClientRect();
+          return {
+            text: tag.textContent,
+            role: tag.className,
+            inside:
+              box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+            passesTouch: getComputedStyle(tag).pointerEvents === 'none',
+          };
+        }),
+      };
+    });
+    const { own, levels } = snapshot;
+    assert.equal(levels[0].text, 'Lv. ' + own);
+    assert.equal(levels[0].role, 'player');
+    assert.ok(levels.some((label) => label.role === 'edible'));
+    for (const label of levels) {
+      assert.ok(label.inside && label.passesTouch, JSON.stringify(label));
+      if (label.role === 'player') continue;
+      const score = Number(label.text.slice('Lv. '.length));
+      assert.ok(Number.isInteger(score));
+      assert.equal(
+        label.role,
+        score < Number(own) ? 'edible' : score > Number(own) ? 'danger' : 'equal',
+      );
+    }
+    console.log('Level tags', levels.length, 'player', own);
+  }
   await page.tap('#play');
+  await checkLevels();
   // Hold a real touch on the thumbstick and check for visual feedback.
   const cdp = await page.context().newCDPSession(page);
   const box = await page.locator('#stick').boundingBox();
@@ -77,6 +112,9 @@ try {
     console.log('Unassisted timer expiry', report);
   } else await page.tap('#skip');
   assert.ok(await page.isVisible('#battle'));
+  assert.equal(await page.locator('#levels span:visible').count(), 0);
+  // Pooled tags must stay hidden on replay until its first rendered frame.
+  assert.ok(await page.locator('#levels').evaluate((layer) => layer.hidden));
   const frozen = await page.innerText('#total');
   await capture('showdown');
   await page.locator('#done').waitFor();
@@ -85,14 +123,18 @@ try {
   await capture('finish');
   await page.tap('#again');
   assert.ok(await page.isVisible('#arena'));
+  await checkLevels();
   await page.keyboard.press('ArrowRight');
   await page.tap('#pause');
   await page.tap('#home');
+  assert.ok(await page.locator('#levels').evaluate((layer) => layer.hidden));
   await page.setViewportSize({ width: 768, height: 1024 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.waitForTimeout(300);
   await capture('portrait');
   await page.tap('#play');
+  await checkLevels();
+  await capture('portrait-arena');
   await page.tap('#skip');
   await page.locator('#done').waitFor();
   await capture('reduced');

@@ -390,3 +390,44 @@ meter::-webkit-meter-optimum-value {
     max-width: 57vw;
   }
 }
+#levels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+#levels span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.24em;
+  color: #fff;
+  background: #092345e8;
+  border: 0.11em solid currentColor;
+  border-radius: 2em;
+  padding: 0.13em 0.45em;
+  font-size: clamp(14px, 2.35vmin, 23px);
+  line-height: 1;
+  text-shadow: 0 0.075em #041634;
+  white-space: nowrap;
+  box-shadow: 0 0.12em 0.22em #001e4399;
+}
+#levels .player {
+  color: #ffe461;
+  z-index: 1;
+}
+#levels .edible {
+  color: #89ffb8;
+}
+#levels .danger {
+  color: #ffb2a5;
+  background: #701d38;
+}
+#levels .danger::before {
+  content: '!';
+}
+#levels .equal::before {
+  content: '=';
+}

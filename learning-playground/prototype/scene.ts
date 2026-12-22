@@ -4,6 +4,7 @@ import { Scene } from '@babylonjs/core/scene';
 import { Camera } from '@babylonjs/core/Cameras/camera';
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { Matrix, Quaternion, Vector2, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Viewport } from '@babylonjs/core/Maths/math.viewport';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder';
 import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial';
@@ -244,10 +245,74 @@ export async function createView(canvas: HTMLCanvasElement) {
       shadows.put(x, 0.025, z, r * 4, 1);
     }
   }
+  const headScale = 1.24;
+  const headLift = 0.29;
+  const levelLayer = document.getElementById('levels')!;
+  const tags: HTMLSpanElement[] = [];
+  const identity = Matrix.Identity();
+  const anchor = new Vector3(),
+    screen = new Vector3();
+  const viewport = new Viewport(0, 0, 1, 1);
+  // Project in CSS pixels, independent of the GPU resolution and zoom.
+  function levels(g: Game) {
+    const width = (viewport.width = canvas.clientWidth);
+    const height = (viewport.height = canvas.clientHeight);
+    const scale = height / (camera.orthoTop! - camera.orthoBottom!);
+    const obstacles = Array.from(
+      document.querySelectorAll<HTMLElement>('.score, #timer, #tools'),
+    ).map((el) => el.getBoundingClientRect());
+    const used: { x: number; y: number }[] = [];
+    const em = Math.min(23, Math.max(14, Math.min(width, height) * 0.0235));
+    const half = em * 2.12;
+    for (const s of [g.player, ...g.rivals]) {
+      if (s.stopped) continue;
+      anchor.set(s.head.x, s.size * (headScale * 0.93 + headLift), s.head.z);
+      Vector3.ProjectToRef(anchor, identity, scene.getTransformMatrix(), viewport, screen);
+      if (screen.x < 0 || screen.y < 0 || screen.x > width || screen.y > height) continue;
+      const x = Math.max(half, Math.min(width - half, screen.x));
+      const dy = s.size * scale * 1.58 + em;
+      let y = screen.y - dy;
+      const overlaps = (cy: number) =>
+        used.some((t) => Math.abs(t.x - x) < half * 2 && Math.abs(t.y - cy) < em * 1.65) ||
+        obstacles.some(
+          (r) => x + half > r.left && x - half < r.right && cy + em > r.top && cy - em < r.bottom,
+        );
+      // Prefer directly overhead. Stack nearby labels or use the free side
+      // when the top of the screen or the round controls cover that spot.
+      if (overlaps(y)) y -= em * 1.7;
+      if (y < em || overlaps(y)) y = screen.y + dy;
+      if (overlaps(y)) y += em * 1.7;
+      y = Math.min(height - em, y);
+      let tag = tags[used.length];
+      if (!tag) {
+        tag = document.createElement('span');
+        levelLayer.append(tag);
+        tags.push(tag);
+      }
+      const role = s === g.player ? 'player' : s.relationTo(g.player);
+      if (tag.className !== role) tag.className = role;
+      const label = 'Lv. ' + s.score;
+      if (tag.textContent !== label) tag.textContent = label;
+      tag.hidden = false;
+      tag.style.transform =
+        'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px) translate(-50%,-50%)';
+      used.push({ x, y });
+    }
+    for (let i = used.length; i < tags.length; i++) tags[i].hidden = true;
+    if (levelLayer.hidden) levelLayer.hidden = false;
+  }
   function moving(s: Snake, hero: boolean, threat = false) {
     s.body.forEach((p, i) => {
       if (Math.abs(p.x - focus.x) > extent.x + 2 || Math.abs(p.z - focus.y) > extent.y + 2) return;
-      const r = s.size * (i === 0 && !s.stopped ? 1.24 : 0.79 - 0.36 * (i / s.body.length) ** 5);
+      if (s.stopped) {
+        // Retain the exact trail. Gold light and gaps distinguish edible
+        // pieces from a moving, dangerous body.
+        const r = s.spacing * 0.43;
+        pearl.put(p.x, r * 1.32, p.z, r, s.skin, time);
+        shadows.put(p.x, 0.015, p.z, r * 3.4, 1);
+        return;
+      }
+      const r = s.size * (i === 0 ? headScale : 0.79 - 0.36 * (i / s.body.length) ** 5);
       const yaw = i ? facing(p, s.body[i - 1]) : s.angle;
       part(
         p.x,
@@ -255,12 +320,12 @@ export async function createView(canvas: HTMLCanvasElement) {
         r,
         s.skin,
         yaw,
-        s.stopped ? 1 : i,
+        i,
         hero,
         false,
         i === 0 ? -0.42 : 0,
         0,
-        i === 0 ? s.size * 0.29 : 0,
+        i === 0 ? s.size * headLift : 0,
       );
     });
     if (threat || s.grace > 0) shadows.put(s.head.x, 0.03, s.head.z, s.size * 2.25, threat ? 2 : 3);
@@ -289,7 +354,7 @@ export async function createView(canvas: HTMLCanvasElement) {
           0.32 * spark.life,
           10,
         );
-    for (const s of g.rivals) moving(s, false, !s.stopped && s.score > g.player.score);
+    for (const s of g.rivals) moving(s, false, s.relationTo(g.player) === 'danger');
     moving(g.player, true);
   }
   function clash(g: Game, wide: number, high: number, reduced: boolean) {
@@ -353,6 +418,7 @@ export async function createView(canvas: HTMLCanvasElement) {
     else pick(skin, w, h);
     for (const batch of batches) batch.send();
     scene.render();
+    if (hunting) levels(g);
   }
   return { engine, draw, metrics: new SceneInstrumentation(scene) };
 }

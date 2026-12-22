@@ -34,20 +34,25 @@ Set the population and pursuit pace from those playtests.
 Food and successful bites grow a snake in both length and thickness.
 Track its earned strength separately from its remaining body. A body bite
 takes length without lowering the victim's level or earned round points.
-Compare levels to decide which rivals are edible. Show a second visual cue
-so a short, recovering rival still reads as dangerous.
+Show the live round score as the level above every swimming head. Kennedi's
+is gold. Smaller levels are green and edible, matching levels show an equal
+sign and higher levels show a red warning with an exclamation mark. The
+same comparison controls eating. A recovering rival can still be dangerous.
 
 | Contact | What happens |
 | --- | --- |
 | Bite anywhere on a weaker snake's body, including the middle or tail | Eat a portion at the contact. Credit the bite once. The snake with its head intact keeps moving and keeps its level. |
-| Eat a weaker snake's head | The snake stops steering and hunting. The remaining body can be eaten piece by piece. |
+| Eat a weaker snake's head | The snake stops steering and hunting. Its label disappears. The body becomes a stationary trail of edible pieces in its own colors. |
 | Meet an equally strong rival in the arena | Glance apart without either snake eating the other. |
-| A stronger snake takes a bite | A body bite shortens the player's snake. A head bite stops it. What follows a player head bite is a playtest question below. |
+| A stronger snake takes a bite | A body bite shortens the player's snake. The prototype leaves a short, steerable snake after a head hit. The final consequence is a playtest question below. |
 
 A surviving snake regrows faster **as it eats** until it recovers its former
 length. Then normal growth resumes. Recovery restores missing body without
 a bonus to level or score. Repeated bites must not compound the recovery
-rate. A continuous overlap cannot drain the whole snake or pay repeatedly.
+rate. A bite pays for the part consumed only once. Chasing a moving tail
+lets the player reach and eat successive portions without turning away.
+Breaking off the chase leaves the rival free to escape. A head-first pass
+can collect the entire trail in order.
 
 ### Beat the dragon
 
@@ -79,8 +84,7 @@ clock expires on that frame.
 - **Player head loss.** Try ending the attempt on a decisive head bite.
   Check whether she prefers a quick return to the same round so she still
   reaches the showdown.
-- **Scoring.** Start with the displayed round points as the snake's combat
-  level, separate from the saved stage. Tune food, bites and recovery together. Keep
+- **Scoring.** Tune food, bites and recovery together. Keep
   the boss threshold fixed for this encounter. Check that the visible
   strength, bite eligibility and boss comparison are easy to predict.
 

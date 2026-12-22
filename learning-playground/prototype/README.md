@@ -12,7 +12,11 @@ Open the printed URL. Append `?perf` to see timing and a Boss preview shortcut.
 Choose a color, press Play, steer with the lower-left stick or touch a point
 relative to the center. Desktop also accepts a mouse drag or the arrow keys.
 The snake keeps moving after release. Collect glowing pearls and bite weaker
-snakes. A spiked red ring under a head warns of danger. Pause to resume or
+snakes. Compare the level above each head with your gold level. Green means
+edible, an equals sign means a tie and a red exclamation mark warns of danger.
+Follow a moving tail to eat successive portions before the rival escapes.
+Take its head first to turn the rest into a still trail of glowing bites.
+Pause to resume or
 return to the picker. At zero, watch the dragon duel. A tie goes to the player.
 
 This first study keeps the player moving after a head hit for a full round of

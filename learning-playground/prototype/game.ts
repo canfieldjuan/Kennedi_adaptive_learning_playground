@@ -42,6 +42,26 @@ export class Snake {
   get spacing() {
     return this.size * 0.86;
   }
+  relationTo(other: Snake) {
+    if (this.stopped) return 'food';
+    if (this.score === other.score) return 'equal';
+    return this.score < other.score ? 'edible' : 'danger';
+  }
+  // Overlapping segments are common on a bend. Take the one at the mouth,
+  // not the first array entry inside the collision radius.
+  pieceAt(mouth: Snake) {
+    let best = ((mouth.size + this.size) * 0.93) ** 2;
+    let hit = -1;
+    for (let i = 0; i < this.body.length; i++) {
+      const p = this.body[i];
+      const d = (p.x - mouth.head.x) ** 2 + (p.z - mouth.head.z) ** 2;
+      if (d < best) {
+        hit = i;
+        best = d;
+      }
+    }
+    return hit;
+  }
   feed(amount: number) {
     if (this.stopped) return;
     this.score += amount;
@@ -56,7 +76,9 @@ export class Snake {
     if (!taken) return false;
     this.body.splice(Math.min(index, this.body.length - taken), taken);
     this.missing += taken;
-    this.grace = this.stopped ? 0.13 : 0.85;
+    // A stationary morsel disappears once, so the next one can be
+    // collected immediately. Short jaw recovery separates moving bites.
+    this.grace = this.stopped ? 0 : keepHead ? 0.85 : 0.15;
     return true;
   }
   move(dt: number, goal: number, speed: number) {
@@ -124,25 +146,33 @@ export class Game {
       Math.ceil(strength * this.player.score),
     );
   }
+  private nearby(s: Snake) {
+    // A long tail or a trail of food may still be within reach after
+    // the far end leaves the camera.
+    return s.body.some((p) => gap(p, this.player.head) < 10 * this.zoom);
+  }
   private contact(a: Snake, b: Snake) {
-    if (a.stopped || (!b.stopped && a.score <= b.score)) return;
-    const index = b.body.findIndex((p) => gap(p, a.head) < (a.size + b.size) * 0.93);
+    const kind = b.relationTo(a);
+    if (a.stopped || (kind !== 'food' && kind !== 'edible')) return;
+    const index = b.pieceAt(a);
     if (index < 0) {
       if (b.attacker === a.identity) b.attacker = undefined;
       return;
     }
-    if (b.grace || b.attacker === a.identity) return;
+    if (b.attacker === a.identity) return;
+    // A head reached after a tail bite is a new contact, even during recovery.
+    if (b.grace && (index !== 0 || b === this.player)) return;
     const hit = b.body[index];
     // In this study a direct hit on the player leaves a short, steerable
     // snake. Keep the full timer to measure a representative round.
     const piece = b.stopped;
     if (!b.bite(index, b === this.player)) return;
-    if (!b.stopped) b.attacker = a.identity;
+    if (b === this.player) b.attacker = a.identity;
     if (b === this.player && index === 0) {
       b.grace = 1.5;
       this.heading = a.angle + Math.PI / 2;
     }
-    a.feed(piece ? 8 : index === 0 ? 40 : 29);
+    a.feed(piece ? 8 : index === 0 ? 40 : 10);
     this.sparks.push({ ...hit, skin: b.skin, life: 0.38 });
   }
   step(dt: number, reduced = false) {
@@ -165,7 +195,7 @@ export class Game {
     this.sparks = this.sparks.filter((s) => s.life > 0);
     this.rivals.forEach((r, i) => {
       const d = gap(r.head, me.head) / this.zoom;
-      const hunt = r.score > me.score && d < 7 && (i + this.elapsed) % 9 < 2.2;
+      const hunt = r.relationTo(me) === 'danger' && d < 7 && (i + this.elapsed) % 9 < 2.2;
       const goal =
         hunt || d > 11
           ? facing(r.head, me.head)
@@ -173,7 +203,7 @@ export class Game {
       r.move(dt, goal, (hunt ? 2.86 : 1.84) * this.zoom);
       this.contact(me, r);
       if (r.body.length) this.contact(r, me);
-      if (!r.body.length || d > 18) this.rivals[i] = this.rival(i);
+      if (!r.body.length || (d > 18 && !this.nearby(r))) this.rivals[i] = this.rival(i);
     });
     this.food.forEach((p, i) => {
       const d = gap(p, me.head);
@@ -190,12 +220,10 @@ export class Game {
     // Replace distant rivals with ordinary prey when the local view empties.
     if (
       !this.rivals.some(
-        (r) => !r.stopped && r.score < me.score && gap(me.head, r.head) < 6 * this.zoom,
+        (r) => r.relationTo(me) === 'edible' && gap(me.head, r.head) < 6 * this.zoom,
       )
     ) {
-      const i = this.rivals.findIndex(
-        (r, i) => i % 4 !== 3 && gap(me.head, r.head) > 10 * this.zoom,
-      );
+      const i = this.rivals.findIndex((r, i) => i % 4 !== 3 && !this.nearby(r));
       if (i >= 0) {
         this.rivals[i] = new Snake(
           offset(me.head, me.angle + 0.68, 5 * this.zoom),

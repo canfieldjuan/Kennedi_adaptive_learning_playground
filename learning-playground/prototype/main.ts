@@ -100,6 +100,7 @@ function sync() {
     clash = game.phase === 'clash';
   el('menu').hidden = game.phase !== 'pick';
   el('arena').hidden = !hunt;
+  if (!hunt) el('levels').hidden = true;
   el('battle').hidden = !clash;
   el('done').hidden = game.phase !== 'result';
   el('rest').hidden = !game.paused;
