@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <link rel="icon" href="./spark.svg" />
+    <title>Sparkle Snakes</title>
+  </head>
+  <body>
+    <canvas aria-label="Sparkle Snakes lagoon" id="pond"></canvas>
+    <main id="game">
+      <section id="menu" hidden>
+        <h1><span>Sparkle</span> <span>Snakes</span></h1>
+        <div id="choices">
+          <div id="skins" role="group" aria-label="Choose a skin"></div>
+          <button id="play" class="gold">
+            <svg viewBox="0 0 30 30">
+              <path d="M6 6Q6 1 11 4L26 13Q29 15 26 17L11 26Q6 29 6 24Z" /></svg
+            >Play
+          </button>
+        </div>
+      </section>
+      <section id="arena" hidden>
+        <div class="score">
+          <b id="points"></b><meter min="0" max="1800" id="progress"></meter><span>1,800</span>
+        </div>
+        <div id="timer"></div>
+        <div id="stick"><i></i></div>
+      </section>
+      <section id="battle" hidden>
+        <h2><span id="total"></span> <em>VS</em> 1,800</h2>
+      </section>
+      <div id="tools">
+        <button id="sound" class="circle" aria-label="Sound">
+          <svg viewBox="0 0 32 32">
+            <path d="M4 12H9L16 6V26L9 20H4Z" />
+            <path
+              id="waves"
+              d="M21 11Q26 16 21 21M25 6Q34 16 25 26"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-width="3"
+            />
+            <path
+              id="off"
+              d="M21 12L29 20M29 12L21 20"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-width="3"
+            />
+          </svg>
+        </button>
+        <button id="pause" class="circle" aria-label="Pause" hidden>
+          <svg viewBox="0 0 32 32">
+            <rect x="7" y="5" width="7" height="22" rx="3" />
+            <rect x="18" y="5" width="7" height="22" rx="3" />
+          </svg>
+        </button>
+      </div>
+      <section id="rest" hidden>
+        <h2>Paused</h2>
+        <button id="resume" class="gold">Resume</button>
+        <button id="home">Home</button>
+      </section>
+      <section id="done" hidden>
+        <h2 id="outcome"></h2>
+        <div>
+          <button id="leave">Home</button><button id="again" class="gold">Play again</button>
+        </div>
+      </section>
+    </main>
+    <aside id="stats" hidden><output></output><button id="skip" hidden>Boss preview</button></aside>
+    <div id="notice" role="status">Loading the lagoon…</div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
