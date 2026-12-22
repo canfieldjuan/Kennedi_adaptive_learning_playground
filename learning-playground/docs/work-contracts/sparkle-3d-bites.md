@@ -82,3 +82,36 @@ npm run check:work-contract and prototype/check.mjs against the built game.
 Desktop Chrome with touch emulation passed landscape, portrait, steering,
 pause, replay, boss, reduced motion and parent break checks. The iPad's
 frame rate and Kennedi's assessment of chase difficulty are still unknown.
+
+## PR verification amendment
+
+### Root Cause
+
+The original lone-head test counts visible segments but does not check the
+missing count after taking the last short portion. The chase test has only
+one rival, so nearby prey replenishment can mask a missed removal.
+
+### Correct Fix Must Touch
+
+Add regression cases to tests/sparkle-3d.test.ts for the final partial bite
+and an empty rival when another edible snake is already nearby. Follow
+these with the same two neutralized guards in an isolated copy.
+
+### Must Not Change
+
+No runtime, scoring, art, dependencies or shipped game changes.
+
+### Cold Diff Audit
+
+- Gaps — no change to the runtime tested at 401a88a. Device testing remains open.
+- Change By Change Reconstruction — tests/sparkle-3d.test.ts:219–228 checks
+  the surviving head and exact missing count after the final partial bite.
+  Lines 230–243 check replacement with a second edible rival present.
+- Contract Traceability — both tests address the PR verification amendment
+  at docs/work-contracts/sparkle-3d-bites.md:86–102. Only these two files
+  differ from the preview source.
+- Verification — the two targeted Vitest files passed 23 tests. The last
+  portion control passed both new cases. Neutralizing game.ts:75 failed
+  the missing count assertion (18 vs 16). Removing empty-body replacement
+  at game.ts:206 failed the identity assertion. Typecheck and the workflow
+  check passed. No runtime changes since the browser checks at 401a88a.

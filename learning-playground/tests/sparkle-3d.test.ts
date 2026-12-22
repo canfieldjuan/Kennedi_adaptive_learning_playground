@@ -215,3 +215,29 @@ describe('directional eating', () => {
     expect(rival.stopped).toBe(false);
   });
 });
+
+describe('last portion of a snake', () => {
+  it('only counts the last remaining body segment as missing when bitten', () => {
+    const snake = new Snake({ x: 0, z: 0 }, 0, 1, 180);
+    for (let i = 0; i < 5; i++) snake.bite(1);
+    expect(snake.body).toHaveLength(2);
+    const head = snake.head;
+    snake.bite(1);
+    expect(snake.body).toEqual([head]);
+    expect(snake.missing).toBe(snake.capacity - 1);
+  });
+
+  it('replaces a consumed rival even with another edible snake close by', () => {
+    const game = new Game();
+    game.start(0);
+    const last = new Snake({ ...game.player.head }, 0, 1, 99);
+    last.body.length = 1;
+    const nearby = new Snake({ x: 3, z: 0 }, 0, 2, 80);
+    game.rivals = [last, nearby];
+    game.food = [];
+    game.step(0);
+    expect(last.body).toHaveLength(0);
+    expect(game.rivals[0]).not.toBe(last);
+    expect(game.rivals[1]).toBe(nearby);
+  });
+});
