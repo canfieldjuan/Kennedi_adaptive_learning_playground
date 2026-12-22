@@ -1,7 +1,9 @@
-# Sparkle Snakes lagoon study
+# Sparkle Snakes 3D
 
-Local graphics and performance prototype based on the [arcade blueprint](../docs/sparkle-snakes-blueprint.md).
-It has its own Vite root and does not replace either game in the Playground.
+On Playground Home tap the blue **Sparkle Snakes 3D** button. The original
+Sparkle Snakes remains beside it. The [arcade blueprint](../docs/sparkle-snakes-blueprint.md)
+describes the game. The normal Playground build puts the separate Vite
+page at `prototype/index.html` and loads its assets only on launch.
 
 ## Play
 
@@ -16,8 +18,10 @@ snakes. Compare the level above each head with your gold level. Green means
 edible, an equals sign means a tie and a red exclamation mark warns of danger.
 Follow a moving tail to eat successive portions before the rival escapes.
 Take its head first to turn the rest into a still trail of glowing bites.
-Pause to resume or
-return to the picker. At zero, watch the dragon duel. A tie goes to the player.
+Pause to resume, choose Skins or tap the house to return to the Playground.
+The house is also available on the picker, result and break screens.
+Use the full Playground build to test that trip. The standalone server only
+serves the game. Time in the picker does not count toward the play allowance. At zero, watch the dragon duel. A tie goes to the player.
 
 This first study keeps the player moving after a head hit for a full round of
 measurements. A mid-body bite closes the gap. Bite damage costs body length

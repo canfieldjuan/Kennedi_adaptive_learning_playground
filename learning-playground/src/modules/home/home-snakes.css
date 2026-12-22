@@ -24,3 +24,24 @@
   outline: 3px solid #ffdb94;
   outline-offset: 4px;
 }
+
+.home-snakes--3d {
+  gap: 7px;
+  padding: 4px 14px 4px 8px;
+  border-color: #112b51;
+  color: #fff;
+  background: linear-gradient(#126582, #123c67);
+  box-shadow: 0 3px #10284f, inset 0 2px #73e6ed80;
+
+}
+.home-snakes--3d strong {
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: #ffdc53;
+  color: #243159;
+  font-weight: 900;
+}
+.home-snakes--3d svg {
+  flex: none;
+  width: clamp(30px, 8vw, 43px);
+}

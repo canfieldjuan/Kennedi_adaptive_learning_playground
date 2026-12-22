@@ -38,12 +38,13 @@ let blocked = false;
 let restoring = false;
 const suspended = () => document.hidden || game.paused || restoring;
 const timer = new SessionTimer(settings.session_limit_minutes, {
-  isPlaying: () => !blocked && !suspended(),
+  isPlaying: () => !blocked && game.phase !== 'pick' && !suspended(),
 });
 function stop() {
   blocked = true;
   game.paused = true;
   el('game').hidden = true;
+  el('playground').hidden = false;
   el('stats').hidden = true;
   el('notice').hidden = false;
   el('notice').textContent = 'Time for a break';
@@ -107,7 +108,9 @@ function sync() {
   el('battle').hidden = !clash;
   el('done').hidden = game.phase !== 'result';
   el('rest').hidden = !game.paused;
-  el('pause').hidden = game.paused || !(hunt || clash);
+  const playing = !game.paused && (hunt || clash);
+  el('pause').hidden = !playing;
+  el('playground').hidden = playing;
   el('skip').hidden = !hunt || game.paused;
   el('total').textContent = game.player.score.toLocaleString('en-US');
   el('outcome').textContent = game.won ? 'You win!' : 'Dragon wins!';

@@ -81,7 +81,9 @@ try {
     await page.locator('#stick i').evaluate((i) => i.style.transform.includes('translate')),
   );
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  assert.ok(!(await page.isVisible('#playground')));
   await page.tap('#pause');
+  assert.ok(await page.isVisible('#playground'));
   const clock = await page.innerText('#timer');
   await page.waitForTimeout(1100);
   assert.equal(await page.innerText('#timer'), clock);
@@ -121,6 +123,7 @@ try {
   assert.equal(await page.innerText('#total'), frozen);
   console.log('Frozen score', frozen, await page.innerText('#outcome'));
   await capture('finish');
+  assert.ok(await page.isVisible('#playground'));
   await page.tap('#again');
   assert.ok(await page.isVisible('#arena'));
   await checkLevels();
@@ -152,6 +155,7 @@ try {
   await page.waitForTimeout(1700);
   await page.tap('#skip');
   await page.locator('#notice').waitFor();
+  assert.ok(await page.isVisible('#playground'));
   assert.equal(await page.innerText('#notice'), 'Time for a break');
   assert.ok(!(await page.isVisible('#again')));
   assert.deepEqual(errors, []);

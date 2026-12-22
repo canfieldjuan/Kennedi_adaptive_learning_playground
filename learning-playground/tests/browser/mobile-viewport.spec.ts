@@ -6,6 +6,8 @@ interface Viewport {
 }
 
 const HOME_VIEWPORTS: Viewport[] = [
+  { width: 320, height: 568 },
+  { width: 1024, height: 768 },
   { width: 390, height: 844 },
   { width: 768, height: 1024 },
   { width: 940, height: 480 },
@@ -29,6 +31,16 @@ test('Home keeps all four primary choices inside accepted viewports', async ({ p
     await expect(cards).toHaveCount(4);
     await page.waitForTimeout(550);
 
+    const games = page.locator('.home-games a');
+    await expect(games).toHaveCount(4);
+    for (const link of await games.all()) {
+      await expectWithinViewport(link, page, viewportLabel(viewport));
+      await expectMinimumSize(link, 44, 44, viewportLabel(viewport));
+    }
+    const parent = await page.locator('#parent-gate-trigger').boundingBox();
+    const last = await games.last().boundingBox();
+    expect(last!.x + last!.width <= parent!.x || last!.y + last!.height <= parent!.y,
+      viewportLabel(viewport)).toBe(true);
     const documentHeight = await page.evaluate(() => document.documentElement.scrollHeight);
     expect(documentHeight, viewportLabel(viewport)).toBeLessThanOrEqual(viewport.height);
     for (let index = 0; index < 4; index += 1) {

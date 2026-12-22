@@ -145,9 +145,3 @@
   outline: 3px solid #ffdb94;
   outline-offset: 4px;
 }
-.home-games {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px;
-}

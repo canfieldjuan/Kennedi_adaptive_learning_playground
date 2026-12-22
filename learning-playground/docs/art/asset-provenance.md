@@ -613,9 +613,13 @@ Paths in this entry are from the repository root, not `learning-playground/`.
 - **Proof artifacts:** durable aliases `garden-contact-sheet`, `garden-desktop`, `garden-mobile`, `garden-picnic`, `garden-mobile-picnic`; hashes in the implementation report/PR. Proof lives outside the worktree.
 - **Scope:** one representative first playable. New narration uses the existing device-speech fallback. No mastery, learning-progress or durable ownership-history claim.
 
-## Sparkle Snakes · lagoon prototype
+## Sparkle Snakes 3D · lagoon and Home entry
 
-- **Status** — draft, 2026-12-21. No production or owner look approval.
+- **Status** — look_approved. The owner accepted the playable preview on
+  2026-12-22 and requested its addition to Playground Home. The new button
+  adapts the same teal character as inline SVG in `src/modules/home/HomeScreen.ts`.
+  The house icon lives in `prototype/index.html`. Both are project-original
+  code drawings by Codex, created 2026-12-22.
 - **Source and creator** — original scripted meshes by Codex for this project
   in `design-source/sparkle-3d/sculpt.py` using Blender 5.2.2. Editable water,
   lighting, materials and motion in `prototype/light.ts` and `prototype/scene.ts`.
@@ -623,8 +627,9 @@ Paths in this entry are from the repository root, not `learning-playground/`.
 - **Export** — `prototype/pond.glb`, containing the head, dragon, armor,
   rival body, pearl and pond plants. Category A original procedural geometry.
   AI-assisted code, no image generation, stock models or third-party characters.
-  This is a local visual reference. Production rights review and look decision
-  remain open.
+  The project can edit and distribute these original assets in software
+  and source, including commercial use. No third-party art or subscription
+  is required. The site build emits the page and assets in `dist/prototype/`.
 - **Third party** — Lilita One by Juan Montoreano from
   [Fontsource](https://fontsource.org/fonts/lilita-one), Category C, SIL OFL
   1.1. The unmodified font may be bundled with the app including its notice
