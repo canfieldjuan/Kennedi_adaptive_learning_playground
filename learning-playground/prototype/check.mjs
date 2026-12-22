@@ -138,6 +138,10 @@ try {
   await page.tap('#skip');
   await page.locator('#done').waitFor();
   await capture('reduced');
+  // The session clock runs independently of the round and render loop.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.tap('#again');
+  await checkSessionTime(page);
   await page.evaluate(() => {
     localStorage.setItem('lp_parent_settings', JSON.stringify({ session_limit_minutes: 0.05 }));
     localStorage.removeItem('lp_session_clock');
@@ -156,4 +160,77 @@ try {
   );
 } finally {
   await browser.close();
+}
+
+async function checkSessionTime(page) {
+  const played = () => page.evaluate(() => JSON.parse(localStorage.lp_session_clock).played_ms);
+  const frozen = async (state) => {
+    const before = await played();
+    await page.waitForTimeout(1200); // span at least one session tick
+    const after = await played();
+    console.log(state, before, after);
+    return { state, before, after };
+  };
+  const advances = async (state) => {
+    const before = await played();
+    await page.waitForFunction(
+      (t) => JSON.parse(localStorage.lp_session_clock).played_ms > t,
+      before,
+      { timeout: 4000 },
+    );
+    console.log(state, before, await played());
+  };
+  const lose = async () => {
+    const ext = await page.evaluateHandle(() =>
+      document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context'),
+    );
+    await ext.evaluate((gl) => gl.loseContext());
+    await page.getByText('Restoring the lagoon…').waitFor();
+    return async () => {
+      await ext.evaluate((gl) => gl.restoreContext());
+      await ext.dispose();
+    };
+  };
+  const samples = [];
+  await page.tap('#pause');
+  samples.push(await frozen('paused hunt'));
+  await page.tap('#resume');
+  await advances('resumed hunt');
+  const restoreHunt = await lose();
+  samples.push(await frozen('lost hunt'));
+  await restoreHunt();
+  await page.locator('#notice').waitFor({ state: 'hidden' });
+  assert.ok(await page.isVisible('#rest'));
+  samples.push(await frozen('restored, awaiting resume'));
+  await page.tap('#resume');
+  await page.tap('#skip');
+  await page.tap('#pause');
+  samples.push(await frozen('paused clash'));
+  await page.tap('#resume');
+  await advances('active clash');
+  assert.ok(await page.isVisible('#battle'));
+  await page.locator('#done').waitFor();
+  await advances('result');
+  const restoreResult = await lose();
+  samples.push(await frozen('lost result'));
+  await restoreResult();
+  await page.locator('#notice').waitFor({ state: 'hidden' });
+  await advances('restored result');
+
+  // A second Playground tab can exhaust the allowance during recovery.
+  const restoreAfterBreak = await lose();
+  await page.evaluate(() => {
+    localStorage.lp_session_clock = JSON.stringify({ played_ms: 3600000, last_played_at: Date.now() });
+  });
+  await page.getByText('Time for a break').waitFor();
+  await restoreAfterBreak();
+  await page.waitForTimeout(1200);
+  assert.equal(await page.innerText('#notice'), 'Time for a break');
+  assert.ok(await page.isVisible('#notice'));
+  assert.ok(!(await page.isVisible('#again')));
+  assert.deepEqual(
+    samples.filter(({ before, after }) => before !== after),
+    [],
+    'Paused or recovering screens must not spend session time',
+  );
 }

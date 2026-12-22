@@ -34,8 +34,11 @@ try {
   /* private browsing */
 }
 let blocked = false;
+// Context loss also covers screens such as the result that have no pause control.
+let restoring = false;
+const suspended = () => document.hidden || game.paused || restoring;
 const timer = new SessionTimer(settings.session_limit_minutes, {
-  isPlaying: () => !blocked && !document.hidden,
+  isPlaying: () => !blocked && !suspended(),
 });
 function stop() {
   blocked = true;
@@ -202,12 +205,14 @@ async function run() {
   const { engine, draw, metrics } = await createView(canvas);
   engine.onContextLostObservable.add(() => {
     if (blocked) return;
+    restoring = true;
     if (game.phase === 'hunt' || game.phase === 'clash') game.paused = true;
     sync();
     el('notice').textContent = 'Restoring the lagoon…';
     el('notice').hidden = false;
   });
   engine.onContextRestoredObservable.add(() => {
+    restoring = false;
     if (!blocked) el('notice').hidden = true;
   });
   if (timer.limitReached()) {
@@ -228,7 +233,7 @@ async function run() {
     const now = performance.now();
     const ms = now - last;
     last = now;
-    if (document.hidden || game.paused) {
+    if (suspended()) {
       sampleStart = now;
       frames = [];
       return;
