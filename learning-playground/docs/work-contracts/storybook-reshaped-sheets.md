@@ -85,7 +85,7 @@ exactly these keys, all whole numbers, in pixels of the picture it stretches:
 |---|---|---|
 | `seed` | the candidate these numbers were made for | one of the rendered seeds |
 | `centre` | the column the figure widens or narrows around | inside the picture |
-| `blend` | rows over which one band eases into the next | 1 to 100 |
+| `blend` | rows on each side of a band's edge over which it eases into the next | 1 to 100 |
 | `bands` | `{to, tall, wide}`, top to bottom: down to row `to`, scale by `tall` and `wide` thousandths | `to` strictly rises and ends at the picture's height; each scale is 500 to 5000 |
 | `round` | `[x, y, radius, ease]`: a circle kept its true shape, easing back into the bands | the circle and its ease stay inside the picture; may be empty |
 | `clear` | `[x0, y0, x1, y1]`: a stray mark, filled from the background on its left and right | a non-empty box with a pixel to spare on each side; may be empty |
