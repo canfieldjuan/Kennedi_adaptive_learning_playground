@@ -87,7 +87,7 @@ exactly these keys, all whole numbers, in pixels of the picture it stretches:
 | `centre` | the column the figure widens or narrows around | inside the picture |
 | `blend` | rows on each side of a band's edge over which it eases into the next | 1 to 100 |
 | `bands` | `{to, tall, wide}`, top to bottom: down to row `to`, scale by `tall` and `wide` thousandths | `to` strictly rises and ends at the picture's height; each scale is 500 to 5000 |
-| `round` | `[x, y, radius, ease]`: a circle kept its true shape, easing back into the bands | the circle and its ease stay inside the picture; may be empty |
+| `round` | `[x, y, radius, ease]`: a circle kept its true shape, easing back into the bands | the circle and its ease stay inside the picture, and the ease is wide enough to hold the circle as the bands stretch it; may be empty |
 | `clear` | `[x0, y0, x1, y1]`: a stray mark, filled from the background on its left and right | a non-empty box with a pixel to spare on each side; may be empty |
 
 A file that breaks a rule, has a missing or extra key, or names someone with
@@ -231,6 +231,17 @@ These carry over the scales the operator picked by eye.
 - **Rendering or locking any page,** the other friends' sheets, and putting
   the book together.
 - **Automatic reshaping.** The numbers are chosen by eye for one picture.
+
+## Contract Amendments
+
+- **2026-12-22, `blend`:** the wording now matches the step. It counts rows on
+  each side of a band's edge.
+- **2026-12-22, `round`,** from the review of PR 218: a circle whose ease is
+  too narrow for the stretch around it is refused. The step corrects only the
+  circle and its ease. If the bands push part of the circle outside that, the
+  part stays stretched and the circle comes out oval, against the promise to
+  keep its shape. The file check can tell from the numbers alone, so it is
+  where this is refused. Kennedi's circle passes, and no drawn pixel changes.
 
 ## Cold Diff Audit
 
