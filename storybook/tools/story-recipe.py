@@ -874,13 +874,16 @@ def reshape_problems(reshape):
         return isinstance(reshape[key], list) and all(
             isinstance(four, list) and len(four) == 4 and all(map(whole, four)) for four in reshape[key])
     if not fours("round") or not all(
-            radius >= 1 and ease >= 1 and all(radius + ease <= at < size - radius - ease for at in (x, y))
+            radius >= 1 and all(radius + ease <= at < size - radius - ease for at in (x, y))
             for x, y, radius, ease in reshape["round"]):
         problems.append("its round is not a list of [x, y, radius, ease] circles that stay, with their ease, inside "
                         "the picture")
     if not fours("clear") or not all(1 <= x0 < x1 < size and 0 <= y0 < y1 <= size
                                      for x0, y0, x1, y1 in reshape["clear"]):
         problems.append("its clear is not a list of [x0, y0, x1, y1] boxes with a pixel to spare on each side")
+    if not problems and not all(circle_held(reshape, circle, size) for circle in reshape["round"]):
+        problems.append("its round has a circle whose ease is too narrow to hold it once the bands stretch it, so it "
+                        "would come out oval")
     return problems
 
 
@@ -921,6 +924,32 @@ def eased_scales(bands, key, blend):
     return eased
 
 
+def row_tops(tall):
+    """Where each source row starts, and where the last one ends, in thousandths of a stretched row."""
+    tops = [0]
+    for scale in tall:
+        tops.append(tops[-1] + scale)
+    return tops
+
+
+def circle_held(reshape, circle, size):
+    """Whether every pixel of circle, where the bands would put it, lies within the reach reshape_sheet corrects around
+    it (outer there). One outside keeps the bands' stretch, and the circle comes out oval."""
+    cx, cy, radius, ease = circle
+    tall, wide = (eased_scales(reshape["bands"], key, reshape["blend"]) for key in ("tall", "wide"))
+    tops = row_tops(tall)
+    outer = (radius + ease) * 1000 * size // tops[-1]
+    across = lambda x, row: (2 * x + 1 - 2 * reshape["centre"]) * wide[row]        # from the centre, in half-thousandths
+    middle = lambda row: 2 * tops[row] + tall[row]
+    for row in range(cy - radius, cy + radius + 1):
+        half = isqrt(radius ** 2 - (row - cy) ** 2)
+        for x in (cx - half, cx + half):
+            away = (across(x, row) - across(cx, cy)) ** 2 + (middle(row) - middle(cy)) ** 2
+            if away * size ** 2 > (2 * outer * tops[-1]) ** 2:
+                return False
+    return True
+
+
 def clear_marks(image, boxes):
     """image with each box filled, row by row, from the pixel on its left to the pixel on its right."""
     image = image.copy()
@@ -943,9 +972,7 @@ def reshape_sheet(image, reshape):
     size, unit, centre = image.width, 1 << 12, reshape["centre"]
     source = clear_marks(image.convert("RGB"), reshape["clear"])
     tall, wide = (eased_scales(reshape["bands"], key, reshape["blend"]) for key in ("tall", "wide"))
-    tops = [0]                                  # where each source row starts, in thousandths of a stretched row
-    for scale in tall:
-        tops.append(tops[-1] + scale)
+    tops = row_tops(tall)
     total = tops[-1]
     inside = lambda at: max(0, min(at, (size - 1) * unit - 1))      # a pixel and its next one are both in the picture
 

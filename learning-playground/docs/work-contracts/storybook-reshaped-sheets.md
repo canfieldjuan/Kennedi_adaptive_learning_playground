@@ -260,24 +260,25 @@ Read against `origin/main` (c35a073) on 2026-12-22.
 `storybook/tools/story-recipe.py`:
 
 - `:850` `reshape_problems` checks a reshape file's keys, types and limits.
-  `:887` `reshape_files` and `:899` `load_reshape` read the files, and refuse
-  one that names nobody.
-- `:908` `eased_scales`, `:924` `clear_marks` and `:938` `reshape_sheet` are
-  the step. `:1001` `redraw_problems` draws it again and compares pixels.
-- `:1052` `person_embedded_problems` runs a plain sheet's checks on the source
+  `:890` `reshape_files` and `:902` `load_reshape` read the files, and refuse
+  one that names nobody. `:935` `circle_held` refuses a circle that the bands
+  would push outside its ease.
+- `:911` `eased_scales`, `:927` `row_tops`, `:953` `clear_marks` and `:967`
+  `reshape_sheet` are the step. `:1028` `redraw_problems` draws it again and compares pixels.
+- `:1079` `person_embedded_problems` runs a plain sheet's checks on the source
   of a reshaped one, then checks the recorded reshape, the seed, the source's
   recorded digest and the redraw.
-- `:1588` `commit_lock` stages the source and the reshaped draft, and records
-  the reshape. `:1645` `owned_extras` replaces `owned_render`: a lock that
+- `:1615` `commit_lock` stages the source and the reshaped draft, and records
+  the reshape. `:1672` `owned_extras` replaces `owned_render`: a lock that
   replaces another also removes the earlier lock's source.
-- `:1692` `lock_person` refuses another seed. `:1702` `reshape_person` is
+- `:1719` `lock_person` refuses another seed. `:1729` `reshape_person` is
   `reshape-child` and `reshape-friend`.
-- `:1778` `book_sheets` names the reshape step when a sheet is missing.
-  `:2065` `person_locked_problems` adds the reshape files and the source to
+- `:1805` `book_sheets` names the reshape step when a sheet is missing.
+  `:2092` `person_locked_problems` adds the reshape files and the source to
   what `selftest` and `book-ready` check.
 
 `storybook/tools/test-story-recipe.py`: `:169` the storybook copy leaves the
-real reshape files out; `:2679` to `:2904` start the five new cases.
+real reshape files out; `:2679` to `:2940` start the six new cases.
 
 `storybook/children/reshapes/kennedi.json`,
 `storybook/friends/reshapes/maya.json`: the values accepted above.
@@ -288,8 +289,8 @@ for byte, and `maya-render.png` is unchanged.
 
 ### Contract Traceability
 
-Every file above is listed under Correct Fix Must Touch. The one amendment
-words `blend` as the code reads it: rows on each side of a band's edge.
+Every file above is listed under Correct Fix Must Touch. The two
+amendments are recorded above.
 
 ### Mechanism and Restrictions
 
@@ -302,12 +303,14 @@ words `blend` as the code reads it: rows on each side of a band's edge.
 ### Verification
 
 - `test-story-recipe.py`'s cases, run in parallel by a scratch runner that
-  takes its list from `main()`: 791 of 791 checks on Python 3.13 with Pillow
-  11.3. The new cases, 140 of 140, also on Python 3.12 with Pillow 10.2.
-- Fail-first: against the tool as it was, 1 of the new cases' 17 checks
+  takes its list from `main()`: 797 of 797 checks on Python 3.13 with Pillow
+  11.3. The new cases, 146 of 146, also on Python 3.12 with Pillow 10.2.
+- Fail-first: against the tool as it was, 1 of the first five cases' 17 checks
   reached passed (it checks a plain lock); every new case failed.
-- Mutation: 63 checks removed or loosened one at a time, 63 caught. Two
-  survivors on the first pass were a redundant clause, now removed, and the
+- The review's oval circle was reproduced before the fix (a round disc drawn
+  13 by 21) and is refused after it.
+- Mutation: 68 checks removed or loosened one at a time, 68 caught. Earlier
+  passes left three survivors: two redundant clauses, now removed, and the
   shape comparison, which now has a case.
 - Both real sheets have the same pixels on both Python and Pillow pairs.
 - `selftest` reports 0 problems on this branch on both, and on the private

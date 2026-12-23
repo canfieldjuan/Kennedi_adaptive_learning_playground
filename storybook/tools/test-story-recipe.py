@@ -2872,7 +2872,7 @@ def case_reshape_file_check(root):
     wide = lambda **last: [{"to": 1328, "tall": 1000, "wide": 1000, **last}]
     passes = [("Kennedi's own", good), ("Maya's own", json.loads(reshaping(root, "friend", "maya").read_text())),
               ("no circles or marks", {**good, "round": [], "clear": []})] + [
-        (f"{key} {value}", {**good, key: value}) for key, values in {
+        (f"{key} {value}", {**good, "round": [], key: value}) for key, values in {
             "seed": (61, 94), "centre": (0, 1327), "blend": (1, 100),
             "bands": (wide(), wide(tall=500), wide(tall=5000), wide(wide=500), wide(wide=5000),
                       [{"to": 1, "tall": 1000, "wide": 1000}, *wide()]),
@@ -2899,6 +2899,42 @@ def case_reshape_file_check(root):
     for label, reshape, why in refused:
         problems = module.reshape_problems(reshape)
         check(f"a reshape file with {label} is refused", len(problems) == 1 and problems[0].startswith(why), problems)
+
+
+def case_reshape_circles(root):
+    """Every circle the file check accepts comes out round, and one whose ease is too narrow for the stretch is refused."""
+    module, size = tool(root), 1328
+    even = {"to": size, "tall": 1000, "wide": 1000}
+
+    def plan(radius, ease, at=(664, 664), **band):
+        return {"seed": 83, "centre": 664, "blend": 1, "bands": [{**even, **band}], "round": [[*at, radius, ease]], "clear": []}
+    held = lambda *args, **band: module.reshape_problems(plan(*args, **band)) == []
+    # The bands put a circle's edge at radius x scale from its middle, so the ease has to cover radius x (scale - 1).
+    for label, narrow, enough in (("1.6 times as tall", {"ease": 5}, {"ease": 9}), ("1.6 times as wide", {"ease": 5}, {"ease": 9})):
+        band = {"tall": 1600} if label.endswith("tall") else {"wide": 1600}
+        check(f"a circle {label} is refused with too little ease and taken with enough",
+              not held(12, narrow["ease"], **band) and held(12, enough["ease"], **band))
+    problems = module.reshape_problems(plan(12, 1, tall=1600))
+    check("the review's oval is refused, by name", len(problems) == 1 and problems[0].startswith("its round has a circle whose ease"),
+          problems)
+    check("a band that only shrinks a circle needs no more ease", held(12, 1, tall=500) and held(12, 1, wide=500))
+    # Off the centre column, a wide band just below a circle pushes its lower rows sideways.
+    sideways = {**plan(12, 20, at=(1100, 664)), "bands": [{**even, "to": 668}, {**even, "wide": 1200}]}
+    check("a circle a band's edge would push sideways, out of its ease, is refused",
+          len(module.reshape_problems(sideways)) == 1
+          and module.reshape_problems({**sideways, "round": [[664, 664, 12, 20]]}) == [])
+    disc = Image.new("RGB", (size, size), "white")
+    for y in range(-10, 11):
+        for x in range(-10, 11):
+            if x * x + y * y <= 110:
+                disc.putpixel((664 + x, 664 + y), (255, 0, 0))
+
+    def shape(image):
+        x0, y0, x1, y1 = image.convert("L").point(lambda value: 255 if value < 160 else 0).getbbox()
+        return x1 - x0, y1 - y0
+    least = next(ease for ease in range(1, 60) if held(12, ease, tall=1600))
+    drawn_disc = shape(module.reshape_sheet(disc, plan(12, least, tall=1600)))
+    check("a disc drawn with the least ease the check takes is round", abs(drawn_disc[0] - drawn_disc[1]) <= 1, (least, drawn_disc))
 
 
 def case_reshape_step(root):
@@ -2959,7 +2995,8 @@ def main():
              case_book_lock_follows_friends, case_lightning_pages, case_render_comparisons,
              case_book_ready_missing, case_book_ready_valid_and_invalid,
              case_runtime_record_and_resume, case_runtime_drift_and_validation, case_paired_proof, case_v1_step_comparison, case_actor_scene_proof, case_contact_sheet_reference_width, case_page_format_stability, case_page_format_boundaries,
-             case_reshaped_sheets, case_reshape_refusals, case_reshape_lock_checks, case_reshape_file_check, case_reshape_step]
+             case_reshaped_sheets, case_reshape_refusals, case_reshape_lock_checks, case_reshape_file_check, case_reshape_circles,
+             case_reshape_step]
     for case in cases:
         print(f"\n== {case.__name__}: {case.__doc__}")
         with tempfile.TemporaryDirectory(prefix="story-test-") as tmp:
