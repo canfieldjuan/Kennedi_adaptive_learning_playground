@@ -965,6 +965,16 @@ def book_paged(root, child, number, seed=83, force=False):
         comfy.close()
 
 
+def named_scene(root):
+    """Page 3 of the proof story told by name, as it was until 2026-12-23: a scene of three that uses no pictures."""
+    path = root / "personal-stories" / f"{BOOK}.json"
+    story = json.loads(path.read_text())
+    story["pages"][2]["scene"] = ("{name} kneels at a mossy rock, gently touching moss pale and fine as silver silk, with "
+                                  "tiny Pippa sitting on the rock beside {object} and Maya standing nearby holding her "
+                                  "small lantern")
+    path.write_text(json.dumps(story))
+
+
 def tool(root):
     """The tool as a module, for its pure functions; every command is still run through its command line."""
     spec = importlib.util.spec_from_file_location("story_recipe", root / "tools/story-recipe.py")
@@ -1600,9 +1610,149 @@ def case_filling(root):
               and "{" not in filled, filled[:200])
 
 
+PROMPT = ("soft storybook watercolor illustration, gentle warm palette, clean confident outlines, cozy picture-book style. "
+          "{cast} drawn exactly as in their picture. {scene} A full-page storybook illustration with no text.")
+# The two prompts the operator's accepted test pages were drawn from, written out: a change to either is a new test.
+PAGE_3_PROMPT = PROMPT.format(
+    cast="Kennedi is the girl in picture 1, Pippa is the dormouse in picture 2 and Maya is the girl in picture 3, each",
+    scene="the girl from picture 1 kneels at a mossy rock, gently touching a patch of soft, pale silvery-green moss, "
+          "with the tiny dormouse from picture 2 sitting on the rock beside the girl from picture 1 and the girl from "
+          "picture 3 standing nearby holding her small lantern. The setting is a mossy rock near the Berry Brook, in "
+          "gentle autumn, deep amber dusk light.")
+PAGE_4_PROMPT = PROMPT.format(
+    cast="Kennedi is the girl in picture 1 and Pippa is the dormouse in picture 2, each",
+    scene="Kennedi sleeps curled up on soft moss, with tiny Pippa curled up fast asleep close beside her, both with "
+          "their eyes gently closed. The setting is a soft bed of moss under the trees, in gentle autumn, quiet silver "
+          "moonlight.")
+
+
+def case_picture_scenes(root):
+    """A personal story's scene may point at its cast's pictures instead of naming them: all of them, and only so."""
+    module = tool(root)
+    canon = module.load_canon()
+    friends = module.load_friends(canon)
+    kennedi, leo = (json.loads((root / "children" / f"{c}.json").read_text()) for c in ("kennedi", "leo"))
+    story_path = root / "personal-stories" / f"{BOOK}.json"
+    original = json.loads(story_path.read_text())
+
+    def prompt(story, number, profile):
+        return module.book_page_manifest(BOOK, "someone", number, "v2", "v1", story, profile, canon, {}, friends)["prompt"]
+
+    check("page 3 of the proof story draws from the tested prompt", prompt(original, 3, kennedi) == PAGE_3_PROMPT,
+          prompt(original, 3, kennedi)[150:])
+    check("page 4 of the proof story draws from the tested prompt", prompt(original, 4, kennedi) == PAGE_4_PROMPT,
+          prompt(original, 4, kennedi)[150:])
+
+    def changed(number, **fields):
+        story = json.loads(json.dumps(original))
+        story["pages"][number - 1].update(fields)
+        return story
+
+    def whys(story):
+        return module.story_problems(story, canon, personal=True, friends=friends)
+
+    child, two, three = "{child}", ["{child}", "Pippa"], ["Maya", "Pippa", "{child}"]
+    for label, number, cast, scene, filled in [
+            ("the child alone", 1, [child], "the {picture1} crouches, and the {picture1} looks",
+             "the {kid} from picture 1 crouches, and the {kid} from picture 1 looks"),
+            ("a friend who is a boy", 1, ["Theo"], "the {picture1} crouches", "the boy from picture 1 crouches"),
+            ("a friend alone", 1, ["Maya"], "the {picture1} crouches", "the girl from picture 1 crouches"),
+            ("an animal alone", 1, ["Pippa"], "the {picture1} crouches", "the dormouse from picture 1 crouches"),
+            ("the child and an animal", 2, two, "a {picture2} waves at the {picture1}",
+             "a dormouse from picture 2 waves at the {kid} from picture 1"),
+            ("three, the child last", 3, three, "the {picture3}, the {picture1} and the {picture2} walk",
+             "the {kid} from picture 3, the girl from picture 1 and the dormouse from picture 2 walk")]:
+        story = changed(number, cast=cast, scene=scene)
+        check(f"a scene of pictures passes with {label}", not whys(story), whys(story))
+        for profile in (kennedi, leo):
+            wanted = filled.replace("{kid}", profile["child"])
+            check(f"{label}: each slot is that member of the cast, for a {profile['child']}",
+                  f"their picture. {wanted}. The setting" in prompt(story, number, profile)
+                  or f"its picture. {wanted}. The setting" in prompt(story, number, profile),
+                  prompt(story, number, profile)[150:])
+
+    good = "the {picture1} kneels by the {picture2}"
+    for label, story, why in [
+            ("a slot past the end of a cast of two", changed(2, scene=good + " and the {picture3}"),
+             "page 2's scene uses {picture3} but its cast has 2"),
+            ("a slot past the end of a cast of one", changed(1, scene="the {picture1} and the {picture2} crouch"),
+             "page 1's scene uses {picture2} but its cast has 1"),
+            ("an unused slot for an animal", changed(2, scene="the {picture1} kneels"),
+             "page 2's cast has Pippa but its scene never uses {picture2}"),
+            ("an unused slot for the child", changed(2, scene="the {picture2} waves"),
+             "page 2's cast has {child} but its scene never uses {picture1}"),
+            ("an unused slot for a friend", changed(3, scene=good), "page 3's cast has Maya but its scene never uses {picture3}"),
+            ("pictures mixed with the child's name", changed(2, scene=good + ", and {name} smiles"),
+             "page 2's scene points at the pictures and also fills in name"),
+            ("pictures mixed with the child's pronoun", changed(2, scene=good + " beside {object}"),
+             "page 2's scene points at the pictures and also fills in object"),
+            ("pictures mixed with a cast animal's name", changed(2, scene=good + ", and pippa waves"),
+             "page 2's scene points at the pictures and also names Pippa"),
+            ("pictures mixed with a cast friend's name",
+             changed(3, scene="the {picture1}, the {picture2} and the {picture3}: Maya waves"),
+             "page 3's scene points at the pictures and also names Maya"),
+            ("pictures mixed with someone outside the cast", changed(2, scene=good + " near Bramble"),
+             "names Bramble, who is not in its cast"),
+            ("picture 0", changed(2, scene=good + " {picture0}"), "page 2's scene uses {picture0}"),
+            ("picture 4", changed(3, scene="{picture1} {picture2} {picture3} {picture4}"), "page 3's scene uses {picture4}"),
+            ("a picture with no number", changed(2, scene=good + " {picture}"), "page 2's scene uses {picture}"),
+            ("a capital", changed(2, scene="{Picture1} by the {picture2}"), "page 2's scene uses {Picture1}"),
+            ("an index", changed(2, scene=good + " {picture1[0]}"), "page 2's scene uses {picture1[0]}"),
+            ("a conversion", changed(2, scene=good + " {picture1!r}"), "page 2's scene uses {picture1!r}"),
+            ("a format", changed(2, scene=good + " {picture1:>9}"), "page 2's scene uses {picture1:>9}"),
+            ("a picture in the place", changed(2, scene=good, place="beside the {picture1}"),
+             "page 2's place uses {picture1}"),
+            ("a picture in the title", {**original, "title": "{picture1} Meets Pippa"}, "its title uses {picture1}"),
+            ("a picture in the season", {**original, "season": "{picture1} autumn"}, "its season uses {picture1}"),
+            ("a picture in the text", {**original, "text": original["text"] + " {picture1}", "source": {
+                **original["source"], "content_sha256": sha((original["text"] + " {picture1}").encode())}},
+             "its text uses {picture1}"),
+            ("a moon in a scene of pictures", changed(2, scene=good + " under the moon"), "page 2's scene says 'moon'")]:
+        check(f"{label} is refused", any(why in found for found in whys(story)), whys(story))
+
+    daily_path = root / "stories" / f"{STORY}.json"
+    daily = json.loads(daily_path.read_text())
+    check("the daily story passes as it is", not module.story_problems(daily, canon))
+    text = daily["text"] + " {picture1}"
+    for label, story in [
+            ("scene", {**daily, "pages": [{**daily["pages"][0], "scene": "{picture1} waves"}, *daily["pages"][1:]]}),
+            ("place", {**daily, "pages": [{**daily["pages"][0], "place": "by {picture1!r}"}, *daily["pages"][1:]]}),
+            ("season", {**daily, "season": "{picture2} autumn"}), ("title", {**daily, "title": "{picture1}"}),
+            ("text", {**daily, "text": text, "source": {**daily["source"], "content_sha256": sha(text.encode())}})]:
+        found = module.story_problems(story, canon)
+        check(f"a picture slot in a daily story's {label} is refused",
+              any(f"{label} points at a picture" in why for why in found), found)
+
+    story_path.write_text(json.dumps(changed(2, scene="the {picture1} kneels")))
+    code, out = run(root, "selftest")
+    code2, out2 = run(root, "--server", "http://127.0.0.1:9", "book-page", BOOK, "kennedi", 1)
+    check("selftest and book-page both refuse the story, naming the page and why",
+          code and code2 and all("page 2's cast has Pippa but its scene never uses {picture2}" in o for o in (out, out2)),
+          (out + out2)[-200:])
+    story_path.write_text(json.dumps(original))
+    drawn(root, "pippa")
+    child_drawn(root)
+    friend_drawn(root)
+    actors = root.parent / "actors.json"
+    actors.write_text("[]")
+    code, out = run(root, "--server", "http://127.0.0.1:9", "probe-book-scene", BOOK, "kennedi", 3, "--seed", 72,
+                    "--actors", actors, "--output", root.parent / "proof")
+    check("probe-book-scene refuses a scene that already points at the pictures",
+          code and "already points at the pictures" in out and "Traceback" not in out, out[-200:])
+    book_paged(root, "kennedi", 3)
+    code, out = run(root, "selftest")
+    recipe = json.loads((root / book_folder("kennedi", "locked") / "page-03.recipe.json").read_text())
+    check("a page of pictures draws, locks and passes selftest, its scene recorded as written",
+          not code and recipe["entry"] == original["pages"][2] and recipe["prompt"] == PAGE_3_PROMPT, out[-200:])
+    story_path.write_text(json.dumps(changed(3, scene=original["pages"][2]["scene"] + " high")))
+    code, out = run(root, "selftest")
+    check("editing a scene of pictures fails the lock drawn from it", code and "page-03" in out, out[-200:])
+
+
 def case_book_page_lock_selftest(root):
     """A book page renders for one child, from the child's, a friend's and an animal's locked sheets, locks and
     checks out."""
+    named_scene(root)
     drawn(root, "pippa")
     friend_drawn(root, "maya")
     child_drawn(root, "kennedi")
@@ -2395,6 +2545,7 @@ def case_actor_scene_proof(root):
     drawn(root, "pippa")
     child_drawn(root)
     friend_drawn(root)
+    named_scene(root)
     module = tool(root)
     check("versioned actor-scene builder exists", hasattr(module, "actor_scene_manifest"))
     if not hasattr(module, "actor_scene_manifest"):
@@ -2990,7 +3141,7 @@ def main():
              case_lost_comfy_keeps_finished_seeds, case_resume_needs_the_same_recipe, case_character_sets_resume_too,
              case_bad_replies_are_not_kept, case_child_sheets, case_profile_check, case_personal_story_check,
              case_two_stage_sheets, case_two_stage_resume, case_v1_locks_still_hold, case_story_editions, case_second_edition,
-             case_filling, case_book_page_lock_selftest, case_book_lock_follows_its_inputs, case_book_refusals,
+             case_filling, case_picture_scenes, case_book_page_lock_selftest, case_book_lock_follows_its_inputs, case_book_refusals,
              case_friend_sheets, case_friend_profile_check, case_friend_names, case_mixing_rule,
              case_book_lock_follows_friends, case_lightning_pages, case_render_comparisons,
              case_book_ready_missing, case_book_ready_valid_and_invalid,
