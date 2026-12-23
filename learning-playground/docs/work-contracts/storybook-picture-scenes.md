@@ -137,8 +137,8 @@ Read against `origin/main` (27888a8) on 2026-12-23.
 ### Gaps
 
 - change without contract trace: none.
-- contract requirement not delivered: the same-pixels check and the four tries
-  of each page are being drawn. The PR waits for them.
+- contract requirement not delivered: none. The four tries of each page are
+  drawn in the private edition; the operator's pick comes after the merge.
 - protected surface touched: none. Templates, settings, models, seeds, sheets,
   locks and daily stories have no changed line. `text` and its hash are the same.
 
@@ -175,3 +175,8 @@ two tested prompts above it written out in full. `:968` `named_scene` keeps page
   both children and every template and render version: only pages 3 and 4 of
   `meeting-pippa` differ.
 - Mutation: 26 of 26 changes to the new and touched rules were caught.
+- Same pixels: page 3's seeds 61, 83 and 94, and all four of page 4's, equal
+  the test pictures.
+- Page 3's seed 72, not drawn before: right girls, jobs and clothes, but
+  Kennedi has one ponytail and no badge, in the smoother style. With it, naming
+  the pictures got the right cast in 6 of 6.
