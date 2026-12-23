@@ -1,7 +1,7 @@
 # Storybook: Reshaped Sheets, a Taller and Older Kennedi and Maya
 
-**Status: PROPOSED, 2026-12-22. Nothing is built until the operator accepts
-it.** Branch `storybook/kennedi-sheet`.
+**Status: ACCEPTED by the operator, 2026-12-22 ("Yes I accept.").** Proposed at
+`045f4a5`. Branch `storybook/kennedi-sheet`.
 
 ## Before Code
 
