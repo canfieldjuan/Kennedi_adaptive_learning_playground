@@ -1,7 +1,8 @@
 # Storybook: Scenes That Point at the Pictures
 
-**Status: PROPOSED, 2026-12-23. Not accepted. No code is written.**
-Page 4's scene was added the same day, before acceptance.
+**Status: ACCEPTED by the operator, 2026-12-23 ("Yes to one"), pages 3 and 4
+together.** The rule for `probe-book-scene` under Failure Cases was added with
+the acceptance, before any code.
 Branch `storybook/picture-scenes`.
 
 ## Before Code
@@ -66,7 +67,7 @@ eye. The pictures are private.
 - **The story children hear.** `text` and its hash stay as they are. `scene` is
   the instruction to the picture model and is never printed.
 - Templates, render settings, models, seeds, sheets, locks and the daily
-  stories. `probe-book-scene` keeps working as it does.
+  stories. `probe-book-scene` keeps working as it does on a scene told by name.
 - Kennedi's pictures and pages stay out of this public repository.
 
 ## Behaviour
@@ -103,6 +104,9 @@ the reason:
 - `{picture0}`, `{picture4}`, `{picture}`, or a slot with an index, conversion
   or format;
 - a picture slot in a place, title, text, season or daily story.
+
+`probe-book-scene` refuses a scene that has picture slots: there are no names
+in it to bind, and `book-page` already draws it.
 
 **Concurrency:** none added. Drawing and locking keep the art lock they use now.
 
