@@ -37,6 +37,41 @@ PR 219, whose required check this test has failed twice.
 ## Evidence
 
 - Old and new test at normal speed and slowed 4 and 8 times.
-- The new test fails when the game doesn't bite, when a bite removes the whole
-  worm, and when bugs can be eaten too early or never.
+- Both tests fail when the game doesn't bite, when a bite removes the whole
+  worm, when the first bite is a `piece`, and when bugs can never be eaten.
 - The rest of the file, `npm test` and `npm run typecheck`.
+
+## Cold Diff Audit
+
+Read against `origin/main` (27888a8) on 2026-12-23.
+
+### Gaps
+
+- change without contract trace: none.
+- contract requirement not delivered: none.
+- protected surface touched: none. No file under `src/` changes.
+- Noted, not changed: neither the old nor the new test notices bugs being
+  edible while Pip is Tiny. Two unit tests in `hungry-worm.test.ts` do.
+
+### Change By Change Reconstruction
+
+`tests/browser/hungry-worm.spec.ts`, in the bite test only:
+
+- `:104` and `:106` install the page's clock and hold it still.
+- `:109` `playUntil` steps 40 ms at a time until a moment is reached, for at
+  most four seconds of play, then fails by naming the moment.
+- The waits for Pip's place, the eaten bug and the zoom now use it. Medium and
+  the first bite get a wait of their own before the checks that were there.
+- Every other check in the test is as it was.
+
+### Contract Traceability
+
+- `hungry-worm.spec.ts`: the one test named under Correct Fix Must Touch.
+
+### Verification
+
+- Old test: 4 of 4 pass at normal speed, 0 of 4 when slowed 4 times, 0 of 4
+  when slowed 8 times. New test: 5 of 5, 4 of 4 and 4 of 4.
+- Five deliberate breaks of the game are caught by both tests.
+- `npm test`: 1127 of 1127. `npm run typecheck` is clean. All 9 Hungry Worm
+  browser tests pass.
