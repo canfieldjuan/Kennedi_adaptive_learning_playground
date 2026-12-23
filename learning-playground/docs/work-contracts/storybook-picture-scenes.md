@@ -129,3 +129,49 @@ in it to bind, and `book-page` already draws it.
 - Rewording the other stories. Each gets its own test pages first.
 - A guide picture for scenes this wording can't fix.
 - Putting the pages together as a book.
+
+## Cold Diff Audit
+
+Read against `origin/main` (27888a8) on 2026-12-23.
+
+### Gaps
+
+- change without contract trace: none.
+- contract requirement not delivered: the same-pixels check and the four tries
+  of each page are being drawn. The PR waits for them.
+- protected surface touched: none. Templates, settings, models, seeds, sheets,
+  locks and daily stories have no changed line. `text` and its hash are the same.
+
+### Change By Change Reconstruction
+
+`storybook/tools/story-recipe.py`:
+
+- `:184` the three slots and the words each becomes. `:1227` the test command's
+  wording is now built from the same words; its value is the same.
+- `:584` `slots` takes the slots a field may use, and `:602` `read_field` lets
+  only a personal story's `scene` use picture slots.
+- `:511` a daily story's title, text, season, places and scenes are refused
+  if they point at a picture.
+- `:543` `page_cast_problems` holds a scene of pictures to its whole cast and
+  nothing else. A scene told by name keeps its old checks.
+- `:612` `fill` writes the pictures in, and `:1191` `book_page_manifest` gives it
+  the cast.
+- `:1230` the test command refuses a scene that already points at the pictures.
+
+`storybook/personal-stories/meeting-pippa.json`: the scenes of pages 3 and 4,
+word for word as accepted.
+
+`storybook/tools/test-story-recipe.py`: `:1629` `case_picture_scenes`, and the
+two tested prompts above it written out in full. `:968` `named_scene` keeps page
+3's old wording for the two cases that test a scene of three told by name.
+
+### Evidence
+
+- Fail-first: on the old tool the new case failed its first three checks, then
+  crashed on the unknown slot.
+- 849 of 849 checks pass, and `selftest` finds 0 problems here and in the
+  private edition, whose locks of pages 1 and 2 still hold.
+- Old tool with old stories against new tool with new stories, for every page,
+  both children and every template and render version: only pages 3 and 4 of
+  `meeting-pippa` differ.
+- Mutation: 26 of 26 changes to the new and touched rules were caught.
