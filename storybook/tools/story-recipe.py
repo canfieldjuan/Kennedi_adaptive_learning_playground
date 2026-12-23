@@ -178,6 +178,12 @@ PRONOUNS = {"boy": {"subject": "he", "object": "him", "possessive": "his", "refl
 # What a personal story's text, title, places and scenes may fill in; a page's cast names the child as CHILD.
 SLOTS = {"name", *PRONOUNS["boy"], *(slot.capitalize() for slot in PRONOUNS["boy"])}
 CHILD = "{child}"
+# What a personal story's scene may use instead of names: the page's cast, in order. The picture model mixes two girls
+# up when a scene calls them by name, and does so less when it points at their pictures (storybook-picture-scenes
+# contract). A scene uses these for its whole cast or not at all.
+PICTURES = ("picture1", "picture2", "picture3")
+PICTURE_PHRASE = "{drawn_as} from picture {picture}"
+PICTURE_OPENING = re.compile(r"\{\s*picture", re.I)    # a picture slot, however it goes on
 # Every free-text field of a personal story, and whether it may fill in the child. The plan check reads every one of
 # them through slots(), and a book page fills its page fields from this table, so no field reaches a prompt or a page
 # without being read: a field that may not fill in the child (the season is the story's) must have no slot at all.
@@ -458,12 +464,13 @@ def story_problems(story, canon, personal=False, friends=None):
     """Why a story's snapshot and page plan can't be drawn from; an empty list when they can. A personal story
     (personal=True) is checked the same way, and also: every free-text field in STORY_TEXT and PAGE_TEXT is read
     through slots(), and only those the table allows may fill in the child; its cast may name the child as {child}
-    and a friend (friends: id -> profile, the roster) by their name; a page whose place or scene fills in a slot --
-    each one is the child -- must cast {child}, so the child is never drawn without their sheet; at least one page
-    must; and a book mixes children and animals: at least one page casts a friend, and at least one a canon
-    character. A personal story also has PERSONAL_PAGES pages; a page's place or scene names nobody the page doesn't
-    cast, its scene names everybody it does (the child by a slot), and neither says "moon" (the picture model draws
-    one); its text has no [cue]; and an edition_of record is true (edition_problems)."""
+    and a friend (friends: id -> profile, the roster) by their name; a page whose place or scene fills in the child
+    must cast {child}, so the child is never drawn without their sheet; at least one page must; and a book mixes
+    children and animals: at least one page casts a friend, and at least one a canon character. A personal story also
+    has PERSONAL_PAGES pages; a page's place or scene names nobody the page doesn't cast, its scene names everybody it
+    does (the child by a slot, or the whole cast by their PICTURES slots, which no other field and no daily story may
+    use), and neither says "moon" (the picture model draws one); its text has no [cue]; and an edition_of record is
+    true (edition_problems)."""
     source = story.get("source") if isinstance(story.get("source"), dict) else {}
     text = story.get("text")
     if not isinstance(text, str) or hashlib.sha256(text.encode()).hexdigest() != source.get("content_sha256"):
@@ -495,11 +502,18 @@ def story_problems(story, canon, personal=False, friends=None):
             if not isinstance(page[key], str) or not page[key].strip():
                 problems.append(f"page {number} has no {key}")
             elif personal:
-                used, whys = read_field(page[key], f"page {number}'s {key}", slotted)
+                used, whys = read_field(page[key], f"page {number}'s {key}", slotted, pictured=key == "scene")
                 problems += whys
+                used -= set(PICTURES)
                 if used and not (isinstance(cast, list) and CHILD in cast):
                     problems.append(f"page {number}'s {key} fills in {', '.join(sorted(used))} but its cast has no "
                                     f"{CHILD}, so the child would be drawn without their sheet")
+    if not personal:
+        fields = [(f"its {key}", story.get(key)) for key in STORY_TEXT]
+        fields += [(f"page {number}'s {key}", page.get(key)) for number, page in enumerate(pages, 1)
+                   if isinstance(page, dict) for key in PAGE_TEXT]
+        problems += [f"{where} points at a picture, and only a personal story's scene may" for where, value in fields
+                     if isinstance(value, str) and PICTURE_OPENING.search(value)]
     if personal:
         if not isinstance(story.get("title"), str) or not story["title"].strip():
             problems.append("it has no title")
@@ -529,7 +543,8 @@ def story_problems(story, canon, personal=False, friends=None):
 def page_cast_problems(number, page, characters):
     """Why a personal story's page says more or less than it casts (characters: every name a cast may hold but the
     child): its place or scene names someone the cast lacks, who would be drawn without their sheet; its scene
-    leaves out someone the cast has, who is drawn anyway; or it says "moon". Nothing for a page the plan check has
+    leaves out someone the cast has, who is drawn anyway; or it says "moon". A scene that points at the pictures
+    names its cast by their slots, every one of them, and in no other way. Nothing for a page the plan check has
     already refused as malformed."""
     if not (isinstance(page, dict) and set(page) == PAGE_KEYS and isinstance(page["cast"], list)
             and all(isinstance(member, str) for member in page["cast"])
@@ -540,8 +555,23 @@ def page_cast_problems(number, page, characters):
     if uninvited:
         problems.append(f"page {number}'s place or scene names {', '.join(sorted(uninvited))}, who is not in its "
                         f"cast, so they would be drawn without their sheet")
-    for member in cast:
-        if member == CHILD and not slots(page["scene"], "")[0]:
+    used = slots(page["scene"], "", SLOTS | set(PICTURES))[0]
+    pictured, child_slots = used & set(PICTURES), used & SLOTS
+    if pictured:
+        wanted = dict(zip(PICTURES, cast))
+        problems += [f"page {number}'s scene uses {{{slot}}} but its cast has {len(cast)}"
+                     for slot in sorted(pictured - set(wanted))]
+        problems += [f"page {number}'s cast has {member} but its scene never uses {{{slot}}}, and the picture would "
+                     f"draw them anyway" for slot, member in wanted.items() if slot not in pictured]
+        if child_slots:
+            problems.append(f"page {number}'s scene points at the pictures and also fills in "
+                            f"{', '.join(sorted(child_slots))}; it uses pictures or names, never both")
+        named = names_in(page["scene"], characters) & set(cast)
+        if named:
+            problems.append(f"page {number}'s scene points at the pictures and also names {', '.join(sorted(named))}; "
+                            f"it uses pictures or names, never both")
+    for member in cast if not pictured else []:
+        if member == CHILD and not child_slots:
             problems.append(f"page {number}'s cast has {CHILD} but its scene fills in no slot for the child")
         elif member != CHILD and not names_in(page["scene"], [member]):
             problems.append(f"page {number}'s cast has {member} but its scene never names them, and the picture "
@@ -551,38 +581,41 @@ def page_cast_problems(number, page, characters):
     return problems
 
 
-def slots(text, where):
+def slots(text, where, allowed=SLOTS):
     """({the slots text fills in}, [why its braces aren't all plain slots]). The one place the tool reads a personal
-    story's braces: every brace must open or close a slot -- no other name, no attribute or index, no conversion or
-    format spec, no stray brace, and no escaped brace ({{ or }}), which fill() would turn into a "{name}" that reaches
-    the page unfilled."""
+    story's braces: every brace must open or close a slot that is allowed -- no other name, no attribute or index, no
+    conversion or format spec, no stray brace, and no escaped brace ({{ or }}), which fill() would turn into a "{name}"
+    that reaches the page unfilled."""
     try:
         parts = list(string.Formatter().parse(text))
     except ValueError as error:
         return set(), [f"{where} has a stray brace ({error})"]
     problems = [f"{where} uses {{{field}{'!' + conversion if conversion else ''}{':' + spec if spec else ''}}}, "
-                f"which is not one of the slots {', '.join(sorted(SLOTS))}"
+                f"which is not one of the slots {', '.join(sorted(allowed))}"
                 for _, field, spec, conversion in parts
-                if field is not None and (field not in SLOTS or spec or conversion)]
+                if field is not None and (field not in allowed or spec or conversion)]
     if any("{" in literal or "}" in literal for literal, *_ in parts):
         problems.append(f"{where} has an escaped brace ({{{{ or }}}}), which would reach the page unfilled")
-    return {field for _, field, *_ in parts if field in SLOTS}, problems
+    return {field for _, field, *_ in parts if field in allowed}, problems
 
 
-def read_field(text, where, slotted):
+def read_field(text, where, slotted, pictured=False):
     """({the slots a personal story's free-text field fills in}, [why it can't be used]): its braces aren't all plain
-    slots, or it fills in the child where it may not (slotted False)."""
-    used, problems = slots(text, where)
+    slots, or it fills in the child where it may not (slotted False). Only a pictured field may point at the
+    pictures."""
+    used, problems = slots(text, where, SLOTS | set(PICTURES) if pictured else SLOTS)
     if used and not slotted:
         problems.append(f"{where} fills in {', '.join(sorted(used))}, but it is the story's and never the child's")
     return used, problems
 
 
-def fill(text, profile):
-    """text with the child's name and pronouns in its slots. Only for a text that passed slots(), and a profile that
-    passed child_problems."""
+def fill(text, profile, cast=()):
+    """text with the child's name and pronouns in its slots, and each of cast ([(name, drawn as)], in picture order)
+    in its picture slot. Only for a text that passed slots(), and a profile that passed child_problems."""
     words = PRONOUNS[profile["child"]]
-    return text.format_map({"name": profile["name"], **words,
+    pictures = {slot: PICTURE_PHRASE.format(drawn_as=drawn_as, picture=picture)
+                for picture, (slot, (_, drawn_as)) in enumerate(zip(PICTURES, cast), 1)}
+    return text.format_map({"name": profile["name"], **words, **pictures,
                             **{slot.capitalize(): word.capitalize() for slot, word in words.items()}})
 
 
@@ -1167,13 +1200,13 @@ def book_page_manifest(name, child_id, number, template_version, render_version,
     there.
     """
     page = story["pages"][number - 1]
-    filled = {**page, **{key: fill(page[key], profile) for key, slotted in PAGE_TEXT.items() if slotted}}
     references = book_references(page, child_id, friends)
     # A friend, like the child, is "the girl" or "the boy" in their picture.
     cast = [(profile["name"], profile["child"]) if kind == "child"
             else (friends[ref]["name"], friends[ref]["child"]) if kind == "friend"
             else (member, character(canon, member)["appearance"]["species"])
             for (kind, ref), member in zip(references, page["cast"])]
+    filled = {**page, **{key: fill(page[key], profile, cast) for key, slotted in PAGE_TEXT.items() if slotted}}
     template = PAGE_TEMPLATES[template_version]
     manifest = {"kind": "book-page", "story": name, "child": child_id, "page": number,
                 "story_sha256": story["source"]["content_sha256"], "season": story["season"], "entry": page,
@@ -1191,11 +1224,13 @@ def book_page_manifest(name, child_id, number, template_version, render_version,
 
 
 # Immutable experimental scene form; normal templates/locks never select it implicitly.
-SCENE_BINDINGS = {"v1": "the {prefix}{drawn_as} from picture {picture}"}
+SCENE_BINDINGS = {"v1": "the {prefix}" + PICTURE_PHRASE}
 
 
 def actor_scene_manifest(base, parts):
     """Bind explicitly authored actor fragments, without guessing names or pronoun antecedents."""
+    if slots(base["entry"]["scene"], "", PICTURES)[0]:
+        raise ValueError("this page's scene already points at the pictures, so book-page draws it")
     scene = fill(base["entry"]["scene"], base["profile"])
     cast = base["cast"]
     if not isinstance(parts, list) or not 1 <= len(parts) <= 2 * len(scene) + 1:

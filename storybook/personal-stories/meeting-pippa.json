@@ -35,7 +35,7 @@
    ],
    "place": "a mossy rock near the Berry Brook",
    "time": "dusk",
-   "scene": "{name} kneels at a mossy rock, gently touching moss pale and fine as silver silk, with tiny Pippa sitting on the rock beside {object} and Maya standing nearby holding her small lantern"
+   "scene": "the {picture1} kneels at a mossy rock, gently touching a patch of soft, pale silvery-green moss, with the tiny {picture2} sitting on the rock beside the {picture1} and the {picture3} standing nearby holding her small lantern"
   },
   {
    "cast": [
@@ -44,7 +44,7 @@
    ],
    "place": "a soft bed of moss under the trees",
    "time": "night",
-   "scene": "{name} sleeps curled up on soft moss, with tiny Pippa asleep tucked in close beside {object}"
+   "scene": "{name} sleeps curled up on soft moss, with tiny Pippa curled up fast asleep close beside {object}, both with their eyes gently closed"
   }
  ]
 }
