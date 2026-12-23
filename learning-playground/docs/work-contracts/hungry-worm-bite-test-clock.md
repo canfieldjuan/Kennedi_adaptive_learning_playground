@@ -28,9 +28,9 @@ PR 219, whose required check this test has failed twice.
 
 - The game, its timing and every other test.
 - **What this test proves:** fruit first; bugs unlock at Small and the bug at
-  919:568 is then eaten; the view zooms out as Pip grows; a tiny worm is bitten
-  at the head or tail and is still in the arena; Medium follows; the arena and
-  joystick fit after the screen is turned.
+  919:568 is then eaten; the view zooms out as Pip grows; tiny worms unlock at
+  Medium, and one is then bitten at the head or tail and is still in the arena;
+  the arena and joystick fit after the screen is turned.
 - No retries, no longer timeouts, and `piece` is still not accepted as the
   first bite.
 
