@@ -1,6 +1,7 @@
 # Storybook: Scenes That Point at the Pictures
 
 **Status: PROPOSED, 2026-12-23. Not accepted. No code is written.**
+Page 4's scene was added the same day, before acceptance.
 Branch `storybook/picture-scenes`.
 
 ## Before Code
@@ -17,6 +18,8 @@ Branch `storybook/picture-scenes`.
   so they can't go in a book.
 - Page 3 also asks for moss "fine as silver silk". The model draws glowing
   white threads.
+- Page 4 says Pippa is "asleep tucked in close", and the model mostly draws her
+  awake. This one is only wording: it needs no picture slots.
 
 ### Evidence So Far
 
@@ -36,13 +39,24 @@ eye. The pictures are private.
   four tries. October's tests of another scene, two girls walking in line,
   weren't fixed by this wording, so issue 165 stays open.
 
+| Page 4 wording | Seed 61 | Seed 72 | Seed 83 | Seed 94 |
+|---|---|---|---|---|
+| as it is now | asleep; no cap, no shoes | Pippa awake | Pippa awake | Pippa awake |
+| names, both "eyes gently closed" | asleep; no cap, no shoes | asleep; cap and shoes right | asleep; cap and shoes right | asleep; no cap, no shoes |
+| pictures named, same words | asleep; cap and shoes right; smoother style | asleep; no cap | one eye open, Pippa too big | asleep; cap and shoes right |
+
+- The names wording: Pippa asleep in 4 of 4, everything right in 2 of 4. Her
+  badge is hidden by the pose or missing in both of those. Naming the pictures
+  was no better, so page 4 keeps names.
+
 ### Correct Fix Must Touch
 
 - `storybook/tools/story-recipe.py`: the slots a scene may use, their checks,
   and filling them.
 - `storybook/tools/test-story-recipe.py`: the cases below. The actor-scene case
   reads page 3 from the real story, so it gets its own copy of today's scene.
-- `storybook/personal-stories/meeting-pippa.json`: page 3's `scene` only.
+- `storybook/personal-stories/meeting-pippa.json`: the `scene` of
+  pages 3 and 4 only.
 - This contract.
 
 ### Must Not Change
@@ -73,6 +87,11 @@ eye. The pictures are private.
 > silvery-green moss, with the tiny {picture2} sitting on the rock beside the
 > {picture1} and the {picture3} standing nearby holding her small lantern
 
+**Page 4's new scene (also part of what you accept):**
+
+> {name} sleeps curled up on soft moss, with tiny Pippa curled up fast asleep
+> close beside {object}, both with their eyes gently closed
+
 ## Failure Cases
 
 `selftest` and every command that reads the story refuse, naming the page and
@@ -93,12 +112,13 @@ the reason:
 - Both sides of each rule above, for casts of one, two and three, a boy and a
   girl, and a friend and an animal.
 - For every page of every story, old and new tools build the same manifest,
-  except page 3 of `meeting-pippa`.
+  except pages 3 and 4 of `meeting-pippa`.
 - Page 3's new prompt equals the tested one, and its seed 94 draws the same
-  pixels as the test picture.
+  pixels as the test picture. The same for page 4 and its seed 83.
 - Mutation: each new check removed in turn is caught.
 - Full suite, `selftest`, and the contract check.
-- Four tries of page 3 in the private edition, for the operator to pick from.
+- Four tries each of pages 3 and 4 in the private edition, for the operator to
+  pick from.
 
 ## Out of Scope
 
