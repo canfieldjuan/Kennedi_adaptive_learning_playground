@@ -231,3 +231,77 @@ These carry over the scales the operator picked by eye.
 - **Rendering or locking any page,** the other friends' sheets, and putting
   the book together.
 - **Automatic reshaping.** The numbers are chosen by eye for one picture.
+
+## Cold Diff Audit
+
+Read against `origin/main` (c35a073) on 2026-12-22.
+
+### Gaps
+
+- change without contract trace: none.
+- contract requirement not delivered: none. The workflow comment needed no
+  change; it already says every lock must rebuild from its recipe.
+- protected surface touched: none. Profiles, prompts, templates, seeds,
+  models, settings and graph builders have no changed line.
+
+### Change By Change Reconstruction
+
+`storybook/tools/story-recipe.py`:
+
+- `:850` `reshape_problems` checks a reshape file's keys, types and limits.
+  `:887` `reshape_files` and `:899` `load_reshape` read the files, and refuse
+  one that names nobody.
+- `:908` `eased_scales`, `:924` `clear_marks` and `:938` `reshape_sheet` are
+  the step. `:1001` `redraw_problems` draws it again and compares pixels.
+- `:1052` `person_embedded_problems` runs a plain sheet's checks on the source
+  of a reshaped one, then checks the recorded reshape, the seed, the source's
+  recorded digest and the redraw.
+- `:1588` `commit_lock` stages the source and the reshaped draft, and records
+  the reshape. `:1645` `owned_extras` replaces `owned_render`: a lock that
+  replaces another also removes the earlier lock's source.
+- `:1692` `lock_person` refuses another seed. `:1702` `reshape_person` is
+  `reshape-child` and `reshape-friend`.
+- `:1778` `book_sheets` names the reshape step when a sheet is missing.
+  `:2065` `person_locked_problems` adds the reshape files and the source to
+  what `selftest` and `book-ready` check.
+
+`storybook/tools/test-story-recipe.py`: `:169` the storybook copy leaves the
+real reshape files out; `:2679` to `:2904` start the five new cases.
+
+`storybook/children/reshapes/kennedi.json`,
+`storybook/friends/reshapes/maya.json`: the values accepted above.
+
+`storybook/design-source/friends/locked/`: Maya's lock, written by
+`lock-friend maya --seed 61`. `maya-source.png` is the old `maya.png`, byte
+for byte, and `maya-render.png` is unchanged.
+
+### Contract Traceability
+
+Every file above is listed under Correct Fix Must Touch. The one amendment
+words `blend` as the code reads it: rows on each side of a band's edge.
+
+### Mechanism and Restrictions
+
+- **mechanism:** redrawing the sheet and comparing pixels | the strongest here:
+  the lock is proved from its inputs, not from a recorded digest | justified.
+- **restriction:** one seed per reshape file, because the numbers fit one
+  picture | kept. Scales of 500 to 5000, which hold both real files and catch
+  a mistyped number | kept.
+
+### Verification
+
+- `test-story-recipe.py`'s cases, run in parallel by a scratch runner that
+  takes its list from `main()`: 791 of 791 checks on Python 3.13 with Pillow
+  11.3. The new cases, 140 of 140, also on Python 3.12 with Pillow 10.2.
+- Fail-first: against the tool as it was, 1 of the new cases' 17 checks
+  reached passed (it checks a plain lock); every new case failed.
+- Mutation: 63 checks removed or loosened one at a time, 63 caught. Two
+  survivors on the first pass were a redundant clause, now removed, and the
+  shape comparison, which now has a case.
+- Both real sheets have the same pixels on both Python and Pillow pairs.
+- `selftest` reports 0 problems on this branch on both, and on the private
+  copy holding both locks. There, `book-ready meeting-pippa kennedi` reports
+  every reference ready.
+- The operator approved the two exact pictures on 2026-12-22 ("Yea I
+  approve"). Maya's locked bytes are the approved ones, SHA-256 `b5144f51...`.
+- Not run: any page render. The page test above used the hand-made sheets.

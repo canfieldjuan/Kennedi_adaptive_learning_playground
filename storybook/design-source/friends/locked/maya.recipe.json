@@ -225,8 +225,58 @@
  },
  "chosen_seed": 61,
  "source": "design-source/friends/drafts/maya-candidate-61.png",
+ "reshape": {
+  "seed": 61,
+  "centre": 672,
+  "blend": 6,
+  "bands": [
+   {
+    "to": 530,
+    "tall": 880,
+    "wide": 820
+   },
+   {
+    "to": 575,
+    "tall": 1000,
+    "wide": 1000
+   },
+   {
+    "to": 1005,
+    "tall": 1170,
+    "wide": 1000
+   },
+   {
+    "to": 1022,
+    "tall": 1500,
+    "wide": 1000
+   },
+   {
+    "to": 1046,
+    "tall": 4600,
+    "wide": 1000
+   },
+   {
+    "to": 1066,
+    "tall": 1000,
+    "wide": 1000
+   },
+   {
+    "to": 1160,
+    "tall": 1300,
+    "wide": 1000
+   },
+   {
+    "to": 1328,
+    "tall": 1000,
+    "wide": 1000
+   }
+  ],
+  "round": [],
+  "clear": []
+ },
  "files": {
-  "maya.png": "317b05a5bb7be15fc83c6e0ff6d3744430b6fcb79c0d0aa760b8435af67e85b2",
+  "maya-source.png": "317b05a5bb7be15fc83c6e0ff6d3744430b6fcb79c0d0aa760b8435af67e85b2",
+  "maya.png": "b5144f51bdbe31d1ce0086064886cc7f370b922c23fe6b26e9f0d16621204f68",
   "maya-render.png": "c6b472d22df1130cddc02dfd26fb604bb097686c09b05a06e3e8e4fb5f2ab286"
  }
 }
