@@ -171,8 +171,9 @@ def storybook_copy(root):
     shutil.copy(TOOL, root / "tools")
     shutil.copytree(STORYBOOK / "canon", root / "canon")
     shutil.copytree(STORYBOOK / "stories", root / "stories")
-    shutil.copytree(STORYBOOK / "children", root / "children")
-    shutil.copytree(STORYBOOK / "friends", root / "friends")
+    # The real reshape files stay out, so a case starts from plain sheets; the reshape cases bring them in (reshaping).
+    shutil.copytree(STORYBOOK / "children", root / "children", ignore=shutil.ignore_patterns("reshapes"))
+    shutil.copytree(STORYBOOK / "friends", root / "friends", ignore=shutil.ignore_patterns("reshapes"))
     shutil.copytree(STORYBOOK / "personal-stories", root / "personal-stories")
     return root        # no design-source/: like the real tree, the tool makes it on first use
 
@@ -2639,6 +2640,348 @@ def case_page_format_boundaries(root):
         probe(f"authored cast membership change to {count} references remains admitted", earlier, {**manifest, "references": refs})
 
 
+def reshaping(root, kind="child", person="kennedi", **changes):
+    """Give a person their real reshape file in the copy, with some keys changed; returns its path."""
+    path = root / {"child": "children", "friend": "friends"}[kind] / "reshapes" / f"{person}.json"
+    path.parent.mkdir(exist_ok=True)
+    real = json.loads((STORYBOOK / path.relative_to(root)).read_text())
+    path.write_text(json.dumps({**real, **changes}))
+    return path
+
+
+def sheets_drawn(root, *people):
+    """Render the candidates of each (kind, id), and lock nothing."""
+    comfy = FakeComfy()
+    try:
+        for kind, person in people:
+            code, out = run(root, "--server", comfy.url, kind, person)
+            assert not code, out
+    finally:
+        comfy.close()
+
+
+def repixelled(data, at=(300, 300)):
+    """The PNG with one pixel changed, still carrying the graph it embeds."""
+    image = Image.open(io.BytesIO(data))
+    meta, pixel = PngInfo(), image.getpixel(at)
+    if "prompt" in image.info:
+        meta.add_text("prompt", image.info["prompt"])
+    image.putpixel(at, tuple((value + 90) % 256 for value in pixel))
+    out = io.BytesIO()
+    image.save(out, "PNG", pnginfo=meta)
+    return out.getvalue()
+
+
+def folder_state(folder):
+    return {p.name: p.read_bytes() for p in folder.iterdir()} if folder.is_dir() else {}
+
+
+def case_reshaped_sheets(root):
+    """A child's and a friend's candidates are reshaped, locked and checked end to end, and a book page is drawn from
+    the reshaped sheet."""
+    sheets_drawn(root, ("child", "kennedi"), ("friend", "maya"))
+    drawn(root)
+    for kind, person, seed, drafts, locks in (("child", "kennedi", 83, CHILD_DRAFTS, CHILD_LOCKED),
+                                              ("friend", "maya", 61, FRIEND_DRAFTS, FRIEND_LOCKED)):
+        reshape = json.loads(reshaping(root, kind, person).read_text())
+        if kind == "child":
+            code, out = run(root, "book-ready", BOOK, "kennedi")
+            check("book-ready names the reshape step for a person with a reshape file and no lock",
+                  code and "`child kennedi`, then `reshape-child kennedi`, then `lock-child kennedi`" in out, out[-200:])
+        before = folder_state(root / drafts)
+        code, out = run(root, "--server", "http://127.0.0.1:9", f"reshape-{kind}", person)
+        after = folder_state(root / drafts)
+        check(f"reshape-{kind} adds one draft, with no ComfyUI, and changes no other",
+              not code and set(after) - set(before) == {f"{person}-reshaped-{seed}.png"}
+              and all(after[name] == data for name, data in before.items()), out.strip()[-160:])
+        code, out = run(root, f"lock-{kind}", person, "--seed", seed)
+        lock = folder_state(root / locks)
+        recipe = json.loads(lock.get(f"{person}.recipe.json", b"{}"))
+        check(f"lock-{kind} locks the reshaped sheet, its source, its text render and the reshape",
+              not code and {name: lock.get(name) for name in (f"{person}.png", f"{person}-source.png", f"{person}-render.png")}
+              == {f"{person}.png": after[f"{person}-reshaped-{seed}.png"],
+                  f"{person}-source.png": after[f"{person}-candidate-{seed}.png"],
+                  f"{person}-render.png": after[f"{person}-render-{seed}.png"]}
+              and recipe["reshape"] == reshape and recipe["chosen_seed"] == seed
+              and recipe["files"] == {name: sha(data) for name, data in lock.items() if name.endswith(".png")}
+              and len(lock) == 4, out.strip()[-200:])
+        check("and the sheet is not its source", lock[f"{person}.png"] != lock[f"{person}-source.png"]
+              and Image.open(io.BytesIO(lock[f"{person}.png"])).size == (1328, 1328))
+    code, out = run(root, "selftest")
+    check("selftest passes with both reshaped locks", not code and "1 child locks" in out and "1 friend locks" in out,
+          out.strip()[-200:])
+    code, out = run(root, "book-ready", BOOK, "kennedi")
+    check("book-ready finds nothing missing", not code and json.loads(out)["references_ready"], out[-200:])
+    book_paged(root, "kennedi", 2)
+    page = json.loads((root / book_folder("kennedi", "locked") / "page-02.recipe.json").read_text())
+    check("a book page records the reshaped sheet, not its source",
+          page["references"][0]["sha256"] == sha((root / CHILD_LOCKED / "kennedi.png").read_bytes()), page["references"])
+    code, out = run(root, "selftest")
+    check("and selftest passes with the page", not code and "1 book page locks" in out, out.strip()[-200:])
+
+
+def case_reshape_refusals(root):
+    """Reshaping and locking refuse what they can't stand behind, and leave the lock that is there alone."""
+    sheets_drawn(root, ("child", "kennedi"))
+    drafts, locked = root / CHILD_DRAFTS, root / CHILD_LOCKED
+    run(root, "lock-child", "kennedi", "--seed", 72)
+    plain = folder_state(locked)
+    check("a plain lock's recipe says nothing of a reshape", len(plain) == 3
+          and "reshape" not in json.loads(plain["kennedi.recipe.json"]))
+
+    def refused(label, why, *args):
+        code, out = run(root, *args)
+        check(f"{label} is refused, and the lock keeps its bytes", code and why in out and "Traceback" not in out
+              and folder_state(locked) == plain, out.strip()[-200:])
+    lock = ("lock-child", "kennedi", "--seed", 83, "--force")
+    refused("reshape-child without a reshape file", "has no reshape file", "reshape-child", "kennedi")
+    refused("reshape-child for no such child", "is not a child", "reshape-child", "maya")
+    refused("reshape-friend for no such friend", "is not a friend", "reshape-friend", "kennedi")
+    path = reshaping(root)
+    refused("locking before the reshaped draft is drawn", "kennedi-reshaped-83.png is missing -- run `reshape-child kennedi`", *lock)
+    refused("locking another seed than the reshape file's", "reshape file is for seed 83, not 72",
+            "lock-child", "kennedi", "--seed", 72, "--force")
+    candidate = drafts / "kennedi-candidate-83.png"
+    kept = candidate.read_bytes()
+    candidate.write_bytes(repixelled(kept))
+    refused("reshaping a candidate edited since it was rendered", "is not the bytes `child` rendered", "reshape-child", "kennedi")
+    candidate.unlink()
+    refused("reshaping a missing candidate", "kennedi-candidate-83.png is missing", "reshape-child", "kennedi")
+    candidate.write_bytes(kept)
+    recipe = drafts / "kennedi-recipe.json"
+    recorded = recipe.read_bytes()
+    recipe.unlink()
+    refused("reshaping with no draft recipe", "kennedi-recipe.json is missing", "reshape-child", "kennedi")
+    recipe.write_bytes(recorded)
+    code, out = run(root, "reshape-child", "kennedi")
+    assert not code, out
+    draft = drafts / "kennedi-reshaped-83.png"
+    good = draft.read_bytes()
+    draft.write_bytes(repixelled(good))
+    refused("locking a reshaped draft with one pixel changed", "is not what the reshape file draws", *lock)
+    draft.write_bytes(good[:len(good) // 2])
+    refused("locking a cut-off reshaped draft", "kennedi.png is not a readable image", *lock)
+    draft.write_bytes(good)
+    reshaping(root, blend=23)
+    refused("locking after the reshape file changed", "is not what the reshape file draws", *lock)
+    reshaping(root, blend=0)
+    for args in (lock, ("reshape-child", "kennedi")):
+        refused(f"{args[0]} from a reshape file that breaks a rule", "children/reshapes/kennedi.json can't be drawn from: its blend 0", *args)
+    path.write_text("{")
+    refused("a reshape file that isn't JSON", "is not JSON", *lock)
+    reshaping(root)
+    code, out = run(root, "lock-child", "kennedi", "--seed", 83)
+    check("replacing a plain lock with a reshaped one needs --force", code and "already locked" in out
+          and folder_state(locked) == plain, out.strip()[-160:])
+    code, out = run(root, *lock)
+    check("with everything put back, it locks", not code and len(folder_state(locked)) == 4, out.strip()[-160:])
+
+
+def case_reshape_lock_checks(root):
+    """selftest draws a reshaped lock again: any file, number or record that isn't the reshape's fails it."""
+    sheets_drawn(root, ("child", "kennedi"))
+    path = reshaping(root)
+    run(root, "reshape-child", "kennedi")
+    code, out = run(root, "lock-child", "kennedi", "--seed", 83)
+    assert not code, out
+    locked, real = root / CHILD_LOCKED, path.read_bytes()
+    kept = folder_state(locked)
+    recipe = json.loads(kept["kennedi.recipe.json"])
+
+    def fails(label, why, files=None, **changes):
+        """The lock with some files (name -> bytes, None to leave one out) and recipe keys changed, and its recorded
+        file digests brought up to date, fails selftest for this reason."""
+        for name, data in {**kept, **(files or {})}.items():
+            (locked / name).write_bytes(data) if data is not None else (locked / name).unlink()
+        written = {**recipe, **changes}
+        written["files"] = {name: sha((locked / name).read_bytes()) for name in recipe["files"] if (locked / name).is_file()}
+        (locked / "kennedi.recipe.json").write_text(json.dumps(written))
+        code, out = run(root, "selftest")
+        check(f"a reshaped lock with {label} fails selftest", code and why in out and "Traceback" not in out, out.strip()[-300:])
+        for name in folder_state(locked):
+            (locked / name).unlink()
+        for name, data in kept.items():
+            (locked / name).write_bytes(data)
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(real)
+    drawn_from = "kennedi.png is not what the reshape file draws from kennedi-source.png"
+    fails("one pixel of the sheet changed", drawn_from, {"kennedi.png": repixelled(kept["kennedi.png"])})
+    source = repixelled(kept["kennedi-source.png"])
+    digests = {**recipe["candidates"], "kennedi-candidate-83.png": sha(source)}
+    fails("one pixel of the source changed, its candidate digest too", drawn_from, {"kennedi-source.png": source}, candidates=digests)
+    # (1010, 580) is under a cleared mark, so the sheet draws the same without it.
+    fails("a source pixel changed where the reshape clears it", "kennedi-source.png is not the candidate its recipe records",
+          {"kennedi-source.png": repixelled(kept["kennedi-source.png"], (1010, 580))})
+    fails("one pixel of the text render changed", "kennedi-render.png is not the text render its recipe records",
+          {"kennedi-render.png": repixelled(kept["kennedi-render.png"])})
+    fails("its source locked as the sheet", drawn_from, {"kennedi.png": kept["kennedi-source.png"]})
+    see_through = io.BytesIO()
+    Image.open(io.BytesIO(kept["kennedi.png"])).convert("RGBA").save(see_through, "PNG")
+    fails("the same picture in another mode", drawn_from, {"kennedi.png": see_through.getvalue()})
+    folded = io.BytesIO()
+    Image.frombytes("RGB", (664, 2656), Image.open(io.BytesIO(kept["kennedi.png"])).tobytes()).save(folded, "PNG")
+    fails("the same pixels at another shape", drawn_from, {"kennedi.png": folded.getvalue()})
+    fails("a source that isn't an image", "kennedi-source.png is not a readable image", {"kennedi-source.png": b"no"})
+    small = io.BytesIO()
+    Image.new("RGB", (64, 64)).save(small, "PNG")
+    fails("a source of another size", "so it can't be reshaped", {"kennedi-source.png": small.getvalue()})
+    # The sheet redrawn from a picture the recipe's cleanup didn't make: the source still has to be the model's.
+    module = tool(root)
+    other = Image.new("RGB", (1328, 1328), "white")
+    bare, redrawn = io.BytesIO(), io.BytesIO()
+    other.save(bare, "PNG")
+    module.reshape_sheet(other, json.loads(real)).save(redrawn, "PNG")
+    fails("a source nobody rendered, everything else agreeing with it", "kennedi-source.png has no embedded graph",
+          {"kennedi-source.png": bare.getvalue(), "kennedi.png": redrawn.getvalue()},
+          candidates={**recipe["candidates"], "kennedi-candidate-83.png": sha(bare.getvalue())})
+    fails("no source", "kennedi-source.png is not on disk", {"kennedi-source.png": None})
+    fails("a file of nobody's", "extra.png: no recipe owns it", {"extra.png": kept["kennedi.png"]})
+    fails("another reshape recorded", "its recorded reshape is not what the tool records", reshape={**recipe["reshape"], "centre": 1})
+    fails("another chosen seed", "its reshape file is for seed 83, not 72", chosen_seed=72)
+    reshaping(root, blend=23)
+    fails("its reshape file edited since", drawn_from)
+    path.unlink()
+    fails("its reshape file gone", "it records reshape, which the tool does not")
+    reshaping(root, blend=101)
+    fails("a reshape file that breaks a rule", "its blend 101 is not a whole number from 1 to 100")
+    code, out = run(root, "selftest")
+    check("put back, it checks out again", not code, out.strip()[-160:])
+    stray = root / "children/reshapes/nobody.json"
+    stray.write_bytes(real)
+    code, out = run(root, "selftest")
+    check("a reshape file for someone with no profile fails selftest", code and "there is no child 'nobody' to reshape" in out,
+          out.strip()[-200:])
+    code, out = run(root, "lock-child", "kennedi", "--seed", 83, "--force")
+    check("but doesn't stop anyone else's lock", not code, out.strip()[-160:])
+    stray.unlink()
+    path.unlink()
+    code, out = run(root, "lock-child", "kennedi", "--seed", 72, "--force")
+    code2, out2 = run(root, "selftest")
+    check("a plain lock replaces a reshaped one with --force and leaves no source behind", not code and not code2
+          and sorted(folder_state(locked)) == ["kennedi-render.png", "kennedi.png", "kennedi.recipe.json"], (out + out2)[-200:])
+    path.write_bytes(real)
+    code, out = run(root, "selftest")
+    check("a reshape file added under a plain lock fails selftest", code and "kennedi-source.png is not on disk" in out,
+          out.strip()[-200:])
+
+
+def case_reshape_file_check(root):
+    """A reshape file has exactly its keys, whole numbers only, each inside its limits: both sides of every one."""
+    module = tool(root)
+    good = json.loads(reshaping(root).read_text())
+    wide = lambda **last: [{"to": 1328, "tall": 1000, "wide": 1000, **last}]
+    passes = [("Kennedi's own", good), ("Maya's own", json.loads(reshaping(root, "friend", "maya").read_text())),
+              ("no circles or marks", {**good, "round": [], "clear": []})] + [
+        (f"{key} {value}", {**good, "round": [], key: value}) for key, values in {
+            "seed": (61, 94), "centre": (0, 1327), "blend": (1, 100),
+            "bands": (wide(), wide(tall=500), wide(tall=5000), wide(wide=500), wide(wide=5000),
+                      [{"to": 1, "tall": 1000, "wide": 1000}, *wide()]),
+            "round": ([[70, 70, 40, 30]], [[1257, 1257, 40, 30]], [[2, 2, 1, 1]]),
+            "clear": ([[1, 0, 2, 1]], [[1, 0, 1327, 1328]])}.items() for value in values]
+    for label, reshape in passes:
+        check(f"a reshape file with {label} passes", module.reshape_problems(reshape) == [], module.reshape_problems(reshape))
+    band = good["bands"][0]
+    refused = [("a missing key", {k: v for k, v in good.items() if k != "clear"}, "it is not exactly"),
+               ("an extra key", {**good, "note": "x"}, "it is not exactly"), ("a list", [good], "it is not exactly")] + [
+        (f"{key} {json.dumps(value)[:60]}", {**good, key: value}, f"its {key}") for key, values in {
+            "seed": (60, 95, True, 83.0, "83", None), "centre": (-1, 1328, True, 664.0, None),
+            "blend": (0, 101, True, 1.0, "22"),
+            "bands": ([], {}, None, [None], wide(tall=499), wide(tall=5001), wide(wide=499), wide(wide=5001),
+                      wide(tall=True), wide(wide=1000.0), wide(to=1328.0), wide(to=1327), wide(to=1329), wide(note=1),
+                      [{"to": 1328, "tall": 1000}], [{**band, "to": 0}, *wide()], [{**band, "to": 1328}, *wide()],
+                      [{**band, "to": 700}, {**band, "to": 600}, *wide()]),
+            "round": (None, {}, [None], [[737, 606, 40]], [[737, 606, 40, 30, 1]], [[737, 606, 0, 30]], [[737, 606, 40, 0]],
+                      [[69, 606, 40, 30]], [[737, 69, 40, 30]], [[1258, 606, 40, 30]], [[737, 1258, 40, 30]],
+                      [[737, 606, 40, 30.0]], [[737, 606, True, 30]], [[737, 606, 40, 30], [0, 0, 1, 1]]),
+            "clear": (None, {}, [None], [[1, 0, 2]], [[0, 0, 2, 1]], [[1, -1, 2, 1]], [[2, 0, 2, 1]], [[1, 1, 2, 1]],
+                      [[1, 0, 1328, 1]], [[1, 0, 2, 1329]], [[1, 0, 2.0, 1]], [[1, False, 2, 1]])}.items()
+        for value in values]
+    for label, reshape, why in refused:
+        problems = module.reshape_problems(reshape)
+        check(f"a reshape file with {label} is refused", len(problems) == 1 and problems[0].startswith(why), problems)
+
+
+def case_reshape_circles(root):
+    """Every circle the file check accepts comes out round, and one whose ease is too narrow for the stretch is refused."""
+    module, size = tool(root), 1328
+    even = {"to": size, "tall": 1000, "wide": 1000}
+
+    def plan(radius, ease, at=(664, 664), **band):
+        return {"seed": 83, "centre": 664, "blend": 1, "bands": [{**even, **band}], "round": [[*at, radius, ease]], "clear": []}
+    held = lambda *args, **band: module.reshape_problems(plan(*args, **band)) == []
+    # The bands put a circle's edge at radius x scale from its middle, so the ease has to cover radius x (scale - 1).
+    for label, narrow, enough in (("1.6 times as tall", {"ease": 5}, {"ease": 9}), ("1.6 times as wide", {"ease": 5}, {"ease": 9})):
+        band = {"tall": 1600} if label.endswith("tall") else {"wide": 1600}
+        check(f"a circle {label} is refused with too little ease and taken with enough",
+              not held(12, narrow["ease"], **band) and held(12, enough["ease"], **band))
+    problems = module.reshape_problems(plan(12, 1, tall=1600))
+    check("the review's oval is refused, by name", len(problems) == 1 and problems[0].startswith("its round has a circle whose ease"),
+          problems)
+    check("a band that only shrinks a circle needs no more ease", held(12, 1, tall=500) and held(12, 1, wide=500))
+    # Off the centre column, a wide band just below a circle pushes its lower rows sideways.
+    sideways = {**plan(12, 20, at=(1100, 664)), "bands": [{**even, "to": 668}, {**even, "wide": 1200}]}
+    check("a circle a band's edge would push sideways, out of its ease, is refused",
+          len(module.reshape_problems(sideways)) == 1
+          and module.reshape_problems({**sideways, "round": [[664, 664, 12, 20]]}) == [])
+    disc = Image.new("RGB", (size, size), "white")
+    for y in range(-10, 11):
+        for x in range(-10, 11):
+            if x * x + y * y <= 110:
+                disc.putpixel((664 + x, 664 + y), (255, 0, 0))
+
+    def shape(image):
+        x0, y0, x1, y1 = image.convert("L").point(lambda value: 255 if value < 160 else 0).getbbox()
+        return x1 - x0, y1 - y0
+    least = next(ease for ease in range(1, 60) if held(12, ease, tall=1600))
+    drawn_disc = shape(module.reshape_sheet(disc, plan(12, least, tall=1600)))
+    check("a disc drawn with the least ease the check takes is round", abs(drawn_disc[0] - drawn_disc[1]) <= 1, (least, drawn_disc))
+
+
+def case_reshape_step(root):
+    """The step itself, on small pictures: even scales change nothing, and a stretch gives a known result."""
+    module, size = tool(root), 96
+    picture = Image.frombytes("RGB", (size, size), bytes((x * 7 + y * 13 + channel * 50 + x * y) % 256
+                                                         for y in range(size) for x in range(size) for channel in range(3)))
+    plan = lambda **changes: {"seed": 83, "centre": 48, "blend": 4, "bands": [{"to": size, "tall": 1000, "wide": 1000}],
+                              "round": [], "clear": [], **changes}
+    check("scales of 1000 return the picture pixel for pixel",
+          module.reshape_sheet(picture, plan()).tobytes() == picture.tobytes())
+    check("a circle changes nothing where the scales are even",
+          module.reshape_sheet(picture, plan(round=[[48, 48, 10, 8]])).tobytes() == picture.tobytes())
+    stretch = [{"to": 40, "tall": 800, "wide": 700}, {"to": size, "tall": 2000, "wide": 1000}]
+    result = sha(module.reshape_sheet(picture, plan(bands=stretch, centre=40, round=[[50, 70, 8, 8]], clear=[[5, 5, 9, 9]])).tobytes())
+    check("a small stretch gives the recorded pixels", result == "7f2ca0e363f3ab982ec396a5d85d95ea3a7c015f53c8d4fd52f781cccd27bcce", result)
+    blocks = Image.new("RGB", (size, size), "white")
+    blocks.paste("red", (24, 0, 72, 48))
+    blocks.paste("blue", (24, 48, 72, size))
+    out = module.reshape_sheet(blocks, plan(blend=1, bands=[{"to": 48, "tall": 1000, "wide": 1000}, {"to": size, "tall": 3000, "wide": 1000}]))
+    column = [out.getpixel((48, y)) for y in range(size)]
+    row = [out.getpixel((x, 90)) for x in range(size)]
+    check("a band three times as tall takes three times the rows, and the whole is narrowed evenly to fit",
+          abs(column.count((255, 0, 0)) - 24) <= 1 and abs(column.count((0, 0, 255)) - 72) <= 1
+          and abs(row.count((0, 0, 255)) - 24) <= 1, (column.count((255, 0, 0)), row.count((0, 0, 255))))
+    out = module.reshape_sheet(blocks, plan(blend=1, bands=[{"to": size, "tall": 1000, "wide": 500}]))
+    row = [out.getpixel((x, 90)) for x in range(size)]
+    check("a band half as wide is half as wide", abs(row.count((0, 0, 255)) - 24) <= 1, row.count((0, 0, 255)))
+    disc = Image.new("RGB", (size, size), "white")
+    for y in range(size):
+        for x in range(size):
+            if (x - 48) ** 2 + (y - 48) ** 2 <= 100:
+                disc.putpixel((x, y), (255, 0, 0))
+    tall = plan(bands=[{"to": size, "tall": 1600, "wide": 1000}])
+
+    def shape(image):
+        x0, y0, x1, y1 = image.convert("L").point(lambda value: 255 if value < 160 else 0).getbbox()
+        return x1 - x0, y1 - y0
+    without, kept = (shape(module.reshape_sheet(disc, {**tall, "round": circles})) for circles in ([], [[48, 48, 12, 16]]))
+    check("a circle is pulled into an oval by the bands, and stays round when it is kept",
+          without[1] - without[0] >= 5 and abs(kept[0] - kept[1]) <= 1, (without, kept))
+    marked = Image.new("RGB", (size, size), (200, 200, 200))
+    marked.paste("black", (30, 30, 34, 34))
+    check("a cleared mark is filled from the background beside it",
+          module.reshape_sheet(marked, plan(clear=[[30, 30, 34, 34]])).getcolors() == [(size * size, (200, 200, 200))])
+
+
 def main():
     cases = [case_fresh_storybook, case_character_lock_selftest, case_refusals, case_candidate_is_not_its_recipe, case_licence_allowlist,
              case_canon_change, case_lock_is_its_character, case_real_folders_only,
@@ -2651,7 +2994,9 @@ def main():
              case_friend_sheets, case_friend_profile_check, case_friend_names, case_mixing_rule,
              case_book_lock_follows_friends, case_lightning_pages, case_render_comparisons,
              case_book_ready_missing, case_book_ready_valid_and_invalid,
-             case_runtime_record_and_resume, case_runtime_drift_and_validation, case_paired_proof, case_v1_step_comparison, case_actor_scene_proof, case_contact_sheet_reference_width, case_page_format_stability, case_page_format_boundaries]
+             case_runtime_record_and_resume, case_runtime_drift_and_validation, case_paired_proof, case_v1_step_comparison, case_actor_scene_proof, case_contact_sheet_reference_width, case_page_format_stability, case_page_format_boundaries,
+             case_reshaped_sheets, case_reshape_refusals, case_reshape_lock_checks, case_reshape_file_check, case_reshape_circles,
+             case_reshape_step]
     for case in cases:
         print(f"\n== {case.__name__}: {case.__doc__}")
         with tempfile.TemporaryDirectory(prefix="story-test-") as tmp:
