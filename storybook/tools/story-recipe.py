@@ -24,6 +24,10 @@ stack.
       design-source/friends/drafts/, the same way.
   python3 storybook/tools/story-recipe.py lock-friend maya --seed 72 [--force]
       Lock the pick as design-source/friends/locked/maya.png, with its text render and its recipe.
+  python3 storybook/tools/story-recipe.py reshape-child kennedi     (or reshape-friend maya)
+      Draw a person's reshaped sheet, <id>-reshaped-<seed>.png, from their candidate and the numbers in
+      children/reshapes/<id>.json (or friends/reshapes/). No ComfyUI needed. While that file exists,
+      lock-child and lock-friend lock the reshaped sheet, with the candidate it came from (<id>-source.png).
   python3 storybook/tools/story-recipe.py book-page meeting-pippa kennedi 2
       Render four seeds of page 2 of a personal story, drawn for that child: the child's name and pronouns filled
       in, and the child's, the friends' and the animals' locked sheets as references, into
@@ -51,6 +55,7 @@ on one machine: the tool takes one lock on the storybook folder while it commits
 concurrent or adversarial use beyond that is out of scope.
 """
 import argparse
+import bisect
 import contextlib
 import fcntl
 import hashlib
@@ -66,6 +71,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from math import isqrt
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -204,6 +210,13 @@ CHILD_TEMPLATE = "v2"
 FRIENDS = "friends"
 FRIEND_DRAFTS, FRIEND_LOCKED = "design-source/friends/drafts", "design-source/friends/locked"
 FRIEND_KEYS, ROLES = CHILD_KEYS | {"personality", "role"}, ("friend", "met")
+
+# A reshape file changes a person's proportions, which no wording of the prompt did: <folder>/reshapes/<id>.json holds
+# the numbers that stretch their picked candidate, in its pixels. The file's existence is what makes their sheet a
+# reshaped one.
+RESHAPES = "reshapes"
+RESHAPE_KEYS, BAND_KEYS = {"seed", "centre", "blend", "bands", "round", "clear"}, {"to", "tall", "wide"}
+RESHAPE_SCALES, RESHAPE_BLENDS = range(500, 5001), range(1, 101)      # thousandths; rows either side of a band's edge
 
 
 class BadReply(Exception):
@@ -834,6 +847,186 @@ def person_manifest(kind, person_id, template_version, render_version, profile):
     return manifest
 
 
+def reshape_problems(reshape):
+    """Why a reshape file can't be drawn from; an empty list when it can. Whole numbers only: true and 1.0 are not."""
+    if not isinstance(reshape, dict) or set(reshape) != RESHAPE_KEYS:
+        return [f"it is not exactly {sorted(RESHAPE_KEYS)}"]
+    size, whole, problems = RENDERS[RENDER]["size"], lambda value: type(value) is int, []
+    if not whole(reshape["seed"]) or reshape["seed"] not in SEEDS:
+        problems.append(f"its seed {reshape['seed']!r} is not one of the rendered seeds {list(SEEDS)}")
+    if not whole(reshape["centre"]) or not 0 <= reshape["centre"] < size:
+        problems.append(f"its centre {reshape['centre']!r} is not a column of the picture, 0 to {size - 1}")
+    if not whole(reshape["blend"]) or reshape["blend"] not in RESHAPE_BLENDS:
+        problems.append(f"its blend {reshape['blend']!r} is not a whole number from {RESHAPE_BLENDS[0]} to "
+                        f"{RESHAPE_BLENDS[-1]}")
+    bands = reshape["bands"]
+    if not isinstance(bands, list) or not all(
+            isinstance(band, dict) and set(band) == BAND_KEYS and all(map(whole, band.values())) for band in bands):
+        problems.append(f"its bands are not a list of {sorted(BAND_KEYS)}, all whole numbers")
+    else:
+        ends = [0] + [band["to"] for band in bands]
+        if any(end <= start for start, end in zip(ends, ends[1:])) or ends[-1] != size:
+            problems.append(f"its bands do not run down the picture in order and end at row {size}")
+        if any(band[key] not in RESHAPE_SCALES for band in bands for key in ("tall", "wide")):
+            problems.append(f"its bands' scales are not all from {RESHAPE_SCALES[0]} to {RESHAPE_SCALES[-1]} thousandths")
+
+    def fours(key):
+        return isinstance(reshape[key], list) and all(
+            isinstance(four, list) and len(four) == 4 and all(map(whole, four)) for four in reshape[key])
+    if not fours("round") or not all(
+            radius >= 1 and ease >= 1 and all(radius + ease <= at < size - radius - ease for at in (x, y))
+            for x, y, radius, ease in reshape["round"]):
+        problems.append("its round is not a list of [x, y, radius, ease] circles that stay, with their ease, inside "
+                        "the picture")
+    if not fours("clear") or not all(1 <= x0 < x1 < size and 0 <= y0 < y1 <= size
+                                     for x0, y0, x1, y1 in reshape["clear"]):
+        problems.append("its clear is not a list of [x0, y0, x1, y1] boxes with a pixel to spare on each side")
+    return problems
+
+
+def reshape_files(kind):
+    """([(path, why)], {id: reshape}) for every child's or friend's (kind) reshape file: each must pass its check and
+    belong to someone with a profile."""
+    folder = STORYBOOK / PEOPLE[kind]["folder"]
+    problems, reshapes = sound_files(folder / RESHAPES, reshape_problems)
+    for person_id in sorted(reshapes):
+        if not (folder / f"{person_id}.json").is_file():
+            problems.append((folder / RESHAPES / f"{person_id}.json", f"there is no {kind} {person_id!r} to reshape"))
+            del reshapes[person_id]
+    return problems, reshapes
+
+
+def load_reshape(kind, person_id):
+    """This person's reshape, None when they have no reshape file, or exit when it can't be drawn from."""
+    problems, reshapes = reshape_files(kind)
+    whys = [why for path, why in problems if path.stem == person_id]
+    if whys:
+        sys.exit(f"{PEOPLE[kind]['folder']}/{RESHAPES}/{person_id}.json can't be drawn from: " + "; ".join(whys))
+    return reshapes.get(person_id)
+
+
+def eased_scales(bands, key, blend):
+    """The bands' scale (key) for each row of the picture, averaged over blend rows either side, so one band eases into
+    the next."""
+    rows, top = [], 0
+    for band in bands:
+        rows += [band[key]] * (band["to"] - top)
+        top = band["to"]
+    padded, window = [rows[0]] * blend + rows + [rows[-1]] * blend, 2 * blend + 1
+    total, eased = sum(padded[:window]), []
+    for row in range(len(rows)):
+        eased.append(total // window)
+        if row + window < len(padded):
+            total += padded[row + window] - padded[row]
+    return eased
+
+
+def clear_marks(image, boxes):
+    """image with each box filled, row by row, from the pixel on its left to the pixel on its right."""
+    image = image.copy()
+    pixels = image.load()
+    for x0, y0, x1, y1 in boxes:
+        steps = x1 - x0 + 1
+        for y in range(y0, y1):
+            left, right = pixels[x0 - 1, y], pixels[x1, y]
+            for step in range(1, steps):
+                pixels[x0 + step - 1, y] = tuple((a * (steps - step) + b * step + steps // 2) // steps
+                                                 for a, b in zip(left, right))
+    return image
+
+
+def reshape_sheet(image, reshape):
+    """image, a square sheet, with its proportions changed by reshape: its marks cleared, each band of rows scaled, its
+    round circles kept in shape, and the whole fitted back to the same square. Every step is whole-number arithmetic on
+    decoded pixels -- positions are in 1/unit of a pixel, scales in thousandths -- so the same picture and numbers give
+    the same pixels on any machine, and a lock is checked by drawing it again."""
+    size, unit, centre = image.width, 1 << 12, reshape["centre"]
+    source = clear_marks(image.convert("RGB"), reshape["clear"])
+    tall, wide = (eased_scales(reshape["bands"], key, reshape["blend"]) for key in ("tall", "wide"))
+    tops = [0]                                  # where each source row starts, in thousandths of a stretched row
+    for scale in tall:
+        tops.append(tops[-1] + scale)
+    total = tops[-1]
+    inside = lambda at: max(0, min(at, (size - 1) * unit - 1))      # a pixel and its next one are both in the picture
+
+    def source_row(y):
+        """The source row under output row y's middle, and that middle's height in the source."""
+        at = (2 * y + 1) * total // (2 * size)
+        row = bisect.bisect_right(tops, at) - 1
+        return row, row * unit + (at - tops[row]) * unit // tall[row]
+
+    def source_across(x, scale):
+        return centre * unit + (2 * x + 1 - size) * total * unit // (2 * size * scale)
+
+    data, stride, out = source.tobytes(), size * 3, bytearray()
+    for y in range(size):
+        row, down = source_row(y)
+        above, part = divmod(inside(down - unit // 2), unit)
+        line = [a * (unit - part) + b * part for a, b in zip(data[above * stride:(above + 1) * stride],
+                                                             data[(above + 1) * stride:(above + 2) * stride])]
+        for x in range(size):
+            left, part = divmod(inside(source_across(x, wide[row]) - unit // 2), unit)
+            left, rest = left * 3, unit - part
+            out += bytes(((line[left] * rest + line[left + 3] * part + (1 << 23)) >> 24,
+                          (line[left + 1] * rest + line[left + 4] * part + (1 << 23)) >> 24,
+                          (line[left + 2] * rest + line[left + 5] * part + (1 << 23)) >> 24))
+    drawn = Image.frombytes("RGB", (size, size), bytes(out))
+    pixels, to = source.load(), drawn.load()
+    for cx, cy, radius, ease in reshape["round"]:
+        # Inside the circle, a pixel is read at the sheet's own even scale around the circle's middle; across the ease
+        # it goes back, step by step, to where the bands read it.
+        mid_x = size * unit // 2 + (2 * cx + 1 - 2 * centre) * (wide[cy] * unit * size // total) // 2
+        mid_y = (tops[cy] * 2 + tall[cy]) * size * unit // (2 * total)
+        inner, outer = (reach * 1000 * size // total for reach in (radius, radius + ease))
+        for y in range(max(0, mid_y // unit - outer - 1), min(size, mid_y // unit + outer + 2)):
+            row, down = source_row(y)
+            for x in range(max(0, mid_x // unit - outer - 1), min(size, mid_x // unit + outer + 2)):
+                dx, dy = (2 * x + 1) * unit // 2 - mid_x, (2 * y + 1) * unit // 2 - mid_y
+                away = isqrt(dx * dx + dy * dy)
+                if away >= outer * unit:
+                    continue
+                even = unit if away <= inner * unit else (outer * unit - away) // (outer - inner)
+                even_x = (2 * cx + 1) * unit // 2 + dx * total // (1000 * size)
+                even_y = (2 * cy + 1) * unit // 2 + dy * total // (1000 * size)
+                left, px = divmod(inside((even_x * even + source_across(x, wide[row]) * (unit - even)) // unit
+                                         - unit // 2), unit)
+                above, py = divmod(inside((even_y * even + down * (unit - even)) // unit - unit // 2), unit)
+                corners = zip(pixels[left, above], pixels[left + 1, above], pixels[left, above + 1],
+                              pixels[left + 1, above + 1])
+                to[x, y] = tuple(((a * (unit - px) + b * px) * (unit - py) + (c * (unit - px) + d * px) * py
+                                  + (1 << 23)) >> 24 for a, b, c, d in corners)
+    return drawn
+
+
+def redraw_problems(png, source, reshape):
+    """Why png is not, pixel for pixel, what reshape draws from source; an empty list when it is."""
+    images = []
+    for path in (source, png):
+        try:
+            with Image.open(path) as image:
+                image.load()
+                images.append(image.copy())
+        except (OSError, SyntaxError, ValueError) as error:
+            return [f"{path.name} is not a readable image ({type(error).__name__})"]
+    size = RENDERS[RENDER]["size"]
+    if images[0].size != (size, size):
+        return [f"{source.name} is not {size}x{size}, so it can't be reshaped"]
+    if (images[1].mode, images[1].size) != ("RGB", (size, size)) or (
+            images[1].tobytes() != reshape_sheet(images[0], reshape).tobytes()):
+        return [f"{png.name} is not what the reshape file draws from {source.name}"]
+    return []
+
+
+def draft_reshaped(stem, seed):
+    """A person's reshaped sheet, drawn from the candidate at seed, among the drafts."""
+    return f"{stem}-reshaped-{seed}.png"
+
+
+def locked_source(stem):
+    """The candidate a reshaped sheet was drawn from, in its lock beside <stem>.png."""
+    return f"{stem}-source.png"
+
+
 def draft_render(stem, seed):
     """A two-stage sheet's text render at seed, among the drafts."""
     return f"{stem}-render-{seed}.png"
@@ -856,9 +1049,11 @@ def child_manifest(child_id, template_version, render_version, profile):
     return person_manifest("child", child_id, template_version, render_version, profile)
 
 
-def person_embedded_problems(kind, png, manifest, seed, profiles):
+def person_embedded_problems(kind, png, manifest, seed, profiles, reshape=None):
     """Why png is not the child's or friend's (kind) sheet its recipe describes at this seed, from their profile
-    (profiles: id -> a profile that passes its check); an empty list when it is."""
+    (profiles: id -> a profile that passes its check) and their reshape, if they have one; an empty list when it is.
+    A reshaped sheet's source is checked just as a plain sheet is, and the sheet must be what the reshape draws from
+    it."""
     problems = allowlist_problems(manifest)
     person_id = manifest.get(kind)
     profile = profiles.get(person_id) if isinstance(person_id, str) else None
@@ -867,12 +1062,25 @@ def person_embedded_problems(kind, png, manifest, seed, profiles):
         return problems + [f"its {kind}, template_version or render_version is not one the tool knows"]
     expected = person_manifest(kind, person_id, manifest["template_version"], manifest["render_version"], profile)
     what = f"this {kind}'s profile"
+    stem = png.stem
+    if reshape is not None:
+        expected["reshape"] = reshape
+        what += " and reshape file"
+        sheet, png = png, png.with_name(locked_source(stem))
+        if reshape["seed"] != seed:
+            problems.append(f"its reshape file is for seed {reshape['seed']}, not {seed}")
+        if not png.is_file():
+            return problems + [f"{png.name} is not on disk, and {sheet.name} is drawn from it"]
+        candidates = manifest.get("candidates") if isinstance(manifest.get("candidates"), dict) else {}
+        if candidates.get(f"{person_id}-candidate-{seed}.png") != sha256(png):
+            problems.append(f"{png.name} is not the candidate its recipe records for seed {seed}")
+        problems += redraw_problems(sheet, png, reshape)
     if "cleanup" not in expected:
         return problems + rebuild_problems(png, manifest, expected, seed, recipe_graph, what)
     # A two-stage sheet: the text render locked beside it must rebuild from the profile at this seed, as a one-stage
     # sheet does, and be the render its recipe records; the sheet must be the cleanup of exactly that render.
     problems += record_problems(manifest, expected, what)
-    render = png.with_name(locked_render(png.stem))
+    render = png.with_name(locked_render(stem))
     if not render.is_file():
         return problems + [f"{render.name} is not on disk, and {png.name} is drawn from it"]
     digest = sha256(render)
@@ -1377,10 +1585,11 @@ def cmd_page(args):
     report_page_set(args, number, drafts, f"lock-page {args.story} {number}")
 
 
-def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check):
+def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, reshape=None):
     """Lock the draft candidate at seed as locked_rel/<stem>.png with its recipe, once check(staged png, recipe)
     finds nothing wrong with the staged copy; a two-stage sheet locks its text render beside it, as
-    <stem>-render.png. command is what renders the drafts, for the messages."""
+    <stem>-render.png. With a reshape, the reshaped draft is the sheet, the candidate is locked beside it as
+    <stem>-source.png, and the recipe records the reshape. command is what renders the drafts, for the messages."""
     drafts, locked = real_folder(drafts_rel), real_folder(locked_rel)
     with art_lock():
         # The draft set is read under the lock, so the recipe and the candidate come from one committed set.
@@ -1393,23 +1602,28 @@ def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check):
         candidate = drafts / f"{stem}-candidate-{seed}.png"
         # (draft, its name in the lock, the recipe key recording the bytes the set wrote). Whether the recipe really
         # is a two-stage sheet's is check's to say: it rebuilds the recipe from its inputs.
-        files = [(candidate, f"{stem}.png", "candidates")] + (
+        # A reshaped draft has no recorded digest: check draws it again and compares every pixel.
+        files = [(candidate, locked_source(stem) if reshape else f"{stem}.png", "candidates")] + (
+            [(drafts / draft_reshaped(stem, seed), f"{stem}.png", None)] if reshape else []) + (
             [(drafts / draft_render(stem, seed), locked_render(stem), "renders")] if "cleanup" in manifest else [])
-        for draft, _, _ in files:
+        for draft, _, record in files:
             if not draft.is_file():
-                sys.exit(f"{drafts_rel}/{draft.name} is missing -- run `{command}` again")
+                sys.exit(f"{drafts_rel}/{draft.name} is missing -- run `{'' if record else 'reshape-'}{command}` again")
         targets = [locked / name for _, name, _ in files] + [locked / f"{stem}.recipe.json"]
         if any(os.path.lexists(t) for t in targets) and not force:
             sys.exit(f"{stem} is already locked (use --force to replace it)")
         if any(t.is_symlink() for t in targets):
             sys.exit(f"{stem}'s lock is a symlink; a lock writes only real files")
-        stale = owned_render(locked, stem) if "cleanup" not in manifest else None
-        manifest.update(chosen_seed=seed, source=f"{drafts_rel}/{candidate.name}")
+        stale = [path for path in owned_extras(locked, stem) if path not in targets]
+        manifest.update(chosen_seed=seed, source=f"{drafts_rel}/{candidate.name}",
+                        **({"reshape": reshape} if reshape else {}))
         locked.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=locked, prefix=".staging-") as tmp:
             # Each draft is read once, into staging, and the staged copy is what gets validated and committed.
             for draft, name, record in files:
                 (Path(tmp) / name).write_bytes(draft.read_bytes())
+                if record is None:
+                    continue
                 recorded = manifest.get(record) if isinstance(manifest.get(record), dict) else {}
                 if recorded.get(draft.name) is None or sha256(Path(tmp) / name) != recorded[draft.name]:
                     sys.exit(f"{draft.name} is not the bytes `{command.split()[0]}` rendered (edited since, or a "
@@ -1421,22 +1635,22 @@ def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check):
             (Path(tmp) / f"{stem}.recipe.json").write_text(json.dumps(manifest, indent=1))
             for path in sorted(Path(tmp).iterdir()):
                 os.replace(path, locked / path.name)
-            if stale:
-                # A one-stage lock replacing a two-stage one: the old text render has no owner now.
-                stale.unlink()
-    print(f"locked {locked_rel}/{stem}.png" + (f" + {locked_render(stem)}" if len(files) > 1 else "")
+            for path in stale:
+                # The earlier lock's text render or source, when this lock has none: it has no owner now.
+                path.unlink()
+    print(f"locked {locked_rel}/{stem}.png" + "".join(f" + {name}" for _, name, _ in files if name != f"{stem}.png")
           + " + .recipe.json")
 
 
-def owned_render(locked, stem):
-    """locked/<stem>-render.png when the lock there now records it among its files, or None."""
+def owned_extras(locked, stem):
+    """The text render and the source beside locked/<stem>.png that the lock there now records among its files."""
     try:
         recipe = json.loads((locked / f"{stem}.recipe.json").read_text())
     except (OSError, ValueError):
-        return None
+        return []
     files = recipe.get("files") if isinstance(recipe, dict) else None
-    render = locked / locked_render(stem)
-    return render if isinstance(files, dict) and render.name in files and render.is_file() else None
+    return [locked / name for name in (locked_render(stem), locked_source(stem))
+            if isinstance(files, dict) and name in files and (locked / name).is_file()]
 
 
 def cmd_lock(args):
@@ -1476,10 +1690,48 @@ def draw_person(server, kind, person_id, profile):
 
 
 def lock_person(args, kind, person_id, profile):
+    reshape = load_reshape(kind, person_id)
+    if reshape and args.seed != reshape["seed"]:
+        sys.exit(f"{person_id}'s reshape file is for seed {reshape['seed']}, not {args.seed}")
     commit_lock(PEOPLE[kind]["drafts"], PEOPLE[kind]["locked"], person_id, args.seed, args.force,
                 f"{kind} {person_id}",
                 lambda staged, manifest: person_embedded_problems(kind, staged, manifest, args.seed,
-                                                                  {person_id: profile}))
+                                                                  {person_id: profile}, reshape), reshape)
+
+
+def reshape_person(kind, person_id):
+    """Draw a child's or a friend's (kind) reshaped sheet into their drafts, from the candidate at their reshape
+    file's seed. ComfyUI is not involved."""
+    reshape = load_reshape(kind, person_id)
+    folder, drafts_rel = PEOPLE[kind]["folder"], PEOPLE[kind]["drafts"]
+    if reshape is None:
+        sys.exit(f"{person_id} has no reshape file, {folder}/{RESHAPES}/{person_id}.json")
+    drafts, seed = real_folder(drafts_rel), reshape["seed"]
+    candidate, recipe = drafts / f"{person_id}-candidate-{seed}.png", drafts / f"{person_id}-recipe.json"
+    with art_lock():
+        for path in (recipe, candidate):
+            if not path.is_file():
+                sys.exit(f"{drafts_rel}/{path.name} is missing -- run `{kind} {person_id}` first")
+        recorded, data = json.loads(recipe.read_text()).get("candidates"), candidate.read_bytes()
+        if not isinstance(recorded, dict) or recorded.get(candidate.name) != hashlib.sha256(data).hexdigest():
+            sys.exit(f"{candidate.name} is not the bytes `{kind}` rendered -- re-run `{kind} {person_id}`")
+        drawn = reshape_sheet(Image.open(io.BytesIO(data)), reshape)
+        out = drafts / draft_reshaped(person_id, seed)
+        with tempfile.TemporaryDirectory(dir=drafts, prefix=".staging-") as tmp:
+            drawn.save(Path(tmp) / out.name)
+            os.replace(Path(tmp) / out.name, out)
+    print(f"wrote {drafts_rel}/{out.name} -- look at it, then `lock-{kind} {person_id} --seed {seed}`")
+
+
+def cmd_reshape_child(args):
+    load_child(args.child)
+    reshape_person("child", args.child)
+
+
+def cmd_reshape_friend(args):
+    load_person("friend", args.friend)
+    load_friends(load_canon())
+    reshape_person("friend", args.friend)
 
 
 def cmd_child(args):
@@ -1538,7 +1790,9 @@ def book_sheets(canon, child_id, profile, friends, references):
         path = folder / f"{ref}.png"
         if not path.is_file():
             _, draw, lock = SHEET_KINDS[kind]
-            whys.append(f"{ref} has no locked sheet -- run `{draw} {ref}`, then `{lock} {ref}`, first")
+            reshaped = kind in PEOPLE and (STORYBOOK / PEOPLE[kind]["folder"] / RESHAPES / f"{ref}.json").is_file()
+            whys.append(f"{ref} has no locked sheet -- run `{draw} {ref}`, then "
+                        + (f"`reshape-{draw} {ref}`, then " if reshaped else "") + f"`{lock} {ref}`, first")
         if not (folder / f"{ref}.recipe.json").is_file():
             whys.append(f"{ref} has no lock recipe")
         if whys:
@@ -1809,26 +2063,29 @@ def sound_files(folder, check):
 
 
 def person_locked_problems(kind, profiles):
-    """[(path, why)] for everything wrong with the children's or the friends' (kind) locks, from their profiles
-    (profiles: id -> a profile that passes its check)."""
+    """[(path, why)] for everything wrong with the children's or the friends' (kind) reshape files and locks, from
+    their profiles (profiles: id -> a profile that passes its check)."""
     drafts = PEOPLE[kind]["drafts"]
+    problems, reshapes = reshape_files(kind)
 
     def person_lock(recipe, manifest, png):
         whys = []
         if manifest.get(kind) != recipe.name.removesuffix(".recipe.json"):
             whys.append(f"it is {manifest.get(kind)!r}'s recipe under another {kind}'s name")
         if png.is_file():
-            whys += person_embedded_problems(kind, png, manifest, manifest.get("chosen_seed"), profiles)
+            whys += person_embedded_problems(kind, png, manifest, manifest.get("chosen_seed"), profiles,
+                                             reshapes.get(png.stem))
             if manifest.get("source") != f"{drafts}/{manifest.get(kind)}-candidate-{manifest.get('chosen_seed')}.png":
                 whys.append("its recorded source is not the draft lock copies for it")
         return whys
 
     def person_files(manifest, png):
-        # Its sheet, and a two-stage sheet's text render, by the template its recipe names.
+        # Its sheet, a two-stage sheet's text render, by the template its recipe names, and a reshaped sheet's source.
         version = manifest.get("template_version")
         two_stage = isinstance(version, str) and "cleanup" in CHILD_TEMPLATES.get(version, {})
-        return {png.name} | ({locked_render(png.stem)} if two_stage else set())
-    return lock_folder_problems(STORYBOOK / PEOPLE[kind]["locked"], kind, person_lock, person_files)
+        return ({png.name} | ({locked_render(png.stem)} if two_stage else set())
+                | ({locked_source(png.stem)} if png.stem in reshapes else set()))
+    return problems + lock_folder_problems(STORYBOOK / PEOPLE[kind]["locked"], kind, person_lock, person_files)
 
 
 def child_and_book_problems(canon):
@@ -1917,6 +2174,8 @@ def main():
     lf.add_argument("friend")
     lf.add_argument("--seed", type=int, required=True)
     lf.add_argument("--force", action="store_true")
+    sub.add_parser("reshape-child", help="draw a child's reshaped sheet from their candidate").add_argument("child")
+    sub.add_parser("reshape-friend", help="draw a friend's reshaped sheet from their candidate").add_argument("friend")
     for command in ("book-page", "lock-book-page"):
         bp = sub.add_parser(command)
         bp.add_argument("story")
@@ -1953,6 +2212,7 @@ def main():
     try:
         {"character": cmd_character, "lock": cmd_lock, "page": cmd_page, "lock-page": cmd_lock_page,
          "child": cmd_child, "lock-child": cmd_lock_child, "friend": cmd_friend, "lock-friend": cmd_lock_friend,
+         "reshape-child": cmd_reshape_child, "reshape-friend": cmd_reshape_friend,
          "probe-book-scene": cmd_probe_book_scene, "book-page": cmd_book_page, "book-ready": cmd_book_ready, "compare-book-page": cmd_compare_book_page,
          "lock-book-page": cmd_lock_book_page, "selftest": cmd_selftest}[args.cmd](args)
     except LOST_COMFY as error:
