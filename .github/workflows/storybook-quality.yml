@@ -32,8 +32,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
-      - name: Install Pillow
-        run: sudo apt-get update && sudo apt-get install --yes python3-pil
+      # Pillow for every command, ReportLab for make-book, and Poppler for the tests that read its books back.
+      - name: Install Pillow, ReportLab and Poppler
+        run: sudo apt-get update && sudo apt-get install --yes python3-pil python3-reportlab poppler-utils
 
       # Every story's page plan must match its snapshot, every child and friend profile and personal story must
       # pass its check, no two characters may share a name, and every character, child, friend, page and book page

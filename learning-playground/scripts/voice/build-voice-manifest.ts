@@ -32,9 +32,9 @@ const outPath = join(
 
 const lines = collectVoiceLines();
 const PACKS: Array<Pick<VoiceManifest, 'pack' | 'voice'>> = [
+  { pack: 'mia', voice: 'orpheus/mia' },
   { pack: 'tara', voice: 'orpheus/tara' },
   { pack: 'emma', voice: 'kokoro/bf_emma' },
-  { pack: 'dad', voice: 'chatterbox/owner-clone' },
 ];
 
 mkdirSync(dirname(outPath), { recursive: true });

@@ -19,7 +19,11 @@ Illustrator, Canva under the restrictions below, or a comparable vector editor
 whose commercial-use and ownership terms are documented. Using an application
 does not make its bundled resources project-owned.
 
-The preferred workflow is:
+Dimensional work can use modeling, material, animation and rendering tools
+under the same ownership and export terms. This covers authoring and leaves
+the choice of runtime to the game's implementation contract.
+
+The preferred illustration workflow is:
 
 1. Draw original vectors from basic shapes and paths.
 2. Reuse only project-owned characters, palettes, and components.
@@ -98,8 +102,10 @@ must not enter production exports.
 
 Every substantial visual asset must have editable source committed under
 `design-source/`. Accepted source formats include `.fig`, `.afdesign`, `.svg`,
-`.ai`, or another documented editable vector format. A flattened PNG alone is
-not sufficient for art likely to need revision.
+`.ai`, or another documented editable vector format. For dimensional art,
+keep the editable scene with the models, materials, textures, rigs and
+animation data needed to reproduce its export. A flattened image alone
+cannot reproduce a rigged character or a change in lighting.
 
 When practical, preserve a standards-based SVG source alongside a proprietary
 source file so maintenance is not permanently tied to one vendor. Keep only the
@@ -182,13 +188,13 @@ large source-history files do not belong in the PR.
 
 ## Export Standard
 
-Prefer SVG for characters, backgrounds, props, interface illustrations, scene
-components, and icons. Use raster formats only when they provide a documented
-quality, complexity, or performance benefit.
+Prefer SVG for vector illustrations and icons. Optimized local renders,
+sprite sheets or game-ready models and animations can carry detail and
+motion where they improve quality, complexity or measured performance.
 
 Every export must:
 
-- have a meaningful filename and correct `viewBox` or dimensions;
+- have a meaningful filename and correct `viewBox`, dimensions or scene scale;
 - render locally without the authoring application;
 - contain no remote references, base64 blobs, proprietary font dependency, or
   unnecessary editor metadata;

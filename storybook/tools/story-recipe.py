@@ -24,12 +24,19 @@ stack.
       design-source/friends/drafts/, the same way.
   python3 storybook/tools/story-recipe.py lock-friend maya --seed 72 [--force]
       Lock the pick as design-source/friends/locked/maya.png, with its text render and its recipe.
+  python3 storybook/tools/story-recipe.py reshape-child kennedi     (or reshape-friend maya)
+      Draw a person's reshaped sheet, <id>-reshaped-<seed>.png, from their candidate and the numbers in
+      children/reshapes/<id>.json (or friends/reshapes/). No ComfyUI needed. While that file exists,
+      lock-child and lock-friend lock the reshaped sheet, with the candidate it came from (<id>-source.png).
   python3 storybook/tools/story-recipe.py book-page meeting-pippa kennedi 2
       Render four seeds of page 2 of a personal story, drawn for that child: the child's name and pronouns filled
       in, and the child's, the friends' and the animals' locked sheets as references, into
       design-source/books/<story>/<child>/drafts/.
   python3 storybook/tools/story-recipe.py lock-book-page meeting-pippa kennedi 2 --seed 83 [--force]
       Lock the pick as design-source/books/<story>/<child>/locked/page-02.png, with its recipe.
+  python3 storybook/tools/story-recipe.py make-book meeting-pippa kennedi --cover 2 --output <new file>.pdf
+      Put the story's locked pages together as one PDF: the title over page 2's picture, then each page's picture
+      with its paragraph under it. Needs ReportLab. No ComfyUI needed.
   python3 storybook/tools/story-recipe.py selftest
       Check every story's page plan, every child and friend profile and personal story, that no two characters
       share a name, and that every lock rebuilds from its recipe, the current canon, story, profiles and locked
@@ -51,6 +58,7 @@ on one machine: the tool takes one lock on the storybook folder while it commits
 concurrent or adversarial use beyond that is out of scope.
 """
 import argparse
+import bisect
 import contextlib
 import fcntl
 import hashlib
@@ -66,6 +74,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from math import isqrt
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -172,6 +181,12 @@ PRONOUNS = {"boy": {"subject": "he", "object": "him", "possessive": "his", "refl
 # What a personal story's text, title, places and scenes may fill in; a page's cast names the child as CHILD.
 SLOTS = {"name", *PRONOUNS["boy"], *(slot.capitalize() for slot in PRONOUNS["boy"])}
 CHILD = "{child}"
+# What a personal story's scene may use instead of names: the page's cast, in order. The picture model mixes two girls
+# up when a scene calls them by name, and does so less when it points at their pictures (storybook-picture-scenes
+# contract). A scene uses these for its whole cast or not at all.
+PICTURES = ("picture1", "picture2", "picture3")
+PICTURE_PHRASE = "{drawn_as} from picture {picture}"
+PICTURE_OPENING = re.compile(r"\{\s*picture", re.I)    # a picture slot, however it goes on
 # Every free-text field of a personal story, and whether it may fill in the child. The plan check reads every one of
 # them through slots(), and a book page fills its page fields from this table, so no field reaches a prompt or a page
 # without being read: a field that may not fill in the child (the season is the story's) must have no slot at all.
@@ -181,6 +196,14 @@ PAGE_TEXT = {"place": True, "scene": True}
 # contract): its pages are bounded, and what a page says is read against who is cast in it.
 PERSONAL_PAGES = range(4, 13)
 EDITION_KEYS = {"story", "content_sha256"}
+# A made book's page, in points: the square picture as wide as the page, and a band for the words under it (over it on
+# the cover). The words are one size for the whole book, the largest that fits.
+BOOK_WIDTH, BOOK_HEIGHT = 432, 612                      # 6 by 8.5 inches
+BOOK_SIDE, BOOK_EDGE = 34, 18                           # the least space beside the words, and above and below them
+BOOK_PAPER, BOOK_INK = (0.992, 0.965, 0.906), (0.24, 0.17, 0.13)
+TITLE_TYPE = {"font": "Baloo2-Bold", "sizes": range(44, 12, -1), "leading": 1.1}
+WORDS_TYPE = {"font": "Nunito-SemiBold", "sizes": range(18, 12, -1), "leading": 1.4}
+FONTS = Path(__file__).resolve().parents[1] / "fonts"    # the tool's own, whichever storybook it works on
 # One book, one style: the v2 sheet style. Like every template, a version is never edited.
 CHILD_TEMPLATES = {"v1": {
     "style": SHEET_TEMPLATES["v2"]["style"],
@@ -204,6 +227,13 @@ CHILD_TEMPLATE = "v2"
 FRIENDS = "friends"
 FRIEND_DRAFTS, FRIEND_LOCKED = "design-source/friends/drafts", "design-source/friends/locked"
 FRIEND_KEYS, ROLES = CHILD_KEYS | {"personality", "role"}, ("friend", "met")
+
+# A reshape file changes a person's proportions, which no wording of the prompt did: <folder>/reshapes/<id>.json holds
+# the numbers that stretch their picked candidate, in its pixels. The file's existence is what makes their sheet a
+# reshaped one.
+RESHAPES = "reshapes"
+RESHAPE_KEYS, BAND_KEYS = {"seed", "centre", "blend", "bands", "round", "clear"}, {"to", "tall", "wide"}
+RESHAPE_SCALES, RESHAPE_BLENDS = range(500, 5001), range(1, 101)      # thousandths; rows either side of a band's edge
 
 
 class BadReply(Exception):
@@ -445,12 +475,13 @@ def story_problems(story, canon, personal=False, friends=None):
     """Why a story's snapshot and page plan can't be drawn from; an empty list when they can. A personal story
     (personal=True) is checked the same way, and also: every free-text field in STORY_TEXT and PAGE_TEXT is read
     through slots(), and only those the table allows may fill in the child; its cast may name the child as {child}
-    and a friend (friends: id -> profile, the roster) by their name; a page whose place or scene fills in a slot --
-    each one is the child -- must cast {child}, so the child is never drawn without their sheet; at least one page
-    must; and a book mixes children and animals: at least one page casts a friend, and at least one a canon
-    character. A personal story also has PERSONAL_PAGES pages; a page's place or scene names nobody the page doesn't
-    cast, its scene names everybody it does (the child by a slot), and neither says "moon" (the picture model draws
-    one); its text has no [cue]; and an edition_of record is true (edition_problems)."""
+    and a friend (friends: id -> profile, the roster) by their name; a page whose place or scene fills in the child
+    must cast {child}, so the child is never drawn without their sheet; at least one page must; and a book mixes
+    children and animals: at least one page casts a friend, and at least one a canon character. A personal story also
+    has PERSONAL_PAGES pages; a page's place or scene names nobody the page doesn't cast, its scene names everybody it
+    does (the child by a slot, or the whole cast by their PICTURES slots, which no other field and no daily story may
+    use), and neither says "moon" (the picture model draws one); its text has no [cue]; and an edition_of record is
+    true (edition_problems)."""
     source = story.get("source") if isinstance(story.get("source"), dict) else {}
     text = story.get("text")
     if not isinstance(text, str) or hashlib.sha256(text.encode()).hexdigest() != source.get("content_sha256"):
@@ -482,11 +513,18 @@ def story_problems(story, canon, personal=False, friends=None):
             if not isinstance(page[key], str) or not page[key].strip():
                 problems.append(f"page {number} has no {key}")
             elif personal:
-                used, whys = read_field(page[key], f"page {number}'s {key}", slotted)
+                used, whys = read_field(page[key], f"page {number}'s {key}", slotted, pictured=key == "scene")
                 problems += whys
+                used -= set(PICTURES)
                 if used and not (isinstance(cast, list) and CHILD in cast):
                     problems.append(f"page {number}'s {key} fills in {', '.join(sorted(used))} but its cast has no "
                                     f"{CHILD}, so the child would be drawn without their sheet")
+    if not personal:
+        fields = [(f"its {key}", story.get(key)) for key in STORY_TEXT]
+        fields += [(f"page {number}'s {key}", page.get(key)) for number, page in enumerate(pages, 1)
+                   if isinstance(page, dict) for key in PAGE_TEXT]
+        problems += [f"{where} points at a picture, and only a personal story's scene may" for where, value in fields
+                     if isinstance(value, str) and PICTURE_OPENING.search(value)]
     if personal:
         if not isinstance(story.get("title"), str) or not story["title"].strip():
             problems.append("it has no title")
@@ -516,7 +554,8 @@ def story_problems(story, canon, personal=False, friends=None):
 def page_cast_problems(number, page, characters):
     """Why a personal story's page says more or less than it casts (characters: every name a cast may hold but the
     child): its place or scene names someone the cast lacks, who would be drawn without their sheet; its scene
-    leaves out someone the cast has, who is drawn anyway; or it says "moon". Nothing for a page the plan check has
+    leaves out someone the cast has, who is drawn anyway; or it says "moon". A scene that points at the pictures
+    names its cast by their slots, every one of them, and in no other way. Nothing for a page the plan check has
     already refused as malformed."""
     if not (isinstance(page, dict) and set(page) == PAGE_KEYS and isinstance(page["cast"], list)
             and all(isinstance(member, str) for member in page["cast"])
@@ -527,8 +566,23 @@ def page_cast_problems(number, page, characters):
     if uninvited:
         problems.append(f"page {number}'s place or scene names {', '.join(sorted(uninvited))}, who is not in its "
                         f"cast, so they would be drawn without their sheet")
-    for member in cast:
-        if member == CHILD and not slots(page["scene"], "")[0]:
+    used = slots(page["scene"], "", SLOTS | set(PICTURES))[0]
+    pictured, child_slots = used & set(PICTURES), used & SLOTS
+    if pictured:
+        wanted = dict(zip(PICTURES, cast))
+        problems += [f"page {number}'s scene uses {{{slot}}} but its cast has {len(cast)}"
+                     for slot in sorted(pictured - set(wanted))]
+        problems += [f"page {number}'s cast has {member} but its scene never uses {{{slot}}}, and the picture would "
+                     f"draw them anyway" for slot, member in wanted.items() if slot not in pictured]
+        if child_slots:
+            problems.append(f"page {number}'s scene points at the pictures and also fills in "
+                            f"{', '.join(sorted(child_slots))}; it uses pictures or names, never both")
+        named = names_in(page["scene"], characters) & set(cast)
+        if named:
+            problems.append(f"page {number}'s scene points at the pictures and also names {', '.join(sorted(named))}; "
+                            f"it uses pictures or names, never both")
+    for member in cast if not pictured else []:
+        if member == CHILD and not child_slots:
             problems.append(f"page {number}'s cast has {CHILD} but its scene fills in no slot for the child")
         elif member != CHILD and not names_in(page["scene"], [member]):
             problems.append(f"page {number}'s cast has {member} but its scene never names them, and the picture "
@@ -538,38 +592,41 @@ def page_cast_problems(number, page, characters):
     return problems
 
 
-def slots(text, where):
+def slots(text, where, allowed=SLOTS):
     """({the slots text fills in}, [why its braces aren't all plain slots]). The one place the tool reads a personal
-    story's braces: every brace must open or close a slot -- no other name, no attribute or index, no conversion or
-    format spec, no stray brace, and no escaped brace ({{ or }}), which fill() would turn into a "{name}" that reaches
-    the page unfilled."""
+    story's braces: every brace must open or close a slot that is allowed -- no other name, no attribute or index, no
+    conversion or format spec, no stray brace, and no escaped brace ({{ or }}), which fill() would turn into a "{name}"
+    that reaches the page unfilled."""
     try:
         parts = list(string.Formatter().parse(text))
     except ValueError as error:
         return set(), [f"{where} has a stray brace ({error})"]
     problems = [f"{where} uses {{{field}{'!' + conversion if conversion else ''}{':' + spec if spec else ''}}}, "
-                f"which is not one of the slots {', '.join(sorted(SLOTS))}"
+                f"which is not one of the slots {', '.join(sorted(allowed))}"
                 for _, field, spec, conversion in parts
-                if field is not None and (field not in SLOTS or spec or conversion)]
+                if field is not None and (field not in allowed or spec or conversion)]
     if any("{" in literal or "}" in literal for literal, *_ in parts):
         problems.append(f"{where} has an escaped brace ({{{{ or }}}}), which would reach the page unfilled")
-    return {field for _, field, *_ in parts if field in SLOTS}, problems
+    return {field for _, field, *_ in parts if field in allowed}, problems
 
 
-def read_field(text, where, slotted):
+def read_field(text, where, slotted, pictured=False):
     """({the slots a personal story's free-text field fills in}, [why it can't be used]): its braces aren't all plain
-    slots, or it fills in the child where it may not (slotted False)."""
-    used, problems = slots(text, where)
+    slots, or it fills in the child where it may not (slotted False). Only a pictured field may point at the
+    pictures."""
+    used, problems = slots(text, where, SLOTS | set(PICTURES) if pictured else SLOTS)
     if used and not slotted:
         problems.append(f"{where} fills in {', '.join(sorted(used))}, but it is the story's and never the child's")
     return used, problems
 
 
-def fill(text, profile):
-    """text with the child's name and pronouns in its slots. Only for a text that passed slots(), and a profile that
-    passed child_problems."""
+def fill(text, profile, cast=()):
+    """text with the child's name and pronouns in its slots, and each of cast ([(name, drawn as)], in picture order)
+    in its picture slot. Only for a text that passed slots(), and a profile that passed child_problems."""
     words = PRONOUNS[profile["child"]]
-    return text.format_map({"name": profile["name"], **words,
+    pictures = {slot: PICTURE_PHRASE.format(drawn_as=drawn_as, picture=picture)
+                for picture, (slot, (_, drawn_as)) in enumerate(zip(PICTURES, cast), 1)}
+    return text.format_map({"name": profile["name"], **words, **pictures,
                             **{slot.capitalize(): word.capitalize() for slot, word in words.items()}})
 
 
@@ -834,6 +891,213 @@ def person_manifest(kind, person_id, template_version, render_version, profile):
     return manifest
 
 
+def reshape_problems(reshape):
+    """Why a reshape file can't be drawn from; an empty list when it can. Whole numbers only: true and 1.0 are not."""
+    if not isinstance(reshape, dict) or set(reshape) != RESHAPE_KEYS:
+        return [f"it is not exactly {sorted(RESHAPE_KEYS)}"]
+    size, whole, problems = RENDERS[RENDER]["size"], lambda value: type(value) is int, []
+    if not whole(reshape["seed"]) or reshape["seed"] not in SEEDS:
+        problems.append(f"its seed {reshape['seed']!r} is not one of the rendered seeds {list(SEEDS)}")
+    if not whole(reshape["centre"]) or not 0 <= reshape["centre"] < size:
+        problems.append(f"its centre {reshape['centre']!r} is not a column of the picture, 0 to {size - 1}")
+    if not whole(reshape["blend"]) or reshape["blend"] not in RESHAPE_BLENDS:
+        problems.append(f"its blend {reshape['blend']!r} is not a whole number from {RESHAPE_BLENDS[0]} to "
+                        f"{RESHAPE_BLENDS[-1]}")
+    bands = reshape["bands"]
+    if not isinstance(bands, list) or not all(
+            isinstance(band, dict) and set(band) == BAND_KEYS and all(map(whole, band.values())) for band in bands):
+        problems.append(f"its bands are not a list of {sorted(BAND_KEYS)}, all whole numbers")
+    else:
+        ends = [0] + [band["to"] for band in bands]
+        if any(end <= start for start, end in zip(ends, ends[1:])) or ends[-1] != size:
+            problems.append(f"its bands do not run down the picture in order and end at row {size}")
+        if any(band[key] not in RESHAPE_SCALES for band in bands for key in ("tall", "wide")):
+            problems.append(f"its bands' scales are not all from {RESHAPE_SCALES[0]} to {RESHAPE_SCALES[-1]} thousandths")
+
+    def fours(key):
+        return isinstance(reshape[key], list) and all(
+            isinstance(four, list) and len(four) == 4 and all(map(whole, four)) for four in reshape[key])
+    if not fours("round") or not all(
+            radius >= 1 and all(radius + ease <= at < size - radius - ease for at in (x, y))
+            for x, y, radius, ease in reshape["round"]):
+        problems.append("its round is not a list of [x, y, radius, ease] circles that stay, with their ease, inside "
+                        "the picture")
+    if not fours("clear") or not all(1 <= x0 < x1 < size and 0 <= y0 < y1 <= size
+                                     for x0, y0, x1, y1 in reshape["clear"]):
+        problems.append("its clear is not a list of [x0, y0, x1, y1] boxes with a pixel to spare on each side")
+    if not problems and not all(circle_held(reshape, circle, size) for circle in reshape["round"]):
+        problems.append("its round has a circle whose ease is too narrow to hold it once the bands stretch it, so it "
+                        "would come out oval")
+    return problems
+
+
+def reshape_files(kind):
+    """([(path, why)], {id: reshape}) for every child's or friend's (kind) reshape file: each must pass its check and
+    belong to someone with a profile."""
+    folder = STORYBOOK / PEOPLE[kind]["folder"]
+    problems, reshapes = sound_files(folder / RESHAPES, reshape_problems)
+    for person_id in sorted(reshapes):
+        if not (folder / f"{person_id}.json").is_file():
+            problems.append((folder / RESHAPES / f"{person_id}.json", f"there is no {kind} {person_id!r} to reshape"))
+            del reshapes[person_id]
+    return problems, reshapes
+
+
+def load_reshape(kind, person_id):
+    """This person's reshape, None when they have no reshape file, or exit when it can't be drawn from."""
+    problems, reshapes = reshape_files(kind)
+    whys = [why for path, why in problems if path.stem == person_id]
+    if whys:
+        sys.exit(f"{PEOPLE[kind]['folder']}/{RESHAPES}/{person_id}.json can't be drawn from: " + "; ".join(whys))
+    return reshapes.get(person_id)
+
+
+def eased_scales(bands, key, blend):
+    """The bands' scale (key) for each row of the picture, averaged over blend rows either side, so one band eases into
+    the next."""
+    rows, top = [], 0
+    for band in bands:
+        rows += [band[key]] * (band["to"] - top)
+        top = band["to"]
+    padded, window = [rows[0]] * blend + rows + [rows[-1]] * blend, 2 * blend + 1
+    total, eased = sum(padded[:window]), []
+    for row in range(len(rows)):
+        eased.append(total // window)
+        if row + window < len(padded):
+            total += padded[row + window] - padded[row]
+    return eased
+
+
+def row_tops(tall):
+    """Where each source row starts, and where the last one ends, in thousandths of a stretched row."""
+    tops = [0]
+    for scale in tall:
+        tops.append(tops[-1] + scale)
+    return tops
+
+
+def circle_held(reshape, circle, size):
+    """Whether every pixel of circle, where the bands would put it, lies within the reach reshape_sheet corrects around
+    it (outer there). One outside keeps the bands' stretch, and the circle comes out oval."""
+    cx, cy, radius, ease = circle
+    tall, wide = (eased_scales(reshape["bands"], key, reshape["blend"]) for key in ("tall", "wide"))
+    tops = row_tops(tall)
+    outer = (radius + ease) * 1000 * size // tops[-1]
+    across = lambda x, row: (2 * x + 1 - 2 * reshape["centre"]) * wide[row]        # from the centre, in half-thousandths
+    middle = lambda row: 2 * tops[row] + tall[row]
+    for row in range(cy - radius, cy + radius + 1):
+        half = isqrt(radius ** 2 - (row - cy) ** 2)
+        for x in (cx - half, cx + half):
+            away = (across(x, row) - across(cx, cy)) ** 2 + (middle(row) - middle(cy)) ** 2
+            if away * size ** 2 > (2 * outer * tops[-1]) ** 2:
+                return False
+    return True
+
+
+def clear_marks(image, boxes):
+    """image with each box filled, row by row, from the pixel on its left to the pixel on its right."""
+    image = image.copy()
+    pixels = image.load()
+    for x0, y0, x1, y1 in boxes:
+        steps = x1 - x0 + 1
+        for y in range(y0, y1):
+            left, right = pixels[x0 - 1, y], pixels[x1, y]
+            for step in range(1, steps):
+                pixels[x0 + step - 1, y] = tuple((a * (steps - step) + b * step + steps // 2) // steps
+                                                 for a, b in zip(left, right))
+    return image
+
+
+def reshape_sheet(image, reshape):
+    """image, a square sheet, with its proportions changed by reshape: its marks cleared, each band of rows scaled, its
+    round circles kept in shape, and the whole fitted back to the same square. Every step is whole-number arithmetic on
+    decoded pixels -- positions are in 1/unit of a pixel, scales in thousandths -- so the same picture and numbers give
+    the same pixels on any machine, and a lock is checked by drawing it again."""
+    size, unit, centre = image.width, 1 << 12, reshape["centre"]
+    source = clear_marks(image.convert("RGB"), reshape["clear"])
+    tall, wide = (eased_scales(reshape["bands"], key, reshape["blend"]) for key in ("tall", "wide"))
+    tops = row_tops(tall)
+    total = tops[-1]
+    inside = lambda at: max(0, min(at, (size - 1) * unit - 1))      # a pixel and its next one are both in the picture
+
+    def source_row(y):
+        """The source row under output row y's middle, and that middle's height in the source."""
+        at = (2 * y + 1) * total // (2 * size)
+        row = bisect.bisect_right(tops, at) - 1
+        return row, row * unit + (at - tops[row]) * unit // tall[row]
+
+    def source_across(x, scale):
+        return centre * unit + (2 * x + 1 - size) * total * unit // (2 * size * scale)
+
+    data, stride, out = source.tobytes(), size * 3, bytearray()
+    for y in range(size):
+        row, down = source_row(y)
+        above, part = divmod(inside(down - unit // 2), unit)
+        line = [a * (unit - part) + b * part for a, b in zip(data[above * stride:(above + 1) * stride],
+                                                             data[(above + 1) * stride:(above + 2) * stride])]
+        for x in range(size):
+            left, part = divmod(inside(source_across(x, wide[row]) - unit // 2), unit)
+            left, rest = left * 3, unit - part
+            out += bytes(((line[left] * rest + line[left + 3] * part + (1 << 23)) >> 24,
+                          (line[left + 1] * rest + line[left + 4] * part + (1 << 23)) >> 24,
+                          (line[left + 2] * rest + line[left + 5] * part + (1 << 23)) >> 24))
+    drawn = Image.frombytes("RGB", (size, size), bytes(out))
+    pixels, to = source.load(), drawn.load()
+    for cx, cy, radius, ease in reshape["round"]:
+        # Inside the circle, a pixel is read at the sheet's own even scale around the circle's middle; across the ease
+        # it goes back, step by step, to where the bands read it.
+        mid_x = size * unit // 2 + (2 * cx + 1 - 2 * centre) * (wide[cy] * unit * size // total) // 2
+        mid_y = (tops[cy] * 2 + tall[cy]) * size * unit // (2 * total)
+        inner, outer = (reach * 1000 * size // total for reach in (radius, radius + ease))
+        for y in range(max(0, mid_y // unit - outer - 1), min(size, mid_y // unit + outer + 2)):
+            row, down = source_row(y)
+            for x in range(max(0, mid_x // unit - outer - 1), min(size, mid_x // unit + outer + 2)):
+                dx, dy = (2 * x + 1) * unit // 2 - mid_x, (2 * y + 1) * unit // 2 - mid_y
+                away = isqrt(dx * dx + dy * dy)
+                if away >= outer * unit:
+                    continue
+                even = unit if away <= inner * unit else (outer * unit - away) // (outer - inner)
+                even_x = (2 * cx + 1) * unit // 2 + dx * total // (1000 * size)
+                even_y = (2 * cy + 1) * unit // 2 + dy * total // (1000 * size)
+                left, px = divmod(inside((even_x * even + source_across(x, wide[row]) * (unit - even)) // unit
+                                         - unit // 2), unit)
+                above, py = divmod(inside((even_y * even + down * (unit - even)) // unit - unit // 2), unit)
+                corners = zip(pixels[left, above], pixels[left + 1, above], pixels[left, above + 1],
+                              pixels[left + 1, above + 1])
+                to[x, y] = tuple(((a * (unit - px) + b * px) * (unit - py) + (c * (unit - px) + d * px) * py
+                                  + (1 << 23)) >> 24 for a, b, c, d in corners)
+    return drawn
+
+
+def redraw_problems(png, source, reshape):
+    """Why png is not, pixel for pixel, what reshape draws from source; an empty list when it is."""
+    images = []
+    for path in (source, png):
+        try:
+            with Image.open(path) as image:
+                image.load()
+                images.append(image.copy())
+        except (OSError, SyntaxError, ValueError) as error:
+            return [f"{path.name} is not a readable image ({type(error).__name__})"]
+    size = RENDERS[RENDER]["size"]
+    if images[0].size != (size, size):
+        return [f"{source.name} is not {size}x{size}, so it can't be reshaped"]
+    if (images[1].mode, images[1].size) != ("RGB", (size, size)) or (
+            images[1].tobytes() != reshape_sheet(images[0], reshape).tobytes()):
+        return [f"{png.name} is not what the reshape file draws from {source.name}"]
+    return []
+
+
+def draft_reshaped(stem, seed):
+    """A person's reshaped sheet, drawn from the candidate at seed, among the drafts."""
+    return f"{stem}-reshaped-{seed}.png"
+
+
+def locked_source(stem):
+    """The candidate a reshaped sheet was drawn from, in its lock beside <stem>.png."""
+    return f"{stem}-source.png"
+
+
 def draft_render(stem, seed):
     """A two-stage sheet's text render at seed, among the drafts."""
     return f"{stem}-render-{seed}.png"
@@ -856,9 +1120,11 @@ def child_manifest(child_id, template_version, render_version, profile):
     return person_manifest("child", child_id, template_version, render_version, profile)
 
 
-def person_embedded_problems(kind, png, manifest, seed, profiles):
+def person_embedded_problems(kind, png, manifest, seed, profiles, reshape=None):
     """Why png is not the child's or friend's (kind) sheet its recipe describes at this seed, from their profile
-    (profiles: id -> a profile that passes its check); an empty list when it is."""
+    (profiles: id -> a profile that passes its check) and their reshape, if they have one; an empty list when it is.
+    A reshaped sheet's source is checked just as a plain sheet is, and the sheet must be what the reshape draws from
+    it."""
     problems = allowlist_problems(manifest)
     person_id = manifest.get(kind)
     profile = profiles.get(person_id) if isinstance(person_id, str) else None
@@ -867,12 +1133,25 @@ def person_embedded_problems(kind, png, manifest, seed, profiles):
         return problems + [f"its {kind}, template_version or render_version is not one the tool knows"]
     expected = person_manifest(kind, person_id, manifest["template_version"], manifest["render_version"], profile)
     what = f"this {kind}'s profile"
+    stem = png.stem
+    if reshape is not None:
+        expected["reshape"] = reshape
+        what += " and reshape file"
+        sheet, png = png, png.with_name(locked_source(stem))
+        if reshape["seed"] != seed:
+            problems.append(f"its reshape file is for seed {reshape['seed']}, not {seed}")
+        if not png.is_file():
+            return problems + [f"{png.name} is not on disk, and {sheet.name} is drawn from it"]
+        candidates = manifest.get("candidates") if isinstance(manifest.get("candidates"), dict) else {}
+        if candidates.get(f"{person_id}-candidate-{seed}.png") != sha256(png):
+            problems.append(f"{png.name} is not the candidate its recipe records for seed {seed}")
+        problems += redraw_problems(sheet, png, reshape)
     if "cleanup" not in expected:
         return problems + rebuild_problems(png, manifest, expected, seed, recipe_graph, what)
     # A two-stage sheet: the text render locked beside it must rebuild from the profile at this seed, as a one-stage
     # sheet does, and be the render its recipe records; the sheet must be the cleanup of exactly that render.
     problems += record_problems(manifest, expected, what)
-    render = png.with_name(locked_render(png.stem))
+    render = png.with_name(locked_render(stem))
     if not render.is_file():
         return problems + [f"{render.name} is not on disk, and {png.name} is drawn from it"]
     digest = sha256(render)
@@ -932,13 +1211,13 @@ def book_page_manifest(name, child_id, number, template_version, render_version,
     there.
     """
     page = story["pages"][number - 1]
-    filled = {**page, **{key: fill(page[key], profile) for key, slotted in PAGE_TEXT.items() if slotted}}
     references = book_references(page, child_id, friends)
     # A friend, like the child, is "the girl" or "the boy" in their picture.
     cast = [(profile["name"], profile["child"]) if kind == "child"
             else (friends[ref]["name"], friends[ref]["child"]) if kind == "friend"
             else (member, character(canon, member)["appearance"]["species"])
             for (kind, ref), member in zip(references, page["cast"])]
+    filled = {**page, **{key: fill(page[key], profile, cast) for key, slotted in PAGE_TEXT.items() if slotted}}
     template = PAGE_TEMPLATES[template_version]
     manifest = {"kind": "book-page", "story": name, "child": child_id, "page": number,
                 "story_sha256": story["source"]["content_sha256"], "season": story["season"], "entry": page,
@@ -956,11 +1235,13 @@ def book_page_manifest(name, child_id, number, template_version, render_version,
 
 
 # Immutable experimental scene form; normal templates/locks never select it implicitly.
-SCENE_BINDINGS = {"v1": "the {prefix}{drawn_as} from picture {picture}"}
+SCENE_BINDINGS = {"v1": "the {prefix}" + PICTURE_PHRASE}
 
 
 def actor_scene_manifest(base, parts):
     """Bind explicitly authored actor fragments, without guessing names or pronoun antecedents."""
+    if slots(base["entry"]["scene"], "", PICTURES)[0]:
+        raise ValueError("this page's scene already points at the pictures, so book-page draws it")
     scene = fill(base["entry"]["scene"], base["profile"])
     cast = base["cast"]
     if not isinstance(parts, list) or not 1 <= len(parts) <= 2 * len(scene) + 1:
@@ -1377,10 +1658,11 @@ def cmd_page(args):
     report_page_set(args, number, drafts, f"lock-page {args.story} {number}")
 
 
-def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check):
+def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, reshape=None):
     """Lock the draft candidate at seed as locked_rel/<stem>.png with its recipe, once check(staged png, recipe)
     finds nothing wrong with the staged copy; a two-stage sheet locks its text render beside it, as
-    <stem>-render.png. command is what renders the drafts, for the messages."""
+    <stem>-render.png. With a reshape, the reshaped draft is the sheet, the candidate is locked beside it as
+    <stem>-source.png, and the recipe records the reshape. command is what renders the drafts, for the messages."""
     drafts, locked = real_folder(drafts_rel), real_folder(locked_rel)
     with art_lock():
         # The draft set is read under the lock, so the recipe and the candidate come from one committed set.
@@ -1393,23 +1675,28 @@ def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check):
         candidate = drafts / f"{stem}-candidate-{seed}.png"
         # (draft, its name in the lock, the recipe key recording the bytes the set wrote). Whether the recipe really
         # is a two-stage sheet's is check's to say: it rebuilds the recipe from its inputs.
-        files = [(candidate, f"{stem}.png", "candidates")] + (
+        # A reshaped draft has no recorded digest: check draws it again and compares every pixel.
+        files = [(candidate, locked_source(stem) if reshape else f"{stem}.png", "candidates")] + (
+            [(drafts / draft_reshaped(stem, seed), f"{stem}.png", None)] if reshape else []) + (
             [(drafts / draft_render(stem, seed), locked_render(stem), "renders")] if "cleanup" in manifest else [])
-        for draft, _, _ in files:
+        for draft, _, record in files:
             if not draft.is_file():
-                sys.exit(f"{drafts_rel}/{draft.name} is missing -- run `{command}` again")
+                sys.exit(f"{drafts_rel}/{draft.name} is missing -- run `{'' if record else 'reshape-'}{command}` again")
         targets = [locked / name for _, name, _ in files] + [locked / f"{stem}.recipe.json"]
         if any(os.path.lexists(t) for t in targets) and not force:
             sys.exit(f"{stem} is already locked (use --force to replace it)")
         if any(t.is_symlink() for t in targets):
             sys.exit(f"{stem}'s lock is a symlink; a lock writes only real files")
-        stale = owned_render(locked, stem) if "cleanup" not in manifest else None
-        manifest.update(chosen_seed=seed, source=f"{drafts_rel}/{candidate.name}")
+        stale = [path for path in owned_extras(locked, stem) if path not in targets]
+        manifest.update(chosen_seed=seed, source=f"{drafts_rel}/{candidate.name}",
+                        **({"reshape": reshape} if reshape else {}))
         locked.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=locked, prefix=".staging-") as tmp:
             # Each draft is read once, into staging, and the staged copy is what gets validated and committed.
             for draft, name, record in files:
                 (Path(tmp) / name).write_bytes(draft.read_bytes())
+                if record is None:
+                    continue
                 recorded = manifest.get(record) if isinstance(manifest.get(record), dict) else {}
                 if recorded.get(draft.name) is None or sha256(Path(tmp) / name) != recorded[draft.name]:
                     sys.exit(f"{draft.name} is not the bytes `{command.split()[0]}` rendered (edited since, or a "
@@ -1421,22 +1708,22 @@ def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check):
             (Path(tmp) / f"{stem}.recipe.json").write_text(json.dumps(manifest, indent=1))
             for path in sorted(Path(tmp).iterdir()):
                 os.replace(path, locked / path.name)
-            if stale:
-                # A one-stage lock replacing a two-stage one: the old text render has no owner now.
-                stale.unlink()
-    print(f"locked {locked_rel}/{stem}.png" + (f" + {locked_render(stem)}" if len(files) > 1 else "")
+            for path in stale:
+                # The earlier lock's text render or source, when this lock has none: it has no owner now.
+                path.unlink()
+    print(f"locked {locked_rel}/{stem}.png" + "".join(f" + {name}" for _, name, _ in files if name != f"{stem}.png")
           + " + .recipe.json")
 
 
-def owned_render(locked, stem):
-    """locked/<stem>-render.png when the lock there now records it among its files, or None."""
+def owned_extras(locked, stem):
+    """The text render and the source beside locked/<stem>.png that the lock there now records among its files."""
     try:
         recipe = json.loads((locked / f"{stem}.recipe.json").read_text())
     except (OSError, ValueError):
-        return None
+        return []
     files = recipe.get("files") if isinstance(recipe, dict) else None
-    render = locked / locked_render(stem)
-    return render if isinstance(files, dict) and render.name in files and render.is_file() else None
+    return [locked / name for name in (locked_render(stem), locked_source(stem))
+            if isinstance(files, dict) and name in files and (locked / name).is_file()]
 
 
 def cmd_lock(args):
@@ -1476,10 +1763,48 @@ def draw_person(server, kind, person_id, profile):
 
 
 def lock_person(args, kind, person_id, profile):
+    reshape = load_reshape(kind, person_id)
+    if reshape and args.seed != reshape["seed"]:
+        sys.exit(f"{person_id}'s reshape file is for seed {reshape['seed']}, not {args.seed}")
     commit_lock(PEOPLE[kind]["drafts"], PEOPLE[kind]["locked"], person_id, args.seed, args.force,
                 f"{kind} {person_id}",
                 lambda staged, manifest: person_embedded_problems(kind, staged, manifest, args.seed,
-                                                                  {person_id: profile}))
+                                                                  {person_id: profile}, reshape), reshape)
+
+
+def reshape_person(kind, person_id):
+    """Draw a child's or a friend's (kind) reshaped sheet into their drafts, from the candidate at their reshape
+    file's seed. ComfyUI is not involved."""
+    reshape = load_reshape(kind, person_id)
+    folder, drafts_rel = PEOPLE[kind]["folder"], PEOPLE[kind]["drafts"]
+    if reshape is None:
+        sys.exit(f"{person_id} has no reshape file, {folder}/{RESHAPES}/{person_id}.json")
+    drafts, seed = real_folder(drafts_rel), reshape["seed"]
+    candidate, recipe = drafts / f"{person_id}-candidate-{seed}.png", drafts / f"{person_id}-recipe.json"
+    with art_lock():
+        for path in (recipe, candidate):
+            if not path.is_file():
+                sys.exit(f"{drafts_rel}/{path.name} is missing -- run `{kind} {person_id}` first")
+        recorded, data = json.loads(recipe.read_text()).get("candidates"), candidate.read_bytes()
+        if not isinstance(recorded, dict) or recorded.get(candidate.name) != hashlib.sha256(data).hexdigest():
+            sys.exit(f"{candidate.name} is not the bytes `{kind}` rendered -- re-run `{kind} {person_id}`")
+        drawn = reshape_sheet(Image.open(io.BytesIO(data)), reshape)
+        out = drafts / draft_reshaped(person_id, seed)
+        with tempfile.TemporaryDirectory(dir=drafts, prefix=".staging-") as tmp:
+            drawn.save(Path(tmp) / out.name)
+            os.replace(Path(tmp) / out.name, out)
+    print(f"wrote {drafts_rel}/{out.name} -- look at it, then `lock-{kind} {person_id} --seed {seed}`")
+
+
+def cmd_reshape_child(args):
+    load_child(args.child)
+    reshape_person("child", args.child)
+
+
+def cmd_reshape_friend(args):
+    load_person("friend", args.friend)
+    load_friends(load_canon())
+    reshape_person("friend", args.friend)
 
 
 def cmd_child(args):
@@ -1538,7 +1863,9 @@ def book_sheets(canon, child_id, profile, friends, references):
         path = folder / f"{ref}.png"
         if not path.is_file():
             _, draw, lock = SHEET_KINDS[kind]
-            whys.append(f"{ref} has no locked sheet -- run `{draw} {ref}`, then `{lock} {ref}`, first")
+            reshaped = kind in PEOPLE and (STORYBOOK / PEOPLE[kind]["folder"] / RESHAPES / f"{ref}.json").is_file()
+            whys.append(f"{ref} has no locked sheet -- run `{draw} {ref}`, then "
+                        + (f"`reshape-{draw} {ref}`, then " if reshaped else "") + f"`{lock} {ref}`, first")
         if not (folder / f"{ref}.recipe.json").is_file():
             whys.append(f"{ref} has no lock recipe")
         if whys:
@@ -1694,6 +2021,155 @@ def cmd_lock_book_page(args):
                                               {args.child: profile}, friends))
 
 
+def reportlab():
+    """What make-book uses of ReportLab, with the book's fonts registered, or exit. No other command needs it."""
+    try:
+        from reportlab.lib.utils import ImageReader
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        from reportlab.pdfgen.canvas import Canvas
+    except ImportError:
+        sys.exit("make-book needs ReportLab to write the PDF: sudo apt install python3-reportlab")
+    for style in (TITLE_TYPE, WORDS_TYPE):
+        pdfmetrics.registerFont(TTFont(style["font"], str(FONTS / f"{style['font']}.ttf")))
+    return Canvas, ImageReader, pdfmetrics
+
+
+def missing_letters(text, font):
+    """The letters of text that a registered font can't draw, each once; they would print as empty boxes."""
+    return sorted({letter for letter in text if not letter.isspace() and ord(letter) not in font.face.charToGlyph})
+
+
+def broken_lines(text, width, measure):
+    """text as lines no wider than width by measure(line), or None when one of its words is wider than that."""
+    lines = []
+    for word in text.split():
+        if measure(word) > width:
+            return None
+        if lines and measure(f"{lines[-1]} {word}") <= width:
+            lines[-1] += f" {word}"
+        else:
+            lines.append(word)
+    return lines
+
+
+def set_words(texts, style, string_width):
+    """(size, [each text's lines]) at the largest of the style's sizes at which every text fits a page's band, or
+    (None, [the texts that don't fit at the smallest])."""
+    for size in style["sizes"]:
+        lines = [broken_lines(text, BOOK_WIDTH - 2 * BOOK_SIDE, lambda line: string_width(line, style["font"], size))
+                 for text in texts]
+        long = [text for text, text_lines in zip(texts, lines) if text_lines is None
+                or len(text_lines) * size * style["leading"] > BOOK_HEIGHT - BOOK_WIDTH - 2 * BOOK_EDGE]
+        if not long:
+            return size, lines
+    return None, long
+
+
+def book_pdf(title, words, pictures, cover):
+    """The book's bytes: the title over pictures[cover - 1], then each picture with its words under it. pictures are
+    locked pages' PNG bytes. Exits when the words can't be set."""
+    canvas, image_reader, metrics = reportlab()
+    unknown = [f"{where} has {', '.join(map(repr, letters))}" for where, text, style in
+               [("the title", title, TITLE_TYPE), *((f"page {n}", text, WORDS_TYPE) for n, text in enumerate(words, 1))]
+               for letters in [missing_letters(text, metrics.getFont(style["font"]))] if letters]
+    if unknown:
+        sys.exit("the book's fonts can't draw every letter: " + "; ".join(unknown))
+    title_size, title_lines = set_words([title], TITLE_TYPE, metrics.stringWidth)
+    size, lines = set_words(words, WORDS_TYPE, metrics.stringWidth)
+    if title_size is None or size is None:
+        long = (["the title"] if title_size is None else []) + (
+            [f"page {n}" for n, text in enumerate(words, 1) if text in lines] if size is None else [])
+        sys.exit(f"the words don't fit beside the picture at {WORDS_TYPE['sizes'][-1]} points: {', '.join(long)}")
+    jpegs = []
+    for data in pictures:
+        jpeg, image = io.BytesIO(), Image.open(io.BytesIO(data)).convert("RGB")
+        image.info = {}    # a locked PNG carries its whole recipe, and a JPEG would keep some of what it carries
+        image.save(jpeg, "JPEG", quality=92, subsampling=0)
+        jpegs.append(image_reader(jpeg))
+    out, band = io.BytesIO(), BOOK_HEIGHT - BOOK_WIDTH
+    # invariant: no clock and no random id in the file, so the same book is the same bytes.
+    pdf = canvas(out, pagesize=(BOOK_WIDTH, BOOK_HEIGHT), invariant=1, initialFontName=WORDS_TYPE["font"])
+    pdf.setTitle(title)
+    # Requests: the app that opens the book decides.
+    pdf.showFullScreen0()
+    pdf._doc.Catalog.setPageLayout("OneColumn")
+    pdf.setViewerPreference("FitWindow", "true")
+    pdf.setViewerPreference("NonFullScreenPageMode", "UseNone")
+
+    def page(picture, picture_y, band_y, style, points, text_lines, centred):
+        pdf.setFillColorRGB(*BOOK_PAPER)
+        pdf.rect(0, 0, BOOK_WIDTH, BOOK_HEIGHT, stroke=0, fill=1)
+        pdf.drawImage(picture, 0, picture_y, BOOK_WIDTH, BOOK_WIDTH)
+        pdf.setFillColorRGB(*BOOK_INK)
+        pdf.setFont(style["font"], points)
+        leading = points * style["leading"]
+        y = band_y + (band + len(text_lines) * leading) / 2 - points
+        for line in text_lines:
+            (pdf.drawCentredString if centred else pdf.drawString)(BOOK_WIDTH / 2 if centred else BOOK_SIDE, y, line)
+            y -= leading
+        pdf.showPage()
+
+    page(jpegs[cover - 1], 0, BOOK_WIDTH, TITLE_TYPE, title_size, title_lines[0], True)
+    for picture, text_lines in zip(jpegs, lines):
+        page(picture, band, 0, WORDS_TYPE, size, text_lines, False)
+    pdf.save()
+    return out.getvalue()
+
+
+def book_output(path):
+    """Where make-book may write, or exit: in a folder that exists, in no copy of this repository. The repository is
+    public, and a book is one child's name and pictures."""
+    output = path.parent.resolve() / path.name
+    if not output.parent.is_dir():
+        sys.exit(f"there is no folder {output.parent}")
+    if any((folder / "storybook/tools/story-recipe.py").is_file() for folder in output.parents):
+        sys.exit(f"{output} is inside this repository, which is public; keep a child's book outside it")
+    return output
+
+
+def write_new(output, data):
+    """data as a new file at output, whole or not at all, and never over a file that is there."""
+    try:
+        output.open("xb").close()    # takes the name; a file that got there first stays as it is
+    except FileExistsError:
+        sys.exit(f"{output} exists already; make-book only writes a new file")
+    try:
+        with tempfile.TemporaryDirectory(dir=output.parent, prefix=".make-book-") as tmp:
+            staged = Path(tmp) / output.name
+            staged.write_bytes(data)
+            os.replace(staged, output)
+    except BaseException:
+        output.unlink(missing_ok=True)
+        raise
+
+
+def cmd_make_book(args):
+    canon, story, profile, friends, _ = book_inputs(args, whole=True)
+    page_number(args.story, story, args.cover)
+    output = book_output(args.output)
+    locked, pictures = STORYBOOK / book_folder(args.story, args.child, "locked"), []
+    with art_lock():
+        missing = [n for n in range(1, len(story["pages"]) + 1) if not (locked / f"{page_stem(n)}.png").is_file()]
+        if missing:
+            sys.exit(f"{args.story} for {args.child} is missing locked pages {', '.join(map(str, missing))}; draw each "
+                     f"with `book-page` and lock your pick with `lock-book-page`")
+        problems = book_lock_problems(args.story, args.child, canon, {args.story: story}, {args.child: profile}, friends)
+        if problems:
+            sys.exit("the locked pages fail their checks (run `selftest`): "
+                     + "; ".join(f"{path.name}: {why}" for path, why in problems))
+        for number in range(1, len(story["pages"]) + 1):
+            stem = page_stem(number)
+            data = (locked / f"{stem}.png").read_bytes()
+            recorded = json.loads((locked / f"{stem}.recipe.json").read_text())["files"][f"{stem}.png"]
+            if hashlib.sha256(data).hexdigest() != recorded:
+                sys.exit(f"{stem}.png changed while the book was being made")
+            pictures.append(data)
+    data = book_pdf(fill(story["title"], profile), paragraphs(fill(story["text"], profile)), pictures, args.cover)
+    write_new(output, data)
+    print(f"made {output}: a cover and {len(pictures)} pages")
+
+
 def lock_folder_problems(folder, kind, recipe_problems, owns=lambda manifest, png: {png.name}):
     """[(path, why)] for everything wrong in a locked folder: entries that aren't regular files, files that aren't
     exactly one recipe's or no longer have their locked bytes, a recipe that doesn't record exactly the files
@@ -1809,26 +2285,44 @@ def sound_files(folder, check):
 
 
 def person_locked_problems(kind, profiles):
-    """[(path, why)] for everything wrong with the children's or the friends' (kind) locks, from their profiles
-    (profiles: id -> a profile that passes its check)."""
+    """[(path, why)] for everything wrong with the children's or the friends' (kind) reshape files and locks, from
+    their profiles (profiles: id -> a profile that passes its check)."""
     drafts = PEOPLE[kind]["drafts"]
+    problems, reshapes = reshape_files(kind)
 
     def person_lock(recipe, manifest, png):
         whys = []
         if manifest.get(kind) != recipe.name.removesuffix(".recipe.json"):
             whys.append(f"it is {manifest.get(kind)!r}'s recipe under another {kind}'s name")
         if png.is_file():
-            whys += person_embedded_problems(kind, png, manifest, manifest.get("chosen_seed"), profiles)
+            whys += person_embedded_problems(kind, png, manifest, manifest.get("chosen_seed"), profiles,
+                                             reshapes.get(png.stem))
             if manifest.get("source") != f"{drafts}/{manifest.get(kind)}-candidate-{manifest.get('chosen_seed')}.png":
                 whys.append("its recorded source is not the draft lock copies for it")
         return whys
 
     def person_files(manifest, png):
-        # Its sheet, and a two-stage sheet's text render, by the template its recipe names.
+        # Its sheet, a two-stage sheet's text render, by the template its recipe names, and a reshaped sheet's source.
         version = manifest.get("template_version")
         two_stage = isinstance(version, str) and "cleanup" in CHILD_TEMPLATES.get(version, {})
-        return {png.name} | ({locked_render(png.stem)} if two_stage else set())
-    return lock_folder_problems(STORYBOOK / PEOPLE[kind]["locked"], kind, person_lock, person_files)
+        return ({png.name} | ({locked_render(png.stem)} if two_stage else set())
+                | ({locked_source(png.stem)} if png.stem in reshapes else set()))
+    return problems + lock_folder_problems(STORYBOOK / PEOPLE[kind]["locked"], kind, person_lock, person_files)
+
+
+def book_lock_problems(name, child_id, canon, stories, profiles, friends):
+    """[(path, why)] for everything wrong with one child's locked pages of one personal story."""
+    def book_lock(recipe, manifest, png):
+        stem = recipe.name.removesuffix(".recipe.json")
+        whys = book_identity(manifest, name, child_id, stem)
+        if png.is_file():
+            whys += book_page_embedded_problems(png, manifest, manifest.get("chosen_seed"), canon, stories, profiles,
+                                                friends)
+            drafted = f"{book_folder(name, child_id, 'drafts')}/{stem}-candidate-{manifest.get('chosen_seed')}.png"
+            if manifest.get("source") != drafted:
+                whys.append("its recorded source is not the draft lock copies for it")
+        return whys
+    return lock_folder_problems(STORYBOOK / book_folder(name, child_id, "locked"), "book page", book_lock)
 
 
 def child_and_book_problems(canon):
@@ -1849,18 +2343,7 @@ def child_and_book_problems(canon):
                     problems.append((locked, f"holds page locks for {name!r} drawn for {child_id!r}, and there is no "
                                              f"such personal story and child that pass their checks"))
                 continue
-
-            def book_lock(recipe, manifest, png, name=name, child_id=child_id):
-                stem = recipe.name.removesuffix(".recipe.json")
-                whys = book_identity(manifest, name, child_id, stem)
-                if png.is_file():
-                    whys += book_page_embedded_problems(png, manifest, manifest.get("chosen_seed"), canon, stories,
-                                                        profiles, friends)
-                    drafted = f"{book_folder(name, child_id, 'drafts')}/{stem}-candidate-{manifest.get('chosen_seed')}.png"
-                    if manifest.get("source") != drafted:
-                        whys.append("its recorded source is not the draft lock copies for it")
-                return whys
-            problems += lock_folder_problems(locked, "book page", book_lock)
+            problems += book_lock_problems(name, child_id, canon, stories, profiles, friends)
     count = lambda folder, pattern: len(list(folder.glob(pattern))) if folder.is_dir() else 0
     return problems, {"children": count(STORYBOOK / CHILDREN, "*.json"),
                       "child locks": count(STORYBOOK / CHILD_LOCKED, "*.recipe.json"),
@@ -1917,6 +2400,8 @@ def main():
     lf.add_argument("friend")
     lf.add_argument("--seed", type=int, required=True)
     lf.add_argument("--force", action="store_true")
+    sub.add_parser("reshape-child", help="draw a child's reshaped sheet from their candidate").add_argument("child")
+    sub.add_parser("reshape-friend", help="draw a friend's reshaped sheet from their candidate").add_argument("friend")
     for command in ("book-page", "lock-book-page"):
         bp = sub.add_parser(command)
         bp.add_argument("story")
@@ -1946,6 +2431,11 @@ def main():
     ready = sub.add_parser("book-ready", help="report every required reference sheet without rendering")
     ready.add_argument("story")
     ready.add_argument("child")
+    book = sub.add_parser("make-book", help="put a story's locked pages together as one PDF, outside the repository")
+    book.add_argument("story")
+    book.add_argument("child")
+    book.add_argument("--cover", type=int, required=True, help="the page whose picture goes on the cover")
+    book.add_argument("--output", type=Path, required=True, help="the PDF to write; it must not exist yet")
     sub.add_parser("selftest")
     args = ap.parse_args()
     STORYBOOK = args.storybook.resolve()
@@ -1953,8 +2443,9 @@ def main():
     try:
         {"character": cmd_character, "lock": cmd_lock, "page": cmd_page, "lock-page": cmd_lock_page,
          "child": cmd_child, "lock-child": cmd_lock_child, "friend": cmd_friend, "lock-friend": cmd_lock_friend,
+         "reshape-child": cmd_reshape_child, "reshape-friend": cmd_reshape_friend,
          "probe-book-scene": cmd_probe_book_scene, "book-page": cmd_book_page, "book-ready": cmd_book_ready, "compare-book-page": cmd_compare_book_page,
-         "lock-book-page": cmd_lock_book_page, "selftest": cmd_selftest}[args.cmd](args)
+         "lock-book-page": cmd_lock_book_page, "make-book": cmd_make_book, "selftest": cmd_selftest}[args.cmd](args)
     except LOST_COMFY as error:
         sys.exit(f"ComfyUI at {args.server} is unreachable or answered badly "
                  f"({getattr(error, 'reason', error)}); nothing was written")

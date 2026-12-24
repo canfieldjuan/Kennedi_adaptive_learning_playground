@@ -11,13 +11,16 @@ import http.server
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+from itertools import combinations
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs
 
 from PIL import Image
@@ -171,15 +174,17 @@ def storybook_copy(root):
     shutil.copy(TOOL, root / "tools")
     shutil.copytree(STORYBOOK / "canon", root / "canon")
     shutil.copytree(STORYBOOK / "stories", root / "stories")
-    shutil.copytree(STORYBOOK / "children", root / "children")
-    shutil.copytree(STORYBOOK / "friends", root / "friends")
+    # The real reshape files stay out, so a case starts from plain sheets; the reshape cases bring them in (reshaping).
+    shutil.copytree(STORYBOOK / "children", root / "children", ignore=shutil.ignore_patterns("reshapes"))
+    shutil.copytree(STORYBOOK / "friends", root / "friends", ignore=shutil.ignore_patterns("reshapes"))
     shutil.copytree(STORYBOOK / "personal-stories", root / "personal-stories")
+    shutil.copytree(STORYBOOK / "fonts", root / "fonts")
     return root        # no design-source/: like the real tree, the tool makes it on first use
 
 
-def run(root, *args):
+def run(root, *args, env=None):
     done = subprocess.run([sys.executable, "-B", str(root / "tools/story-recipe.py"), "--storybook", str(root),
-                           *map(str, args)], capture_output=True, text=True)
+                           *map(str, args)], capture_output=True, text=True, env={**os.environ, **(env or {})})
     return done.returncode, done.stdout + done.stderr
 
 
@@ -964,6 +969,16 @@ def book_paged(root, child, number, seed=83, force=False):
         comfy.close()
 
 
+def named_scene(root):
+    """Page 3 of the proof story told by name, as it was until 2026-12-23: a scene of three that uses no pictures."""
+    path = root / "personal-stories" / f"{BOOK}.json"
+    story = json.loads(path.read_text())
+    story["pages"][2]["scene"] = ("{name} kneels at a mossy rock, gently touching moss pale and fine as silver silk, with "
+                                  "tiny Pippa sitting on the rock beside {object} and Maya standing nearby holding her "
+                                  "small lantern")
+    path.write_text(json.dumps(story))
+
+
 def tool(root):
     """The tool as a module, for its pure functions; every command is still run through its command line."""
     spec = importlib.util.spec_from_file_location("story_recipe", root / "tools/story-recipe.py")
@@ -1599,9 +1614,149 @@ def case_filling(root):
               and "{" not in filled, filled[:200])
 
 
+PROMPT = ("soft storybook watercolor illustration, gentle warm palette, clean confident outlines, cozy picture-book style. "
+          "{cast} drawn exactly as in their picture. {scene} A full-page storybook illustration with no text.")
+# The two prompts the operator's accepted test pages were drawn from, written out: a change to either is a new test.
+PAGE_3_PROMPT = PROMPT.format(
+    cast="Kennedi is the girl in picture 1, Pippa is the dormouse in picture 2 and Maya is the girl in picture 3, each",
+    scene="the girl from picture 1 kneels at a mossy rock, gently touching a patch of soft, pale silvery-green moss, "
+          "with the tiny dormouse from picture 2 sitting on the rock beside the girl from picture 1 and the girl from "
+          "picture 3 standing nearby holding her small lantern. The setting is a mossy rock near the Berry Brook, in "
+          "gentle autumn, deep amber dusk light.")
+PAGE_4_PROMPT = PROMPT.format(
+    cast="Kennedi is the girl in picture 1 and Pippa is the dormouse in picture 2, each",
+    scene="Kennedi sleeps curled up on soft moss, with tiny Pippa curled up fast asleep close beside her, both with "
+          "their eyes gently closed. The setting is a soft bed of moss under the trees, in gentle autumn, quiet silver "
+          "moonlight.")
+
+
+def case_picture_scenes(root):
+    """A personal story's scene may point at its cast's pictures instead of naming them: all of them, and only so."""
+    module = tool(root)
+    canon = module.load_canon()
+    friends = module.load_friends(canon)
+    kennedi, leo = (json.loads((root / "children" / f"{c}.json").read_text()) for c in ("kennedi", "leo"))
+    story_path = root / "personal-stories" / f"{BOOK}.json"
+    original = json.loads(story_path.read_text())
+
+    def prompt(story, number, profile):
+        return module.book_page_manifest(BOOK, "someone", number, "v2", "v1", story, profile, canon, {}, friends)["prompt"]
+
+    check("page 3 of the proof story draws from the tested prompt", prompt(original, 3, kennedi) == PAGE_3_PROMPT,
+          prompt(original, 3, kennedi)[150:])
+    check("page 4 of the proof story draws from the tested prompt", prompt(original, 4, kennedi) == PAGE_4_PROMPT,
+          prompt(original, 4, kennedi)[150:])
+
+    def changed(number, **fields):
+        story = json.loads(json.dumps(original))
+        story["pages"][number - 1].update(fields)
+        return story
+
+    def whys(story):
+        return module.story_problems(story, canon, personal=True, friends=friends)
+
+    child, two, three = "{child}", ["{child}", "Pippa"], ["Maya", "Pippa", "{child}"]
+    for label, number, cast, scene, filled in [
+            ("the child alone", 1, [child], "the {picture1} crouches, and the {picture1} looks",
+             "the {kid} from picture 1 crouches, and the {kid} from picture 1 looks"),
+            ("a friend who is a boy", 1, ["Theo"], "the {picture1} crouches", "the boy from picture 1 crouches"),
+            ("a friend alone", 1, ["Maya"], "the {picture1} crouches", "the girl from picture 1 crouches"),
+            ("an animal alone", 1, ["Pippa"], "the {picture1} crouches", "the dormouse from picture 1 crouches"),
+            ("the child and an animal", 2, two, "a {picture2} waves at the {picture1}",
+             "a dormouse from picture 2 waves at the {kid} from picture 1"),
+            ("three, the child last", 3, three, "the {picture3}, the {picture1} and the {picture2} walk",
+             "the {kid} from picture 3, the girl from picture 1 and the dormouse from picture 2 walk")]:
+        story = changed(number, cast=cast, scene=scene)
+        check(f"a scene of pictures passes with {label}", not whys(story), whys(story))
+        for profile in (kennedi, leo):
+            wanted = filled.replace("{kid}", profile["child"])
+            check(f"{label}: each slot is that member of the cast, for a {profile['child']}",
+                  f"their picture. {wanted}. The setting" in prompt(story, number, profile)
+                  or f"its picture. {wanted}. The setting" in prompt(story, number, profile),
+                  prompt(story, number, profile)[150:])
+
+    good = "the {picture1} kneels by the {picture2}"
+    for label, story, why in [
+            ("a slot past the end of a cast of two", changed(2, scene=good + " and the {picture3}"),
+             "page 2's scene uses {picture3} but its cast has 2"),
+            ("a slot past the end of a cast of one", changed(1, scene="the {picture1} and the {picture2} crouch"),
+             "page 1's scene uses {picture2} but its cast has 1"),
+            ("an unused slot for an animal", changed(2, scene="the {picture1} kneels"),
+             "page 2's cast has Pippa but its scene never uses {picture2}"),
+            ("an unused slot for the child", changed(2, scene="the {picture2} waves"),
+             "page 2's cast has {child} but its scene never uses {picture1}"),
+            ("an unused slot for a friend", changed(3, scene=good), "page 3's cast has Maya but its scene never uses {picture3}"),
+            ("pictures mixed with the child's name", changed(2, scene=good + ", and {name} smiles"),
+             "page 2's scene points at the pictures and also fills in name"),
+            ("pictures mixed with the child's pronoun", changed(2, scene=good + " beside {object}"),
+             "page 2's scene points at the pictures and also fills in object"),
+            ("pictures mixed with a cast animal's name", changed(2, scene=good + ", and pippa waves"),
+             "page 2's scene points at the pictures and also names Pippa"),
+            ("pictures mixed with a cast friend's name",
+             changed(3, scene="the {picture1}, the {picture2} and the {picture3}: Maya waves"),
+             "page 3's scene points at the pictures and also names Maya"),
+            ("pictures mixed with someone outside the cast", changed(2, scene=good + " near Bramble"),
+             "names Bramble, who is not in its cast"),
+            ("picture 0", changed(2, scene=good + " {picture0}"), "page 2's scene uses {picture0}"),
+            ("picture 4", changed(3, scene="{picture1} {picture2} {picture3} {picture4}"), "page 3's scene uses {picture4}"),
+            ("a picture with no number", changed(2, scene=good + " {picture}"), "page 2's scene uses {picture}"),
+            ("a capital", changed(2, scene="{Picture1} by the {picture2}"), "page 2's scene uses {Picture1}"),
+            ("an index", changed(2, scene=good + " {picture1[0]}"), "page 2's scene uses {picture1[0]}"),
+            ("a conversion", changed(2, scene=good + " {picture1!r}"), "page 2's scene uses {picture1!r}"),
+            ("a format", changed(2, scene=good + " {picture1:>9}"), "page 2's scene uses {picture1:>9}"),
+            ("a picture in the place", changed(2, scene=good, place="beside the {picture1}"),
+             "page 2's place uses {picture1}"),
+            ("a picture in the title", {**original, "title": "{picture1} Meets Pippa"}, "its title uses {picture1}"),
+            ("a picture in the season", {**original, "season": "{picture1} autumn"}, "its season uses {picture1}"),
+            ("a picture in the text", {**original, "text": original["text"] + " {picture1}", "source": {
+                **original["source"], "content_sha256": sha((original["text"] + " {picture1}").encode())}},
+             "its text uses {picture1}"),
+            ("a moon in a scene of pictures", changed(2, scene=good + " under the moon"), "page 2's scene says 'moon'")]:
+        check(f"{label} is refused", any(why in found for found in whys(story)), whys(story))
+
+    daily_path = root / "stories" / f"{STORY}.json"
+    daily = json.loads(daily_path.read_text())
+    check("the daily story passes as it is", not module.story_problems(daily, canon))
+    text = daily["text"] + " {picture1}"
+    for label, story in [
+            ("scene", {**daily, "pages": [{**daily["pages"][0], "scene": "{picture1} waves"}, *daily["pages"][1:]]}),
+            ("place", {**daily, "pages": [{**daily["pages"][0], "place": "by {picture1!r}"}, *daily["pages"][1:]]}),
+            ("season", {**daily, "season": "{picture2} autumn"}), ("title", {**daily, "title": "{picture1}"}),
+            ("text", {**daily, "text": text, "source": {**daily["source"], "content_sha256": sha(text.encode())}})]:
+        found = module.story_problems(story, canon)
+        check(f"a picture slot in a daily story's {label} is refused",
+              any(f"{label} points at a picture" in why for why in found), found)
+
+    story_path.write_text(json.dumps(changed(2, scene="the {picture1} kneels")))
+    code, out = run(root, "selftest")
+    code2, out2 = run(root, "--server", "http://127.0.0.1:9", "book-page", BOOK, "kennedi", 1)
+    check("selftest and book-page both refuse the story, naming the page and why",
+          code and code2 and all("page 2's cast has Pippa but its scene never uses {picture2}" in o for o in (out, out2)),
+          (out + out2)[-200:])
+    story_path.write_text(json.dumps(original))
+    drawn(root, "pippa")
+    child_drawn(root)
+    friend_drawn(root)
+    actors = root.parent / "actors.json"
+    actors.write_text("[]")
+    code, out = run(root, "--server", "http://127.0.0.1:9", "probe-book-scene", BOOK, "kennedi", 3, "--seed", 72,
+                    "--actors", actors, "--output", root.parent / "proof")
+    check("probe-book-scene refuses a scene that already points at the pictures",
+          code and "already points at the pictures" in out and "Traceback" not in out, out[-200:])
+    book_paged(root, "kennedi", 3)
+    code, out = run(root, "selftest")
+    recipe = json.loads((root / book_folder("kennedi", "locked") / "page-03.recipe.json").read_text())
+    check("a page of pictures draws, locks and passes selftest, its scene recorded as written",
+          not code and recipe["entry"] == original["pages"][2] and recipe["prompt"] == PAGE_3_PROMPT, out[-200:])
+    story_path.write_text(json.dumps(changed(3, scene=original["pages"][2]["scene"] + " high")))
+    code, out = run(root, "selftest")
+    check("editing a scene of pictures fails the lock drawn from it", code and "page-03" in out, out[-200:])
+
+
 def case_book_page_lock_selftest(root):
     """A book page renders for one child, from the child's, a friend's and an animal's locked sheets, locks and
     checks out."""
+    named_scene(root)
     drawn(root, "pippa")
     friend_drawn(root, "maya")
     child_drawn(root, "kennedi")
@@ -2394,6 +2549,7 @@ def case_actor_scene_proof(root):
     drawn(root, "pippa")
     child_drawn(root)
     friend_drawn(root)
+    named_scene(root)
     module = tool(root)
     check("versioned actor-scene builder exists", hasattr(module, "actor_scene_manifest"))
     if not hasattr(module, "actor_scene_manifest"):
@@ -2639,6 +2795,589 @@ def case_page_format_boundaries(root):
         probe(f"authored cast membership change to {count} references remains admitted", earlier, {**manifest, "references": refs})
 
 
+def reshaping(root, kind="child", person="kennedi", **changes):
+    """Give a person their real reshape file in the copy, with some keys changed; returns its path."""
+    path = root / {"child": "children", "friend": "friends"}[kind] / "reshapes" / f"{person}.json"
+    path.parent.mkdir(exist_ok=True)
+    real = json.loads((STORYBOOK / path.relative_to(root)).read_text())
+    path.write_text(json.dumps({**real, **changes}))
+    return path
+
+
+def sheets_drawn(root, *people):
+    """Render the candidates of each (kind, id), and lock nothing."""
+    comfy = FakeComfy()
+    try:
+        for kind, person in people:
+            code, out = run(root, "--server", comfy.url, kind, person)
+            assert not code, out
+    finally:
+        comfy.close()
+
+
+def repixelled(data, at=(300, 300)):
+    """The PNG with one pixel changed, still carrying the graph it embeds."""
+    image = Image.open(io.BytesIO(data))
+    meta, pixel = PngInfo(), image.getpixel(at)
+    if "prompt" in image.info:
+        meta.add_text("prompt", image.info["prompt"])
+    image.putpixel(at, tuple((value + 90) % 256 for value in pixel))
+    out = io.BytesIO()
+    image.save(out, "PNG", pnginfo=meta)
+    return out.getvalue()
+
+
+def folder_state(folder):
+    return {p.name: p.read_bytes() for p in folder.iterdir()} if folder.is_dir() else {}
+
+
+def case_reshaped_sheets(root):
+    """A child's and a friend's candidates are reshaped, locked and checked end to end, and a book page is drawn from
+    the reshaped sheet."""
+    sheets_drawn(root, ("child", "kennedi"), ("friend", "maya"))
+    drawn(root)
+    for kind, person, seed, drafts, locks in (("child", "kennedi", 83, CHILD_DRAFTS, CHILD_LOCKED),
+                                              ("friend", "maya", 61, FRIEND_DRAFTS, FRIEND_LOCKED)):
+        reshape = json.loads(reshaping(root, kind, person).read_text())
+        if kind == "child":
+            code, out = run(root, "book-ready", BOOK, "kennedi")
+            check("book-ready names the reshape step for a person with a reshape file and no lock",
+                  code and "`child kennedi`, then `reshape-child kennedi`, then `lock-child kennedi`" in out, out[-200:])
+        before = folder_state(root / drafts)
+        code, out = run(root, "--server", "http://127.0.0.1:9", f"reshape-{kind}", person)
+        after = folder_state(root / drafts)
+        check(f"reshape-{kind} adds one draft, with no ComfyUI, and changes no other",
+              not code and set(after) - set(before) == {f"{person}-reshaped-{seed}.png"}
+              and all(after[name] == data for name, data in before.items()), out.strip()[-160:])
+        code, out = run(root, f"lock-{kind}", person, "--seed", seed)
+        lock = folder_state(root / locks)
+        recipe = json.loads(lock.get(f"{person}.recipe.json", b"{}"))
+        check(f"lock-{kind} locks the reshaped sheet, its source, its text render and the reshape",
+              not code and {name: lock.get(name) for name in (f"{person}.png", f"{person}-source.png", f"{person}-render.png")}
+              == {f"{person}.png": after[f"{person}-reshaped-{seed}.png"],
+                  f"{person}-source.png": after[f"{person}-candidate-{seed}.png"],
+                  f"{person}-render.png": after[f"{person}-render-{seed}.png"]}
+              and recipe["reshape"] == reshape and recipe["chosen_seed"] == seed
+              and recipe["files"] == {name: sha(data) for name, data in lock.items() if name.endswith(".png")}
+              and len(lock) == 4, out.strip()[-200:])
+        check("and the sheet is not its source", lock[f"{person}.png"] != lock[f"{person}-source.png"]
+              and Image.open(io.BytesIO(lock[f"{person}.png"])).size == (1328, 1328))
+    code, out = run(root, "selftest")
+    check("selftest passes with both reshaped locks", not code and "1 child locks" in out and "1 friend locks" in out,
+          out.strip()[-200:])
+    code, out = run(root, "book-ready", BOOK, "kennedi")
+    check("book-ready finds nothing missing", not code and json.loads(out)["references_ready"], out[-200:])
+    book_paged(root, "kennedi", 2)
+    page = json.loads((root / book_folder("kennedi", "locked") / "page-02.recipe.json").read_text())
+    check("a book page records the reshaped sheet, not its source",
+          page["references"][0]["sha256"] == sha((root / CHILD_LOCKED / "kennedi.png").read_bytes()), page["references"])
+    code, out = run(root, "selftest")
+    check("and selftest passes with the page", not code and "1 book page locks" in out, out.strip()[-200:])
+
+
+def case_reshape_refusals(root):
+    """Reshaping and locking refuse what they can't stand behind, and leave the lock that is there alone."""
+    sheets_drawn(root, ("child", "kennedi"))
+    drafts, locked = root / CHILD_DRAFTS, root / CHILD_LOCKED
+    run(root, "lock-child", "kennedi", "--seed", 72)
+    plain = folder_state(locked)
+    check("a plain lock's recipe says nothing of a reshape", len(plain) == 3
+          and "reshape" not in json.loads(plain["kennedi.recipe.json"]))
+
+    def refused(label, why, *args):
+        code, out = run(root, *args)
+        check(f"{label} is refused, and the lock keeps its bytes", code and why in out and "Traceback" not in out
+              and folder_state(locked) == plain, out.strip()[-200:])
+    lock = ("lock-child", "kennedi", "--seed", 83, "--force")
+    refused("reshape-child without a reshape file", "has no reshape file", "reshape-child", "kennedi")
+    refused("reshape-child for no such child", "is not a child", "reshape-child", "maya")
+    refused("reshape-friend for no such friend", "is not a friend", "reshape-friend", "kennedi")
+    path = reshaping(root)
+    refused("locking before the reshaped draft is drawn", "kennedi-reshaped-83.png is missing -- run `reshape-child kennedi`", *lock)
+    refused("locking another seed than the reshape file's", "reshape file is for seed 83, not 72",
+            "lock-child", "kennedi", "--seed", 72, "--force")
+    candidate = drafts / "kennedi-candidate-83.png"
+    kept = candidate.read_bytes()
+    candidate.write_bytes(repixelled(kept))
+    refused("reshaping a candidate edited since it was rendered", "is not the bytes `child` rendered", "reshape-child", "kennedi")
+    candidate.unlink()
+    refused("reshaping a missing candidate", "kennedi-candidate-83.png is missing", "reshape-child", "kennedi")
+    candidate.write_bytes(kept)
+    recipe = drafts / "kennedi-recipe.json"
+    recorded = recipe.read_bytes()
+    recipe.unlink()
+    refused("reshaping with no draft recipe", "kennedi-recipe.json is missing", "reshape-child", "kennedi")
+    recipe.write_bytes(recorded)
+    code, out = run(root, "reshape-child", "kennedi")
+    assert not code, out
+    draft = drafts / "kennedi-reshaped-83.png"
+    good = draft.read_bytes()
+    draft.write_bytes(repixelled(good))
+    refused("locking a reshaped draft with one pixel changed", "is not what the reshape file draws", *lock)
+    draft.write_bytes(good[:len(good) // 2])
+    refused("locking a cut-off reshaped draft", "kennedi.png is not a readable image", *lock)
+    draft.write_bytes(good)
+    reshaping(root, blend=23)
+    refused("locking after the reshape file changed", "is not what the reshape file draws", *lock)
+    reshaping(root, blend=0)
+    for args in (lock, ("reshape-child", "kennedi")):
+        refused(f"{args[0]} from a reshape file that breaks a rule", "children/reshapes/kennedi.json can't be drawn from: its blend 0", *args)
+    path.write_text("{")
+    refused("a reshape file that isn't JSON", "is not JSON", *lock)
+    reshaping(root)
+    code, out = run(root, "lock-child", "kennedi", "--seed", 83)
+    check("replacing a plain lock with a reshaped one needs --force", code and "already locked" in out
+          and folder_state(locked) == plain, out.strip()[-160:])
+    code, out = run(root, *lock)
+    check("with everything put back, it locks", not code and len(folder_state(locked)) == 4, out.strip()[-160:])
+
+
+def case_reshape_lock_checks(root):
+    """selftest draws a reshaped lock again: any file, number or record that isn't the reshape's fails it."""
+    sheets_drawn(root, ("child", "kennedi"))
+    path = reshaping(root)
+    run(root, "reshape-child", "kennedi")
+    code, out = run(root, "lock-child", "kennedi", "--seed", 83)
+    assert not code, out
+    locked, real = root / CHILD_LOCKED, path.read_bytes()
+    kept = folder_state(locked)
+    recipe = json.loads(kept["kennedi.recipe.json"])
+
+    def fails(label, why, files=None, **changes):
+        """The lock with some files (name -> bytes, None to leave one out) and recipe keys changed, and its recorded
+        file digests brought up to date, fails selftest for this reason."""
+        for name, data in {**kept, **(files or {})}.items():
+            (locked / name).write_bytes(data) if data is not None else (locked / name).unlink()
+        written = {**recipe, **changes}
+        written["files"] = {name: sha((locked / name).read_bytes()) for name in recipe["files"] if (locked / name).is_file()}
+        (locked / "kennedi.recipe.json").write_text(json.dumps(written))
+        code, out = run(root, "selftest")
+        check(f"a reshaped lock with {label} fails selftest", code and why in out and "Traceback" not in out, out.strip()[-300:])
+        for name in folder_state(locked):
+            (locked / name).unlink()
+        for name, data in kept.items():
+            (locked / name).write_bytes(data)
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(real)
+    drawn_from = "kennedi.png is not what the reshape file draws from kennedi-source.png"
+    fails("one pixel of the sheet changed", drawn_from, {"kennedi.png": repixelled(kept["kennedi.png"])})
+    source = repixelled(kept["kennedi-source.png"])
+    digests = {**recipe["candidates"], "kennedi-candidate-83.png": sha(source)}
+    fails("one pixel of the source changed, its candidate digest too", drawn_from, {"kennedi-source.png": source}, candidates=digests)
+    # (1010, 580) is under a cleared mark, so the sheet draws the same without it.
+    fails("a source pixel changed where the reshape clears it", "kennedi-source.png is not the candidate its recipe records",
+          {"kennedi-source.png": repixelled(kept["kennedi-source.png"], (1010, 580))})
+    fails("one pixel of the text render changed", "kennedi-render.png is not the text render its recipe records",
+          {"kennedi-render.png": repixelled(kept["kennedi-render.png"])})
+    fails("its source locked as the sheet", drawn_from, {"kennedi.png": kept["kennedi-source.png"]})
+    see_through = io.BytesIO()
+    Image.open(io.BytesIO(kept["kennedi.png"])).convert("RGBA").save(see_through, "PNG")
+    fails("the same picture in another mode", drawn_from, {"kennedi.png": see_through.getvalue()})
+    folded = io.BytesIO()
+    Image.frombytes("RGB", (664, 2656), Image.open(io.BytesIO(kept["kennedi.png"])).tobytes()).save(folded, "PNG")
+    fails("the same pixels at another shape", drawn_from, {"kennedi.png": folded.getvalue()})
+    fails("a source that isn't an image", "kennedi-source.png is not a readable image", {"kennedi-source.png": b"no"})
+    small = io.BytesIO()
+    Image.new("RGB", (64, 64)).save(small, "PNG")
+    fails("a source of another size", "so it can't be reshaped", {"kennedi-source.png": small.getvalue()})
+    # The sheet redrawn from a picture the recipe's cleanup didn't make: the source still has to be the model's.
+    module = tool(root)
+    other = Image.new("RGB", (1328, 1328), "white")
+    bare, redrawn = io.BytesIO(), io.BytesIO()
+    other.save(bare, "PNG")
+    module.reshape_sheet(other, json.loads(real)).save(redrawn, "PNG")
+    fails("a source nobody rendered, everything else agreeing with it", "kennedi-source.png has no embedded graph",
+          {"kennedi-source.png": bare.getvalue(), "kennedi.png": redrawn.getvalue()},
+          candidates={**recipe["candidates"], "kennedi-candidate-83.png": sha(bare.getvalue())})
+    fails("no source", "kennedi-source.png is not on disk", {"kennedi-source.png": None})
+    fails("a file of nobody's", "extra.png: no recipe owns it", {"extra.png": kept["kennedi.png"]})
+    fails("another reshape recorded", "its recorded reshape is not what the tool records", reshape={**recipe["reshape"], "centre": 1})
+    fails("another chosen seed", "its reshape file is for seed 83, not 72", chosen_seed=72)
+    reshaping(root, blend=23)
+    fails("its reshape file edited since", drawn_from)
+    path.unlink()
+    fails("its reshape file gone", "it records reshape, which the tool does not")
+    reshaping(root, blend=101)
+    fails("a reshape file that breaks a rule", "its blend 101 is not a whole number from 1 to 100")
+    code, out = run(root, "selftest")
+    check("put back, it checks out again", not code, out.strip()[-160:])
+    stray = root / "children/reshapes/nobody.json"
+    stray.write_bytes(real)
+    code, out = run(root, "selftest")
+    check("a reshape file for someone with no profile fails selftest", code and "there is no child 'nobody' to reshape" in out,
+          out.strip()[-200:])
+    code, out = run(root, "lock-child", "kennedi", "--seed", 83, "--force")
+    check("but doesn't stop anyone else's lock", not code, out.strip()[-160:])
+    stray.unlink()
+    path.unlink()
+    code, out = run(root, "lock-child", "kennedi", "--seed", 72, "--force")
+    code2, out2 = run(root, "selftest")
+    check("a plain lock replaces a reshaped one with --force and leaves no source behind", not code and not code2
+          and sorted(folder_state(locked)) == ["kennedi-render.png", "kennedi.png", "kennedi.recipe.json"], (out + out2)[-200:])
+    path.write_bytes(real)
+    code, out = run(root, "selftest")
+    check("a reshape file added under a plain lock fails selftest", code and "kennedi-source.png is not on disk" in out,
+          out.strip()[-200:])
+
+
+def case_reshape_file_check(root):
+    """A reshape file has exactly its keys, whole numbers only, each inside its limits: both sides of every one."""
+    module = tool(root)
+    good = json.loads(reshaping(root).read_text())
+    wide = lambda **last: [{"to": 1328, "tall": 1000, "wide": 1000, **last}]
+    passes = [("Kennedi's own", good), ("Maya's own", json.loads(reshaping(root, "friend", "maya").read_text())),
+              ("no circles or marks", {**good, "round": [], "clear": []})] + [
+        (f"{key} {value}", {**good, "round": [], key: value}) for key, values in {
+            "seed": (61, 94), "centre": (0, 1327), "blend": (1, 100),
+            "bands": (wide(), wide(tall=500), wide(tall=5000), wide(wide=500), wide(wide=5000),
+                      [{"to": 1, "tall": 1000, "wide": 1000}, *wide()]),
+            "round": ([[70, 70, 40, 30]], [[1257, 1257, 40, 30]], [[2, 2, 1, 1]]),
+            "clear": ([[1, 0, 2, 1]], [[1, 0, 1327, 1328]])}.items() for value in values]
+    for label, reshape in passes:
+        check(f"a reshape file with {label} passes", module.reshape_problems(reshape) == [], module.reshape_problems(reshape))
+    band = good["bands"][0]
+    refused = [("a missing key", {k: v for k, v in good.items() if k != "clear"}, "it is not exactly"),
+               ("an extra key", {**good, "note": "x"}, "it is not exactly"), ("a list", [good], "it is not exactly")] + [
+        (f"{key} {json.dumps(value)[:60]}", {**good, key: value}, f"its {key}") for key, values in {
+            "seed": (60, 95, True, 83.0, "83", None), "centre": (-1, 1328, True, 664.0, None),
+            "blend": (0, 101, True, 1.0, "22"),
+            "bands": ([], {}, None, [None], wide(tall=499), wide(tall=5001), wide(wide=499), wide(wide=5001),
+                      wide(tall=True), wide(wide=1000.0), wide(to=1328.0), wide(to=1327), wide(to=1329), wide(note=1),
+                      [{"to": 1328, "tall": 1000}], [{**band, "to": 0}, *wide()], [{**band, "to": 1328}, *wide()],
+                      [{**band, "to": 700}, {**band, "to": 600}, *wide()]),
+            "round": (None, {}, [None], [[737, 606, 40]], [[737, 606, 40, 30, 1]], [[737, 606, 0, 30]], [[737, 606, 40, 0]],
+                      [[69, 606, 40, 30]], [[737, 69, 40, 30]], [[1258, 606, 40, 30]], [[737, 1258, 40, 30]],
+                      [[737, 606, 40, 30.0]], [[737, 606, True, 30]], [[737, 606, 40, 30], [0, 0, 1, 1]]),
+            "clear": (None, {}, [None], [[1, 0, 2]], [[0, 0, 2, 1]], [[1, -1, 2, 1]], [[2, 0, 2, 1]], [[1, 1, 2, 1]],
+                      [[1, 0, 1328, 1]], [[1, 0, 2, 1329]], [[1, 0, 2.0, 1]], [[1, False, 2, 1]])}.items()
+        for value in values]
+    for label, reshape, why in refused:
+        problems = module.reshape_problems(reshape)
+        check(f"a reshape file with {label} is refused", len(problems) == 1 and problems[0].startswith(why), problems)
+
+
+def case_reshape_circles(root):
+    """Every circle the file check accepts comes out round, and one whose ease is too narrow for the stretch is refused."""
+    module, size = tool(root), 1328
+    even = {"to": size, "tall": 1000, "wide": 1000}
+
+    def plan(radius, ease, at=(664, 664), **band):
+        return {"seed": 83, "centre": 664, "blend": 1, "bands": [{**even, **band}], "round": [[*at, radius, ease]], "clear": []}
+    held = lambda *args, **band: module.reshape_problems(plan(*args, **band)) == []
+    # The bands put a circle's edge at radius x scale from its middle, so the ease has to cover radius x (scale - 1).
+    for label, narrow, enough in (("1.6 times as tall", {"ease": 5}, {"ease": 9}), ("1.6 times as wide", {"ease": 5}, {"ease": 9})):
+        band = {"tall": 1600} if label.endswith("tall") else {"wide": 1600}
+        check(f"a circle {label} is refused with too little ease and taken with enough",
+              not held(12, narrow["ease"], **band) and held(12, enough["ease"], **band))
+    problems = module.reshape_problems(plan(12, 1, tall=1600))
+    check("the review's oval is refused, by name", len(problems) == 1 and problems[0].startswith("its round has a circle whose ease"),
+          problems)
+    check("a band that only shrinks a circle needs no more ease", held(12, 1, tall=500) and held(12, 1, wide=500))
+    # Off the centre column, a wide band just below a circle pushes its lower rows sideways.
+    sideways = {**plan(12, 20, at=(1100, 664)), "bands": [{**even, "to": 668}, {**even, "wide": 1200}]}
+    check("a circle a band's edge would push sideways, out of its ease, is refused",
+          len(module.reshape_problems(sideways)) == 1
+          and module.reshape_problems({**sideways, "round": [[664, 664, 12, 20]]}) == [])
+    disc = Image.new("RGB", (size, size), "white")
+    for y in range(-10, 11):
+        for x in range(-10, 11):
+            if x * x + y * y <= 110:
+                disc.putpixel((664 + x, 664 + y), (255, 0, 0))
+
+    def shape(image):
+        x0, y0, x1, y1 = image.convert("L").point(lambda value: 255 if value < 160 else 0).getbbox()
+        return x1 - x0, y1 - y0
+    least = next(ease for ease in range(1, 60) if held(12, ease, tall=1600))
+    drawn_disc = shape(module.reshape_sheet(disc, plan(12, least, tall=1600)))
+    check("a disc drawn with the least ease the check takes is round", abs(drawn_disc[0] - drawn_disc[1]) <= 1, (least, drawn_disc))
+
+
+def case_reshape_step(root):
+    """The step itself, on small pictures: even scales change nothing, and a stretch gives a known result."""
+    module, size = tool(root), 96
+    picture = Image.frombytes("RGB", (size, size), bytes((x * 7 + y * 13 + channel * 50 + x * y) % 256
+                                                         for y in range(size) for x in range(size) for channel in range(3)))
+    plan = lambda **changes: {"seed": 83, "centre": 48, "blend": 4, "bands": [{"to": size, "tall": 1000, "wide": 1000}],
+                              "round": [], "clear": [], **changes}
+    check("scales of 1000 return the picture pixel for pixel",
+          module.reshape_sheet(picture, plan()).tobytes() == picture.tobytes())
+    check("a circle changes nothing where the scales are even",
+          module.reshape_sheet(picture, plan(round=[[48, 48, 10, 8]])).tobytes() == picture.tobytes())
+    stretch = [{"to": 40, "tall": 800, "wide": 700}, {"to": size, "tall": 2000, "wide": 1000}]
+    result = sha(module.reshape_sheet(picture, plan(bands=stretch, centre=40, round=[[50, 70, 8, 8]], clear=[[5, 5, 9, 9]])).tobytes())
+    check("a small stretch gives the recorded pixels", result == "7f2ca0e363f3ab982ec396a5d85d95ea3a7c015f53c8d4fd52f781cccd27bcce", result)
+    blocks = Image.new("RGB", (size, size), "white")
+    blocks.paste("red", (24, 0, 72, 48))
+    blocks.paste("blue", (24, 48, 72, size))
+    out = module.reshape_sheet(blocks, plan(blend=1, bands=[{"to": 48, "tall": 1000, "wide": 1000}, {"to": size, "tall": 3000, "wide": 1000}]))
+    column = [out.getpixel((48, y)) for y in range(size)]
+    row = [out.getpixel((x, 90)) for x in range(size)]
+    check("a band three times as tall takes three times the rows, and the whole is narrowed evenly to fit",
+          abs(column.count((255, 0, 0)) - 24) <= 1 and abs(column.count((0, 0, 255)) - 72) <= 1
+          and abs(row.count((0, 0, 255)) - 24) <= 1, (column.count((255, 0, 0)), row.count((0, 0, 255))))
+    out = module.reshape_sheet(blocks, plan(blend=1, bands=[{"to": size, "tall": 1000, "wide": 500}]))
+    row = [out.getpixel((x, 90)) for x in range(size)]
+    check("a band half as wide is half as wide", abs(row.count((0, 0, 255)) - 24) <= 1, row.count((0, 0, 255)))
+    disc = Image.new("RGB", (size, size), "white")
+    for y in range(size):
+        for x in range(size):
+            if (x - 48) ** 2 + (y - 48) ** 2 <= 100:
+                disc.putpixel((x, y), (255, 0, 0))
+    tall = plan(bands=[{"to": size, "tall": 1600, "wide": 1000}])
+
+    def shape(image):
+        x0, y0, x1, y1 = image.convert("L").point(lambda value: 255 if value < 160 else 0).getbbox()
+        return x1 - x0, y1 - y0
+    without, kept = (shape(module.reshape_sheet(disc, {**tall, "round": circles})) for circles in ([], [[48, 48, 12, 16]]))
+    check("a circle is pulled into an oval by the bands, and stays round when it is kept",
+          without[1] - without[0] >= 5 and abs(kept[0] - kept[1]) <= 1, (without, kept))
+    marked = Image.new("RGB", (size, size), (200, 200, 200))
+    marked.paste("black", (30, 30, 34, 34))
+    check("a cleared mark is filled from the background beside it",
+          module.reshape_sheet(marked, plan(clear=[[30, 30, 34, 34]])).getcolors() == [(size * size, (200, 200, 200))])
+
+
+def book_locked(root, *children):
+    """Every page of the proof story locked, for each child."""
+    drawn(root, "pippa")
+    friend_drawn(root, "maya")
+    for child in children:
+        child_drawn(root, child)
+        for number in range(1, 5):
+            book_paged(root, child, number)
+
+
+def make_book(root, output, child="kennedi", cover=2, env=None):
+    return run(root, "make-book", BOOK, child, "--cover", cover, "--output", output, env=env)
+
+
+def poppler(command, *args):
+    return subprocess.run([command, *map(str, args)], capture_output=True, check=True).stdout
+
+
+def near(one, other):
+    return all(abs(a - b) <= 6 for a, b in zip(one, other))
+
+
+def stopped(call, *args):
+    """What a tool function said when it exited, or None when it didn't."""
+    try:
+        call(*args)
+    except SystemExit as stop:
+        return str(stop)
+    return None
+
+
+def case_make_book(root):
+    """make-book puts a girl's and a boy's locked pages together: a cover, then each picture with its own words."""
+    book_locked(root, "kennedi", "leo")
+    module, story = tool(root), json.loads((root / "personal-stories" / f"{BOOK}.json").read_text())
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        for child, cover in (("kennedi", 2), ("leo", 4)):
+            profile, output = json.loads((root / f"children/{child}.json").read_text()), Path(tmp) / f"{child}.pdf"
+            code, out = make_book(root, output, child, cover)
+            check(f"{child}'s book is made", not code and output.is_file() and "a cover and 4 pages" in out, out)
+            info = poppler("pdfinfo", output).decode()
+            check("it has five 6 by 8.5 inch pages and the title is its name",
+                  re.search(r"Pages:\s+5\n", info) and "432 x 612 pts" in info
+                  and re.search(rf"Title:\s+{profile['name']} Meets Pippa\n", info), info)
+            raw = output.read_bytes()
+            catalog = re.search(rb"<<[^<>]*/Type /Catalog[^<>]*>>", raw).group()
+            wishes = re.search(rb"/ViewerPreferences (\d+) 0 R", catalog)
+            wishes = wishes and re.search(rb"\n%s 0 obj\s*<<([^<>]*)>>" % wishes.group(1), raw).group(1)
+            check("it asks to open full screen, and outside it for one scrolling column, a fitted window and no side panel",
+                  b"/PageMode /FullScreen" in catalog and b"/PageLayout /OneColumn" in catalog
+                  and wishes and b"/FitWindow true" in wishes and b"/NonFullScreenPageMode /UseNone" in wishes, (catalog, wishes))
+            texts = [" ".join(page.split()) for page in poppler("pdftotext", "-raw", output, "-").decode().split("\f")[:-1]]
+            check("the cover holds the title and each page its own paragraph, word for word",
+                  texts == [f"{profile['name']} Meets Pippa"] + [" ".join(p.split()) for p in module.paragraphs(
+                      module.fill(story["text"], profile))], texts)
+            fonts = [line.split() for line in poppler("pdffonts", output).decode().splitlines()[2:]]
+            check("both fonts are inside the file, and it names no other", len(fonts) == 2 and all(f[-5] == "yes" for f in fonts)
+                  and {f[0].split("+")[1] for f in fonts} == {"Baloo2-Bold", "Nunito-SemiBold"}, fonts)
+            images = [line.split() for line in poppler("pdfimages", "-list", output).decode().splitlines()[2:]]
+            check("each page has one picture, a full-size JPEG",
+                  [(i[0], *i[3:5], i[8]) for i in images] == [(str(n), "1328", "1328", "jpeg") for n in range(1, 6)], images)
+            poppler("pdftoppm", "-r", 72, "-png", output, Path(tmp) / child)
+            shown = [Image.open(path).convert("RGB") for path in sorted(Path(tmp).glob(f"{child}-*.png"))]
+            locked = [Image.open(root / book_folder(child, "locked") / f"page-0{n}.png").convert("RGB") for n in range(1, 5)]
+            check("the cover shows its page's picture under the title, and each page its own above the words",
+                  near(shown[0].getpixel((130, 310)), locked[cover - 1].getpixel((400, 400)))
+                  and all(near(page.getpixel((130, 130)), art.getpixel((400, 400))) for page, art in zip(shown[1:], locked))
+                  and len({art.getpixel((400, 400)) for art in locked}) == 4)
+            check("a picture reaches every edge of its place",
+                  all(near(page.getpixel(at), (250, 244, 230)) for page in shown[1:]
+                      for at in ((1, 1), (430, 1), (1, 430), (430, 430))) and near(shown[1].getpixel((1, 436)), (253, 246, 231)))
+            poppler("pdfimages", "-all", output, Path(tmp) / f"{child}-art")
+            held = output.read_bytes() + b"".join(path.read_bytes() for path in Path(tmp).glob(f"{child}-art*"))
+            check("it holds no prompt, recipe or folder name",
+                  not [word for word in (b"KSampler", b"prompt", b"qwen", b"watercolor", str(root).encode()) if word in held])
+            again = Path(tmp) / f"{child}-again.pdf"
+            make_book(root, again, child, cover)
+            check("made again, it is the same bytes", again.read_bytes() == output.read_bytes())
+        code, out = run(root, "selftest")
+        check("selftest still passes, and the storybook holds no book", not code and not list(root.rglob("*.pdf")), out)
+
+
+def case_make_book_refusals(root):
+    """make-book refuses what it can't make a sound book from, and leaves nothing behind."""
+    book_locked(root, "kennedi")
+    locked, story_path = root / book_folder("kennedi", "locked"), root / "personal-stories" / f"{BOOK}.json"
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp, tempfile.TemporaryDirectory(prefix="story-keep-") as keep:
+        out_dir = Path(tmp)
+
+        def held():
+            return {path.name: os.readlink(path) if path.is_symlink() else path.read_bytes() for path in out_dir.iterdir()}
+
+        def refused(label, *words, output=out_dir / "book.pdf", **options):
+            before = held()
+            code, out = make_book(root, output, **options)
+            check(f"refused: {label}", code and all(word in out for word in words) and "Traceback" not in out
+                  and held() == before, out)
+
+        def changed(path, data, label, *words):
+            kept = path.read_bytes()
+            path.write_bytes(data)
+            refused(label, *words)
+            path.write_bytes(kept)
+
+        def retold(label, *words, **fields):
+            changed(story_path, json.dumps({**json.loads(story_path.read_text()), **fields}).encode(), label, *words)
+
+        for some in (some for size in (1, 2, 3) for some in combinations((1, 2, 4), size)):
+            files = [path for n in some for path in locked.glob(f"page-0{n}.*")]
+            for path in files:
+                shutil.move(path, Path(keep) / path.name)
+            refused(f"pages {some} aren't locked", f"missing locked pages {', '.join(map(str, some))};")
+            for path in files:
+                shutil.move(Path(keep) / path.name, path)
+        page = Image.open(locked / "page-02.png")
+        meta, repainted = PngInfo(), io.BytesIO()
+        meta.add_text("prompt", page.info["prompt"])
+        Image.new("RGB", page.size, "red").save(repainted, "PNG", pnginfo=meta)
+        changed(locked / "page-02.png", repainted.getvalue(), "a locked picture changed", "page-02.png has changed since it was locked")
+        story = json.loads(story_path.read_text())
+        story["pages"][0]["place"] = "a straight road"
+        retold("the story changed after the lock", "page-01.recipe.json", pages=story["pages"])
+        sheet = root / CHILD_LOCKED / "kennedi.png"
+        changed(sheet, sheet.read_bytes() + b"\0", "the child's sheet changed after the lock", "page-01.recipe.json")
+        for cover in (-1, 0, 5):
+            refused(f"cover {cover}", "has pages 1 to 4", cover=cover)
+        retold("a letter the title's font lacks", "the title has '\u017e'", title="{name} Meets Bo\u017eka")
+        retold("a title that can't fit", "don't fit", "13 points: the title", title="{name} Meets Pippa " * 30)
+        existing = out_dir / "mine.pdf"
+        existing.write_bytes(b"mine")
+        refused("a file is there already", "exists already", output=existing)
+        (out_dir / "dangling.pdf").symlink_to(out_dir / "nowhere.pdf")
+        refused("a dangling link is there already", "exists already", output=out_dir / "dangling.pdf")
+        (out_dir / "dangling.pdf").unlink()
+        refused("the folder doesn't exist", "there is no folder", output=out_dir / "none" / "book.pdf")
+        refused("inside the storybook", "which is public", output=root / "book.pdf")
+        refused("inside the repository, beside the storybook", "which is public", output=root.parent / "book.pdf")
+        (Path(keep) / "link").symlink_to(root / "canon")
+        refused("inside the repository, through a link", "which is public", output=Path(keep) / "link" / "book.pdf")
+        check("and nothing was written in the repository", not list(root.parent.rglob("*.pdf")))
+        (Path(keep) / "reportlab").mkdir()
+        (Path(keep) / "reportlab/__init__.py").write_text("raise ImportError('not installed')")
+        without = {"PYTHONPATH": keep}
+        refused("ReportLab isn't installed", "sudo apt install python3-reportlab", env=without)
+        for command in (("selftest",), ("book-ready", BOOK, "kennedi"), ("--help",)):
+            code, out = run(root, *command, env=without)
+            check(f"{command[0]} runs without ReportLab", not code, out)
+        for cover in (1, 4):
+            code, out = make_book(root, out_dir / f"cover-{cover}.pdf", cover=cover)
+            check(f"cover {cover} is allowed", not code, out)
+
+
+def case_make_book_words(root):
+    """The words' size, line breaks and letters, on both sides of each limit; and the file is written whole or not
+    at all."""
+    module = tool(root)
+    _, _, metrics = module.reportlab()
+    check("lines break only between words, at exactly the width",
+          module.broken_lines("aa bb  cc", 5, len) == ["aa bb", "cc"] and module.broken_lines("aa bb cc", 4, len) == ["aa", "bb", "cc"])
+    check("a word as wide as the page fits, and a wider one doesn't",
+          module.broken_lines("a bbbbb", 5, len) == ["a", "bbbbb"] and module.broken_lines("a bbbbbb", 5, len) is None)
+    style = {"font": "none", "sizes": range(18, 12, -1), "leading": 1.5}
+    narrow = lambda text, font, size: 300 * len(text.split())     # one word a line: 144 points hold 7 lines at 13 and 5 at 18
+    lines = lambda count: " ".join(["word"] * count)
+    sizes = [module.set_words([lines(1), lines(count)], style, narrow)[0] for count in (5, 6, 7, 8)]
+    check("one size for all, the largest at which the longest fits", sizes == [18, 16, 13, None], sizes)
+    check("and the ones too long at the smallest size are named",
+          module.set_words([lines(8), lines(7), lines(9)], style, narrow) == (None, [lines(8), lines(9)]))
+    check("the words may be 18 to 13 points", list(module.WORDS_TYPE["sizes"]) == [18, 17, 16, 15, 14, 13])
+    roots = [json.loads(path.read_text()) for path in sorted((root / "personal-stories").glob("*.json"))]
+    heroes = [json.loads(path.read_text()) for path in sorted((root / "children").glob("*.json"))]
+    fitted = [module.set_words(module.paragraphs(module.fill(story["text"], hero)), module.WORDS_TYPE, metrics.stringWidth)[0]
+              for story in roots for hero in heroes]
+    check("every story here fits for every child here", len(fitted) >= 6 and all(fitted), fitted)
+    art = io.BytesIO()
+    noted = PngInfo()
+    noted.add_text("comment", "a private note")
+    Image.new("RGB", (64, 64), "red").save(art, "PNG", pnginfo=noted)
+    art = art.getvalue()
+    long = "word " * 300
+    check("a page's missing letters are named, each once, by page",
+          stopped(module.book_pdf, "Ren\u00e9e", ["Ren\u00e9e\u2019s day", "\u0141ukasz \u0141 \u674e"], [art, art], 1)
+          == "the book's fonts can't draw every letter: page 2 has '\u0141', '\u674e'")
+    check("a page whose words don't fit is named", (stopped(module.book_pdf, "T", ["a", long, "b"], [art] * 3, 1) or "")
+          .endswith("13 points: page 2"))
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        made = Path(tmp) / "book.pdf"
+        module.write_new(made, module.book_pdf("Ren\u00e9e", ["Ren\u00e9e\u2019s \u201cday\u201d"], [art], 1))
+        text = poppler("pdftotext", "-raw", made, "-").decode()
+        check("accents and curly quotes print", "Ren\u00e9e\u2019s \u201cday\u201d" in text, text)
+        poppler("pdfimages", "-all", made, Path(tmp) / "art")
+        check("a note inside a picture isn't copied into the book",
+              not any(b"private" in path.read_bytes() for path in Path(tmp).iterdir()))
+        whole = made.read_bytes()
+        check("a file that got there first is left alone",
+              "exists already" in (stopped(module.write_new, made, b"other") or "") and made.read_bytes() == whole)
+        before = folder_state(Path(tmp))
+        real, module.os.replace = module.os.replace, lambda *_: (_ for _ in ()).throw(OSError("disk full"))
+        try:
+            module.write_new(Path(tmp) / "new.pdf", b"new")
+            failed = False
+        except OSError:
+            failed = True
+        finally:
+            module.os.replace = real
+        check("a write that fails leaves nothing behind", failed and folder_state(Path(tmp)) == before)
+
+
+def case_make_book_reads_under_the_lock(root):
+    """The pages are checked and read under the art lock, and only the bytes that were checked are printed."""
+    book_locked(root, "kennedi")
+    module, events = tool(root), []
+    module.STORYBOOK = root.resolve()
+    real_lock, real_check = module.art_lock, module.book_lock_problems
+
+    @module.contextlib.contextmanager
+    def art_lock():
+        with real_lock():
+            events.append("locked")
+            yield
+            events.append("released")
+
+    def book_lock_problems(*args):
+        problems = real_check(*args)
+        events.append("checked")
+        if swap:
+            page = root / book_folder("kennedi", "locked") / "page-03.png"
+            page.write_bytes(page.read_bytes() + b"\0")
+        return problems
+    module.art_lock, module.book_lock_problems = art_lock, book_lock_problems
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        args = lambda name: SimpleNamespace(story=BOOK, child="kennedi", cover=1, output=Path(tmp) / name)
+        swap = False
+        module.cmd_make_book(args("one.pdf"))
+        check("the check happens under the lock", events == ["locked", "checked", "released"], events)
+        swap = True
+        why = stopped(module.cmd_make_book, args("two.pdf"))
+        check("a picture swapped after its check stops the book",
+              "page-03.png changed while" in (why or "") and sorted(p.name for p in Path(tmp).iterdir()) == ["one.pdf"], why)
+
+
 def main():
     cases = [case_fresh_storybook, case_character_lock_selftest, case_refusals, case_candidate_is_not_its_recipe, case_licence_allowlist,
              case_canon_change, case_lock_is_its_character, case_real_folders_only,
@@ -2647,11 +3386,14 @@ def main():
              case_lost_comfy_keeps_finished_seeds, case_resume_needs_the_same_recipe, case_character_sets_resume_too,
              case_bad_replies_are_not_kept, case_child_sheets, case_profile_check, case_personal_story_check,
              case_two_stage_sheets, case_two_stage_resume, case_v1_locks_still_hold, case_story_editions, case_second_edition,
-             case_filling, case_book_page_lock_selftest, case_book_lock_follows_its_inputs, case_book_refusals,
+             case_filling, case_picture_scenes, case_book_page_lock_selftest, case_book_lock_follows_its_inputs, case_book_refusals,
              case_friend_sheets, case_friend_profile_check, case_friend_names, case_mixing_rule,
              case_book_lock_follows_friends, case_lightning_pages, case_render_comparisons,
              case_book_ready_missing, case_book_ready_valid_and_invalid,
-             case_runtime_record_and_resume, case_runtime_drift_and_validation, case_paired_proof, case_v1_step_comparison, case_actor_scene_proof, case_contact_sheet_reference_width, case_page_format_stability, case_page_format_boundaries]
+             case_runtime_record_and_resume, case_runtime_drift_and_validation, case_paired_proof, case_v1_step_comparison, case_actor_scene_proof, case_contact_sheet_reference_width, case_page_format_stability, case_page_format_boundaries,
+             case_reshaped_sheets, case_reshape_refusals, case_reshape_lock_checks, case_reshape_file_check, case_reshape_circles,
+             case_reshape_step, case_make_book, case_make_book_refusals, case_make_book_words,
+             case_make_book_reads_under_the_lock]
     for case in cases:
         print(f"\n== {case.__name__}: {case.__doc__}")
         with tempfile.TemporaryDirectory(prefix="story-test-") as tmp:

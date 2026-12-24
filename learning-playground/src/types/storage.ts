@@ -20,9 +20,10 @@ export interface ParentSettings {
   sound_enabled: boolean;
   speech_enabled: boolean;
   /**
-   * Preferred prompt voice. undefined or 'voice-pack:tara' = the recorded
-   * Tara voice pack (default); 'voice-pack:emma' / 'voice-pack:dad' = the
-   * other recorded packs; 'device' = the device's default speech synthesis;
+   * Preferred prompt voice. undefined or 'voice-pack:mia' = the recorded
+   * Mia voice pack (default); 'voice-pack:tara' / 'voice-pack:emma' = the
+   * other recorded packs (a pack the app no longer ships, such as the retired
+   * 'voice-pack:dad', plays the default pack); 'device' = the device's default speech synthesis;
    * any other value = that specific device voiceURI.
    */
   speech_voice_uri?: string;

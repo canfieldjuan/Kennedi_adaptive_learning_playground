@@ -470,9 +470,12 @@ and must also document every legacy asset family it modifies or re-exports.
 
 - **Asset family:** Recorded prompt/narration voice pack ("Dad")
 - **Game:** All games; parent-picker option (Tara remains the default)
-- **Status:** `look_approved` (owner listen-approvals 2026-07-13: v2 sample
-  set signed off; story pacing tuned to calm + atempo 0.96 by the owner;
-  phonics respelling variant A picked by the owner)
+- **Status:** `retired` 2026-12-19 — Kennedi doesn't like it ("doesn't
+  sound exactly like me", the owner). The pack, its manifest, its clips and
+  its generator recipe were removed from the app and the repository; a
+  device still set to Dad plays the default pack (Mia). The record below is
+  kept for history; the files are in git history before the removal.
+  (Was `look_approved`, owner listen-approvals 2026-07-13.)
 - **Production path(s):** `public/assets/audio/voice/dad/<id>.mp3`
 - **Editable source path(s):** `src/content/voice/dad-voice-manifest.json`
   + `scripts/voice/generate_voice_pack.py` (--pack dad recipe incl. the
@@ -594,3 +597,43 @@ Paths in this entry are from the repository root, not `learning-playground/`.
   and a new pick, never a retouched PNG. AI output is not assumed exclusive or
   copyrightable. Child sheets (Kennedi, Leo), friend sheets and book pages are
   not in this entry: none is committed or locked here.
+
+
+## Addition garden first playable
+
+- **Asset family / game:** Apple garden environment, explorer, Bear, tree, apples and picnic table.
+- **Status:** base garden and character look accepted by the operator ("Looks good"); new handoff motion is `draft` pending its rendered preview review.
+- **Editable source:** `design-source/addition-garden/{garden,explorer,bear,tree,apple,table}.svg`.
+- **Production use:** those same canonical local SVGs imported by `src/modules/addition-garden/GardenScene.ts`; Vite emits local production assets or inline SVG. No duplicate hand-maintained export, hosted viewer or authoring-tool runtime.
+- **Creator / date / tool:** Codex session for Juan, 2026-11-26; original SVG paths, shapes and gradients authored as text; Inkscape used only to render the contact sheet.
+- **Origin category:** A for the new garden family; B for the unchanged existing Number Train icon reused from `src/modules/home/home-icons.ts` in the Math chooser. No stock, library, third-party character, external font or traced asset. Original authored forms reconstruct the accepted garden concept's composition and clothing, not any branded character or artist style.
+- **AI assistance:** Codex-authored vector source; the user-approved generated concept served as a visual reference only. No generative-image output is incorporated into production assets. The concept itself is not committed.
+- **Source URL / third-party license / attribution:** not applicable; no third-party art resources incorporated. Editable project source is freely modifiable and distributable with this project, including commercial/software/public-repository distribution. No authoring subscription is needed.
+- **Owner direction:** after the playable preview the operator said "Looks good", then explicitly requested a visible per-apple handoff. Existing identities stay intact; the canonical explorer right arm is grouped and the Bear arm is animated from its existing group, with invisible hand landmarks. Bear is rendered inline to articulate the original source. No replacement artwork or external asset.
+- **Proof artifacts:** durable aliases `garden-contact-sheet`, `garden-desktop`, `garden-mobile`, `garden-picnic`, `garden-mobile-picnic`; hashes in the implementation report/PR. Proof lives outside the worktree.
+- **Scope:** one representative first playable. New narration uses the existing device-speech fallback. No mastery, learning-progress or durable ownership-history claim.
+
+## Sparkle Snakes 3D · lagoon and Home entry
+
+- **Status** — look_approved. The owner accepted the playable preview on
+  2026-12-22 and requested its addition to Playground Home. The new button
+  adapts the same teal character as inline SVG in `src/modules/home/HomeScreen.ts`.
+  The house icon lives in `prototype/index.html`. Both are project-original
+  code drawings by Codex, created 2026-12-22.
+- **Source and creator** — original scripted meshes by Codex for this project
+  in `design-source/sparkle-3d/sculpt.py` using Blender 5.2.2. Editable water,
+  lighting, materials and motion in `prototype/light.ts` and `prototype/scene.ts`.
+  Original small vector icon in `prototype/public/spark.svg`.
+- **Export** — `prototype/pond.glb`, containing the head, dragon, armor,
+  rival body, pearl and pond plants. Category A original procedural geometry.
+  AI-assisted code, no image generation, stock models or third-party characters.
+  The project can edit and distribute these original assets in software
+  and source, including commercial use. No third-party art or subscription
+  is required. The site build emits the page and assets in `dist/prototype/`.
+- **Third party** — Lilita One by Juan Montoreano from
+  [Fontsource](https://fontsource.org/fonts/lilita-one), Category C, SIL OFL
+  1.1. The unmodified font may be bundled with the app including its notice
+  at `prototype/public/Lilita-One-OFL.txt`. Babylon.js core and glTF loader
+  are Apache-2.0 software. The Vite build includes dependency licenses.
+- **Visual checks** — regenerate picker, arena, showdown, result and portrait
+  views via `prototype/check.mjs`. Physical iPad verification remains open.

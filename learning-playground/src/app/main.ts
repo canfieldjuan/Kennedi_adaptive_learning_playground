@@ -5,6 +5,12 @@
  * physical interaction and emotional feedback preschool-safe."
  */
 
+import { renderGarden, destroyGarden, renderLinkedPicnicAdventure, renderMathGardenMenu } from '../modules/addition-garden/GardenScene';
+import { renderBearTakeaway, destroyBearTakeaway } from '../modules/addition-garden/BearTakeaway';
+import { destroyLinkedPicnic } from '../modules/addition-garden/LinkedPicnic';
+import { destroyHungryWorm, renderHungryWorm } from '../modules/hungry-worm/HungryWorm';
+import { destroyLearningRunner, isLearningRunnerResting, renderLearningRunner } from '../modules/learning-runner/LearningRunner';
+import { renderBreakScreen, destroyBreakScreen } from '../modules/break-screen/BreakScreen';
 import '../styles/base.css';
 import '../styles/child-ui.css';
 import '../styles/parent-ui.css';
@@ -24,10 +30,7 @@ import {
 import { AudioService } from '../core/audio';
 import { SpeechService } from '../core/speech';
 import { VoicePackSpeech } from '../core/voice-pack';
-import type { VoiceManifest } from '../core/voice-lines';
-import emmaVoiceManifest from '../content/voice/emma-voice-manifest.json';
-import taraVoiceManifest from '../content/voice/tara-voice-manifest.json';
-import dadVoiceManifest from '../content/voice/dad-voice-manifest.json';
+import { VOICE_PACKS } from '../content/voice/voice-packs';
 import { StorageService } from '../core/storage';
 import { applyParentApprovedDifficulty } from '../core/parent-difficulty-application';
 import type { LearningActivity } from '../types/activity';
@@ -82,32 +85,74 @@ for (const activity of APPROVED_ACTIVITIES) {
 // — Services —
 const storage = new StorageService();
 const settings = storage.getSettings();
-// The Emma voice pack speaks known lines from local recorded clips; anything
-// unpacked (or a parent-chosen device voice) goes through speech synthesis.
-const speech = new VoicePackSpeech(new SpeechService(settings.speech_enabled), [
-  taraVoiceManifest as unknown as VoiceManifest,
-  emmaVoiceManifest as unknown as VoiceManifest,
-  dadVoiceManifest as unknown as VoiceManifest,
-]);
+// Recorded voice packs speak known lines from local clips; the first pack
+// (Mia) is the default. Anything unpacked (or a parent-chosen device voice)
+// goes through speech synthesis.
+const speech = new VoicePackSpeech(new SpeechService(settings.speech_enabled), VOICE_PACKS);
 speech.setVoiceURI(settings.speech_voice_uri);
 const audio = new AudioService(settings.sound_enabled);
 const sessionId = createSessionId();
 const childId = 'local-child';
-const sessionTimer = new SessionTimer(settings.session_limit_minutes);
+// Session time counts only while a game is on screen and the page is visible
+// (contract: docs/work-contracts/session-limit-every-game.md).
+let onGameScreen = false;
+let currentRoute: Route | null = null;
+const sessionTimer = new SessionTimer(settings.session_limit_minutes, {
+  // The Learning Runner rests at the limit (its own stop) and stays resting;
+  // resting is not play, even after a new session starts.
+  isPlaying: () => onGameScreen && document.visibilityState === 'visible' && !isLearningRunnerResting(),
+});
 const parentGateState = createParentGateState();
 
 // — App container —
 const app = document.getElementById('app')!;
 
 // — Session timer —
+const BREAK_LINE = 'Time for a break! You did great today.';
+
+/** Every screen except Home and the parent area is a game. */
+function isGameRoute(route: Route): boolean {
+  return route.view !== 'home' && route.view !== 'parent';
+}
+
+/** The Learning Runner has its own quiet stop at the limit (its own contract). */
+function usesBreakScreen(route: Route): boolean {
+  return isGameRoute(route) && route.view !== 'learning-runner';
+}
+
+function showBreakScreen(): void {
+  destroyViews();
+  onGameScreen = false;
+  renderBreakScreen(app);
+  speech.speak(BREAK_LINE);
+}
+
 sessionTimer.onLimitReached(() => {
-  speech.speak("Time for a break! You did great today.");
+  if (currentRoute && usesBreakScreen(currentRoute)) showBreakScreen();
+  else speech.speak(BREAK_LINE);
 });
 sessionTimer.start();
 
 // — Route handler —
 function handleRoute(route: Route): void {
-  // Destroy existing views
+  currentRoute = route;
+  if (usesBreakScreen(route) && sessionTimer.limitReached()) {
+    showBreakScreen();
+    return;
+  }
+  destroyViews();
+  onGameScreen = isGameRoute(route);
+  renderRoute(route);
+}
+
+/** Destroy every view, the break screen included. */
+function destroyViews(): void {
+  destroyBreakScreen();
+  destroyGarden();
+  destroyHungryWorm();
+  destroyLearningRunner();
+  destroyBearTakeaway();
+  destroyLinkedPicnic();
   destroyHomeScreen();
   destroyParentGate();
   destroyParentPanel();
@@ -121,10 +166,33 @@ function handleRoute(route: Route): void {
   destroyWordBuilderActivity();
   destroyNumberTrainActivity();
   app.innerHTML = '';
+}
 
+function renderRoute(route: Route): void {
   switch (route.view) {
     case 'home':
       renderHomeScreen(app, speech);
+      break;
+    case 'hungry-worm':
+      renderHungryWorm(app, audio);
+      break;
+    case 'learning-runner':
+      renderLearningRunner(app, speech, audio, () => sessionTimer.limitReached());
+      break;
+    case 'math':
+      renderMathGardenMenu(app, speech);
+      break;
+    case 'garden':
+      renderGarden(app, speech);
+      break;
+    case 'garden-takeaway':
+      renderBearTakeaway(app, speech);
+      break;
+    case 'garden-linked-picnic':
+      renderLinkedPicnicAdventure(app, speech);
+      break;
+    case 'garden-picnic-order':
+      renderLinkedPicnicAdventure(app, speech, 'picnic-order');
       break;
     case 'parent': {
       const parentGateSettings = storage.getSettings();

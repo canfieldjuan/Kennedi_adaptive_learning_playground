@@ -3,6 +3,10 @@
 ## Goal
 Adjust challenge based on recent mastery without creating pressure, addiction, or frustration.
 
+These rules govern learning. [Arcade rounds](arcade-play.contract.md) can
+use a clock, opponent difficulty and visible defeat independently of mastery.
+Losing a round or retrying never counts as an incorrect or abandoned lesson.
+
 ## Promotion rule
 Promote skill level when:
 - recent accuracy >= 80%

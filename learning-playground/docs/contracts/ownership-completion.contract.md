@@ -11,6 +11,12 @@ This contract governs new primary games and every maturity pass over an
 existing primary game. It does not change curriculum, mastery, transfer,
 parent approval, or evidence rules.
 
+In [arcade play](arcade-play.contract.md), the child's play changes the
+world. A chosen character in its final form can be the result, even on
+defeat. Carry the exact choice through the action, automatic finale and
+inspectable result. A local last-result view can preserve that appearance
+without a score history. Choosing a look before play counts as ownership.
+
 ## Child Principle #1: Transformative Agency
 
 **The child should change the world, not merely answer questions about it.**
@@ -101,7 +107,7 @@ Ownership choices are:
 
 ## Bounded Enrichment
 
-The default task-oriented game rhythm is:
+The default learning game rhythm is:
 
 ```txt
 one core learning action -> one or two ownership actions -> one payoff
@@ -164,7 +170,7 @@ unscored choice during the primary-game experience.
 A primary game is ownership-complete only when automated and visual checks
 prove:
 
-- the learning action visibly changes world state;
+- the core learning or play action visibly changes world state;
 - at least one unscored choice appears in the completion object;
 - the same completion object drives the payoff and preserved view;
 - the exact visible choices survive delivery, transition, and revisit;
@@ -173,8 +179,9 @@ prove:
 - expressive choices do not affect scoring or learning evidence;
 - persistence is local, bounded, exportable, clearable, and malformed-data
   safe;
-- the flow stays preschool-safe and does not add physical difficulty, time
-  pressure, clutter, or reading dependency.
+- the flow stays preschool-safe and adds no clutter or reading dependency.
+  Only an arcade challenge can introduce timed or physical difficulty.
+  Keep learning, creation, customization and inspection free of that pressure.
 
 Browser verification must cover the completed result before transition and the
 same result after revisit on desktop and mobile. Structural tests alone cannot
