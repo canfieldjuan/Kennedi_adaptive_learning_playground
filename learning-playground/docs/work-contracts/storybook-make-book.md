@@ -165,3 +165,41 @@ can set environment variables, and the test copy includes the fonts.
   repository, now fixed.
 - The real book was made twice with the same bytes, and all five of its pages
   were looked at. It is private and not in this repository.
+
+## Contract Amendments
+
+### Amendment 1: Ask to Open Full Screen
+
+**Status: PROPOSED, 2026-12-23. No code until the operator accepts.** The
+operator, on tablets: "Let's keep it scrollable instead. Can we at least make
+the pdf full screen when it's open?"
+
+**Behaviour.** Every book `make-book` writes carries four opening requests:
+
+- open full screen;
+- outside full screen, show the pages as one scrolling column;
+- fit the window to the page;
+- on leaving full screen, show no side panel.
+
+**These are requests, and the reading app decides.** Many tablet apps may
+ignore them, and an app that grants full screen may turn pages one at a time
+instead of scrolling. The book must read the same where they are ignored.
+
+**Must not change:** the pages, words, pictures, fonts, page size, failure
+cases, and same inputs, same bytes. Books already made stay as they are.
+
+**Correct fix must touch:** `book_pdf` in `story-recipe.py`, `case_make_book` in
+its tests, and this contract.
+
+**Settling evidence**
+
+- Fail-first: the new check fails on the tool as it is.
+- The four requests are read back from a made book, and removing any one of
+  them fails the tests.
+- Every page of Kennedi's book draws the same pixels with and without them.
+- Full suite, `selftest` and the contract check.
+- What a real iPad, Android or Amazon tablet does is not something these tests
+  can show. The operator has a test copy to try.
+
+**Concurrency:** no change. **Out of scope:** a swipe book, and putting books
+online.
