@@ -165,3 +165,55 @@ can set environment variables, and the test copy includes the fonts.
   repository, now fixed.
 - The real book was made twice with the same bytes, and all five of its pages
   were looked at. It is private and not in this repository.
+
+## Contract Amendments
+
+### Amendment 1: Ask to Open Full Screen
+
+**Status: ACCEPTED by the operator, 2026-12-23 ("yes, add it to all new
+books").** The operator, on tablets: "Let's keep it scrollable instead. Can we at least make
+the pdf full screen when it's open?"
+
+**Behaviour.** Every book `make-book` writes carries four opening requests:
+
+- open full screen;
+- outside full screen, show the pages as one scrolling column;
+- fit the window to the page;
+- on leaving full screen, show no side panel.
+
+**These are requests, and the reading app decides.** Many tablet apps may
+ignore them, and an app that grants full screen may turn pages one at a time
+instead of scrolling. The book must read the same where they are ignored.
+
+**Must not change:** the pages, words, pictures, fonts, page size, failure
+cases, and same inputs, same bytes. Books already made stay as they are.
+
+**Correct fix must touch:** `book_pdf` in `story-recipe.py`, `case_make_book` in
+its tests, and this contract.
+
+**Settling evidence**
+
+- Fail-first: the new check fails on the tool as it is.
+- The four requests are read back from a made book, and removing any one of
+  them fails the tests.
+- Every page of Kennedi's book draws the same pixels with and without them.
+- Full suite, `selftest` and the contract check.
+- What a real iPad, Android or Amazon tablet does is not something these tests
+  can show. The operator has a test copy to try.
+
+**Concurrency:** no change. **Out of scope:** a swipe book, and putting books
+online.
+
+**Cold diff audit,** read against `origin/main` (b0f9feb) on 2026-12-23.
+
+- Gaps: none. Only the four requests in `book_pdf` and one check in
+  `case_make_book` change.
+- Fail-first: the new check failed for both books on the tool as it was.
+- 912 of 912 checks pass, and `selftest` finds 0 problems.
+- Removing any one of the four requests fails the tests: 4 of 4 caught.
+- Kennedi's book, made with and without them, draws the same pixels and holds
+  the same words. Made twice, it is the same bytes. A strict PDF reader (pypdf)
+  reads all four back.
+- The operator's first test copy had a badly written scrolling request, which
+  came from the throwaway code. It was replaced with a book made by the tool.
+- Not shown here: what any real tablet does.

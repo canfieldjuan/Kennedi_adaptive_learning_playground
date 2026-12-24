@@ -3181,6 +3181,13 @@ def case_make_book(root):
             check("it has five 6 by 8.5 inch pages and the title is its name",
                   re.search(r"Pages:\s+5\n", info) and "432 x 612 pts" in info
                   and re.search(rf"Title:\s+{profile['name']} Meets Pippa\n", info), info)
+            raw = output.read_bytes()
+            catalog = re.search(rb"<<[^<>]*/Type /Catalog[^<>]*>>", raw).group()
+            wishes = re.search(rb"/ViewerPreferences (\d+) 0 R", catalog)
+            wishes = wishes and re.search(rb"\n%s 0 obj\s*<<([^<>]*)>>" % wishes.group(1), raw).group(1)
+            check("it asks to open full screen, and outside it for one scrolling column, a fitted window and no side panel",
+                  b"/PageMode /FullScreen" in catalog and b"/PageLayout /OneColumn" in catalog
+                  and wishes and b"/FitWindow true" in wishes and b"/NonFullScreenPageMode /UseNone" in wishes, (catalog, wishes))
             texts = [" ".join(page.split()) for page in poppler("pdftotext", "-raw", output, "-").decode().split("\f")[:-1]]
             check("the cover holds the title and each page its own paragraph, word for word",
                   texts == [f"{profile['name']} Meets Pippa"] + [" ".join(p.split()) for p in module.paragraphs(
