@@ -170,8 +170,8 @@ can set environment variables, and the test copy includes the fonts.
 
 ### Amendment 1: Ask to Open Full Screen
 
-**Status: PROPOSED, 2026-12-23. No code until the operator accepts.** The
-operator, on tablets: "Let's keep it scrollable instead. Can we at least make
+**Status: ACCEPTED by the operator, 2026-12-23 ("yes, add it to all new
+books").** The operator, on tablets: "Let's keep it scrollable instead. Can we at least make
 the pdf full screen when it's open?"
 
 **Behaviour.** Every book `make-book` writes carries four opening requests:
