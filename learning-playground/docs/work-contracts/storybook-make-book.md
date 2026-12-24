@@ -106,3 +106,62 @@ beside its final name, then moved into place only if that name is still free.
   Fuller fonts are needed before books are made for other families.
 - A web reader, narration, emailing the book, and the nightly broadcast.
 - New cover art, and pages for screen readers.
+
+## Cold Diff Audit
+
+Read against `origin/main` (ab87757) on 2026-12-23.
+
+### Gaps
+
+- change without contract trace: none.
+- contract requirement not delivered: none.
+- protected surface touched: none. No story, profile, sheet, prompt, template or
+  setting has a changed line.
+- Noted: "inside this repository" means any folder under a copy of it that has
+  `storybook/tools/story-recipe.py`. An old checkout from before that file
+  existed isn't recognised.
+- Noted: a computer that loses power in the instant the file is saved can leave
+  an empty file with the book's name.
+
+### Change By Change Reconstruction
+
+`storybook/tools/story-recipe.py`:
+
+- `:201` the page's size, margins, colours and type. `:206` the fonts come from
+  beside the tool, so a private storybook needs no copy.
+- `:2024` `reportlab` is the only place ReportLab is loaded.
+- `:2038` to `:2056` find letters the font lacks, break lines, and choose the
+  one size for the book.
+- `:2069` `book_pdf` lays the pages out and returns the file's bytes. The
+  pictures' own notes are dropped.
+- `:2115` `book_output` refuses a missing folder and this repository. `:2126`
+  `write_new` takes the name first, so it can't replace a file, and cleans up if
+  the write fails.
+- `:2142` `make-book` checks and reads the pages under the art lock and compares
+  each picture's bytes with its lock's record before using them.
+- `:2308` `book_lock_problems` is the check that was inside
+  `child_and_book_problems`, moved so that `make-book` uses it too.
+
+`storybook/fonts/`: the workbook's two fonts at one weight each, and the OFL.
+
+`.github/workflows/storybook-quality.yml`: installs ReportLab and Poppler.
+
+`storybook/tools/test-story-recipe.py`: four new cases and their helpers. `run`
+can set environment variables, and the test copy includes the fonts.
+
+### Contract Traceability
+
+- Every changed file is named under Correct Fix Must Touch.
+
+### Evidence
+
+- Fail-first: on the old tool the new cases fail or crash.
+- 910 of 910 checks pass. The 849 older ones also pass with ReportLab missing.
+- `selftest` prints the same on the old and new tool in the private edition,
+  with 0 problems and four locked pages.
+- Mutation: 30 of 30 changes to the new rules were caught. The first round
+  missed three. Two were a second "exists already" check that repeated
+  `write_new`'s, now removed. One was a weak test of a link into the
+  repository, now fixed.
+- The real book was made twice with the same bytes, and all five of its pages
+  were looked at. It is private and not in this repository.
