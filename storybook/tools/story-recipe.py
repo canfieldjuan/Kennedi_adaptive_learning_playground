@@ -34,6 +34,9 @@ stack.
       design-source/books/<story>/<child>/drafts/.
   python3 storybook/tools/story-recipe.py lock-book-page meeting-pippa kennedi 2 --seed 83 [--force]
       Lock the pick as design-source/books/<story>/<child>/locked/page-02.png, with its recipe.
+  python3 storybook/tools/story-recipe.py make-book meeting-pippa kennedi --cover 2 --output <new file>.pdf
+      Put the story's locked pages together as one PDF: the title over page 2's picture, then each page's picture
+      with its paragraph under it. Needs ReportLab. No ComfyUI needed.
   python3 storybook/tools/story-recipe.py selftest
       Check every story's page plan, every child and friend profile and personal story, that no two characters
       share a name, and that every lock rebuilds from its recipe, the current canon, story, profiles and locked
@@ -193,6 +196,14 @@ PAGE_TEXT = {"place": True, "scene": True}
 # contract): its pages are bounded, and what a page says is read against who is cast in it.
 PERSONAL_PAGES = range(4, 13)
 EDITION_KEYS = {"story", "content_sha256"}
+# A made book's page, in points: the square picture as wide as the page, and a band for the words under it (over it on
+# the cover). The words are one size for the whole book, the largest that fits.
+BOOK_WIDTH, BOOK_HEIGHT = 432, 612                      # 6 by 8.5 inches
+BOOK_SIDE, BOOK_EDGE = 34, 18                           # the least space beside the words, and above and below them
+BOOK_PAPER, BOOK_INK = (0.992, 0.965, 0.906), (0.24, 0.17, 0.13)
+TITLE_TYPE = {"font": "Baloo2-Bold", "sizes": range(44, 12, -1), "leading": 1.1}
+WORDS_TYPE = {"font": "Nunito-SemiBold", "sizes": range(18, 12, -1), "leading": 1.4}
+FONTS = Path(__file__).resolve().parents[1] / "fonts"    # the tool's own, whichever storybook it works on
 # One book, one style: the v2 sheet style. Like every template, a version is never edited.
 CHILD_TEMPLATES = {"v1": {
     "style": SHEET_TEMPLATES["v2"]["style"],
@@ -2010,6 +2021,150 @@ def cmd_lock_book_page(args):
                                               {args.child: profile}, friends))
 
 
+def reportlab():
+    """What make-book uses of ReportLab, with the book's fonts registered, or exit. No other command needs it."""
+    try:
+        from reportlab.lib.utils import ImageReader
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        from reportlab.pdfgen.canvas import Canvas
+    except ImportError:
+        sys.exit("make-book needs ReportLab to write the PDF: sudo apt install python3-reportlab")
+    for style in (TITLE_TYPE, WORDS_TYPE):
+        pdfmetrics.registerFont(TTFont(style["font"], str(FONTS / f"{style['font']}.ttf")))
+    return Canvas, ImageReader, pdfmetrics
+
+
+def missing_letters(text, font):
+    """The letters of text that a registered font can't draw, each once; they would print as empty boxes."""
+    return sorted({letter for letter in text if not letter.isspace() and ord(letter) not in font.face.charToGlyph})
+
+
+def broken_lines(text, width, measure):
+    """text as lines no wider than width by measure(line), or None when one of its words is wider than that."""
+    lines = []
+    for word in text.split():
+        if measure(word) > width:
+            return None
+        if lines and measure(f"{lines[-1]} {word}") <= width:
+            lines[-1] += f" {word}"
+        else:
+            lines.append(word)
+    return lines
+
+
+def set_words(texts, style, string_width):
+    """(size, [each text's lines]) at the largest of the style's sizes at which every text fits a page's band, or
+    (None, [the texts that don't fit at the smallest])."""
+    for size in style["sizes"]:
+        lines = [broken_lines(text, BOOK_WIDTH - 2 * BOOK_SIDE, lambda line: string_width(line, style["font"], size))
+                 for text in texts]
+        long = [text for text, text_lines in zip(texts, lines) if text_lines is None
+                or len(text_lines) * size * style["leading"] > BOOK_HEIGHT - BOOK_WIDTH - 2 * BOOK_EDGE]
+        if not long:
+            return size, lines
+    return None, long
+
+
+def book_pdf(title, words, pictures, cover):
+    """The book's bytes: the title over pictures[cover - 1], then each picture with its words under it. pictures are
+    locked pages' PNG bytes. Exits when the words can't be set."""
+    canvas, image_reader, metrics = reportlab()
+    unknown = [f"{where} has {', '.join(map(repr, letters))}" for where, text, style in
+               [("the title", title, TITLE_TYPE), *((f"page {n}", text, WORDS_TYPE) for n, text in enumerate(words, 1))]
+               for letters in [missing_letters(text, metrics.getFont(style["font"]))] if letters]
+    if unknown:
+        sys.exit("the book's fonts can't draw every letter: " + "; ".join(unknown))
+    title_size, title_lines = set_words([title], TITLE_TYPE, metrics.stringWidth)
+    size, lines = set_words(words, WORDS_TYPE, metrics.stringWidth)
+    if title_size is None or size is None:
+        long = (["the title"] if title_size is None else []) + (
+            [f"page {n}" for n, text in enumerate(words, 1) if text in lines] if size is None else [])
+        sys.exit(f"the words don't fit beside the picture at {WORDS_TYPE['sizes'][-1]} points: {', '.join(long)}")
+    jpegs = []
+    for data in pictures:
+        jpeg, image = io.BytesIO(), Image.open(io.BytesIO(data)).convert("RGB")
+        image.info = {}    # a locked PNG carries its whole recipe, and a JPEG would keep some of what it carries
+        image.save(jpeg, "JPEG", quality=92, subsampling=0)
+        jpegs.append(image_reader(jpeg))
+    out, band = io.BytesIO(), BOOK_HEIGHT - BOOK_WIDTH
+    # invariant: no clock and no random id in the file, so the same book is the same bytes.
+    pdf = canvas(out, pagesize=(BOOK_WIDTH, BOOK_HEIGHT), invariant=1, initialFontName=WORDS_TYPE["font"])
+    pdf.setTitle(title)
+
+    def page(picture, picture_y, band_y, style, points, text_lines, centred):
+        pdf.setFillColorRGB(*BOOK_PAPER)
+        pdf.rect(0, 0, BOOK_WIDTH, BOOK_HEIGHT, stroke=0, fill=1)
+        pdf.drawImage(picture, 0, picture_y, BOOK_WIDTH, BOOK_WIDTH)
+        pdf.setFillColorRGB(*BOOK_INK)
+        pdf.setFont(style["font"], points)
+        leading = points * style["leading"]
+        y = band_y + (band + len(text_lines) * leading) / 2 - points
+        for line in text_lines:
+            (pdf.drawCentredString if centred else pdf.drawString)(BOOK_WIDTH / 2 if centred else BOOK_SIDE, y, line)
+            y -= leading
+        pdf.showPage()
+
+    page(jpegs[cover - 1], 0, BOOK_WIDTH, TITLE_TYPE, title_size, title_lines[0], True)
+    for picture, text_lines in zip(jpegs, lines):
+        page(picture, band, 0, WORDS_TYPE, size, text_lines, False)
+    pdf.save()
+    return out.getvalue()
+
+
+def book_output(path):
+    """Where make-book may write, or exit: in a folder that exists, in no copy of this repository. The repository is
+    public, and a book is one child's name and pictures."""
+    output = path.parent.resolve() / path.name
+    if not output.parent.is_dir():
+        sys.exit(f"there is no folder {output.parent}")
+    if any((folder / "storybook/tools/story-recipe.py").is_file() for folder in output.parents):
+        sys.exit(f"{output} is inside this repository, which is public; keep a child's book outside it")
+    return output
+
+
+def write_new(output, data):
+    """data as a new file at output, whole or not at all, and never over a file that is there."""
+    try:
+        output.open("xb").close()    # takes the name; a file that got there first stays as it is
+    except FileExistsError:
+        sys.exit(f"{output} exists already; make-book only writes a new file")
+    try:
+        with tempfile.TemporaryDirectory(dir=output.parent, prefix=".make-book-") as tmp:
+            staged = Path(tmp) / output.name
+            staged.write_bytes(data)
+            os.replace(staged, output)
+    except BaseException:
+        output.unlink(missing_ok=True)
+        raise
+
+
+def cmd_make_book(args):
+    canon, story, profile, friends, _ = book_inputs(args, whole=True)
+    page_number(args.story, story, args.cover)
+    output = book_output(args.output)
+    locked, pictures = STORYBOOK / book_folder(args.story, args.child, "locked"), []
+    with art_lock():
+        missing = [n for n in range(1, len(story["pages"]) + 1) if not (locked / f"{page_stem(n)}.png").is_file()]
+        if missing:
+            sys.exit(f"{args.story} for {args.child} is missing locked pages {', '.join(map(str, missing))}; draw each "
+                     f"with `book-page` and lock your pick with `lock-book-page`")
+        problems = book_lock_problems(args.story, args.child, canon, {args.story: story}, {args.child: profile}, friends)
+        if problems:
+            sys.exit("the locked pages fail their checks (run `selftest`): "
+                     + "; ".join(f"{path.name}: {why}" for path, why in problems))
+        for number in range(1, len(story["pages"]) + 1):
+            stem = page_stem(number)
+            data = (locked / f"{stem}.png").read_bytes()
+            recorded = json.loads((locked / f"{stem}.recipe.json").read_text())["files"][f"{stem}.png"]
+            if hashlib.sha256(data).hexdigest() != recorded:
+                sys.exit(f"{stem}.png changed while the book was being made")
+            pictures.append(data)
+    data = book_pdf(fill(story["title"], profile), paragraphs(fill(story["text"], profile)), pictures, args.cover)
+    write_new(output, data)
+    print(f"made {output}: a cover and {len(pictures)} pages")
+
+
 def lock_folder_problems(folder, kind, recipe_problems, owns=lambda manifest, png: {png.name}):
     """[(path, why)] for everything wrong in a locked folder: entries that aren't regular files, files that aren't
     exactly one recipe's or no longer have their locked bytes, a recipe that doesn't record exactly the files
@@ -2150,6 +2305,21 @@ def person_locked_problems(kind, profiles):
     return problems + lock_folder_problems(STORYBOOK / PEOPLE[kind]["locked"], kind, person_lock, person_files)
 
 
+def book_lock_problems(name, child_id, canon, stories, profiles, friends):
+    """[(path, why)] for everything wrong with one child's locked pages of one personal story."""
+    def book_lock(recipe, manifest, png):
+        stem = recipe.name.removesuffix(".recipe.json")
+        whys = book_identity(manifest, name, child_id, stem)
+        if png.is_file():
+            whys += book_page_embedded_problems(png, manifest, manifest.get("chosen_seed"), canon, stories, profiles,
+                                                friends)
+            drafted = f"{book_folder(name, child_id, 'drafts')}/{stem}-candidate-{manifest.get('chosen_seed')}.png"
+            if manifest.get("source") != drafted:
+                whys.append("its recorded source is not the draft lock copies for it")
+        return whys
+    return lock_folder_problems(STORYBOOK / book_folder(name, child_id, "locked"), "book page", book_lock)
+
+
 def child_and_book_problems(canon):
     """([(path, why)], counts) for every child and friend profile, personal story, child and friend lock, and book
     page lock."""
@@ -2168,18 +2338,7 @@ def child_and_book_problems(canon):
                     problems.append((locked, f"holds page locks for {name!r} drawn for {child_id!r}, and there is no "
                                              f"such personal story and child that pass their checks"))
                 continue
-
-            def book_lock(recipe, manifest, png, name=name, child_id=child_id):
-                stem = recipe.name.removesuffix(".recipe.json")
-                whys = book_identity(manifest, name, child_id, stem)
-                if png.is_file():
-                    whys += book_page_embedded_problems(png, manifest, manifest.get("chosen_seed"), canon, stories,
-                                                        profiles, friends)
-                    drafted = f"{book_folder(name, child_id, 'drafts')}/{stem}-candidate-{manifest.get('chosen_seed')}.png"
-                    if manifest.get("source") != drafted:
-                        whys.append("its recorded source is not the draft lock copies for it")
-                return whys
-            problems += lock_folder_problems(locked, "book page", book_lock)
+            problems += book_lock_problems(name, child_id, canon, stories, profiles, friends)
     count = lambda folder, pattern: len(list(folder.glob(pattern))) if folder.is_dir() else 0
     return problems, {"children": count(STORYBOOK / CHILDREN, "*.json"),
                       "child locks": count(STORYBOOK / CHILD_LOCKED, "*.recipe.json"),
@@ -2267,6 +2426,11 @@ def main():
     ready = sub.add_parser("book-ready", help="report every required reference sheet without rendering")
     ready.add_argument("story")
     ready.add_argument("child")
+    book = sub.add_parser("make-book", help="put a story's locked pages together as one PDF, outside the repository")
+    book.add_argument("story")
+    book.add_argument("child")
+    book.add_argument("--cover", type=int, required=True, help="the page whose picture goes on the cover")
+    book.add_argument("--output", type=Path, required=True, help="the PDF to write; it must not exist yet")
     sub.add_parser("selftest")
     args = ap.parse_args()
     STORYBOOK = args.storybook.resolve()
@@ -2276,7 +2440,7 @@ def main():
          "child": cmd_child, "lock-child": cmd_lock_child, "friend": cmd_friend, "lock-friend": cmd_lock_friend,
          "reshape-child": cmd_reshape_child, "reshape-friend": cmd_reshape_friend,
          "probe-book-scene": cmd_probe_book_scene, "book-page": cmd_book_page, "book-ready": cmd_book_ready, "compare-book-page": cmd_compare_book_page,
-         "lock-book-page": cmd_lock_book_page, "selftest": cmd_selftest}[args.cmd](args)
+         "lock-book-page": cmd_lock_book_page, "make-book": cmd_make_book, "selftest": cmd_selftest}[args.cmd](args)
     except LOST_COMFY as error:
         sys.exit(f"ComfyUI at {args.server} is unreachable or answered badly "
                  f"({getattr(error, 'reason', error)}); nothing was written")
