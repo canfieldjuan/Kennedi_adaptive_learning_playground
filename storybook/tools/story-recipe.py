@@ -2091,6 +2091,11 @@ def book_pdf(title, words, pictures, cover):
     # invariant: no clock and no random id in the file, so the same book is the same bytes.
     pdf = canvas(out, pagesize=(BOOK_WIDTH, BOOK_HEIGHT), invariant=1, initialFontName=WORDS_TYPE["font"])
     pdf.setTitle(title)
+    # Requests: the app that opens the book decides.
+    pdf.showFullScreen0()
+    pdf._doc.Catalog.setPageLayout("OneColumn")
+    pdf.setViewerPreference("FitWindow", "true")
+    pdf.setViewerPreference("NonFullScreenPageMode", "UseNone")
 
     def page(picture, picture_y, band_y, style, points, text_lines, centred):
         pdf.setFillColorRGB(*BOOK_PAPER)
