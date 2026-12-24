@@ -11,13 +11,16 @@ import http.server
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+from itertools import combinations
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs
 
 from PIL import Image
@@ -175,12 +178,13 @@ def storybook_copy(root):
     shutil.copytree(STORYBOOK / "children", root / "children", ignore=shutil.ignore_patterns("reshapes"))
     shutil.copytree(STORYBOOK / "friends", root / "friends", ignore=shutil.ignore_patterns("reshapes"))
     shutil.copytree(STORYBOOK / "personal-stories", root / "personal-stories")
+    shutil.copytree(STORYBOOK / "fonts", root / "fonts")
     return root        # no design-source/: like the real tree, the tool makes it on first use
 
 
-def run(root, *args):
+def run(root, *args, env=None):
     done = subprocess.run([sys.executable, "-B", str(root / "tools/story-recipe.py"), "--storybook", str(root),
-                           *map(str, args)], capture_output=True, text=True)
+                           *map(str, args)], capture_output=True, text=True, env={**os.environ, **(env or {})})
     return done.returncode, done.stdout + done.stderr
 
 
@@ -3133,6 +3137,240 @@ def case_reshape_step(root):
           module.reshape_sheet(marked, plan(clear=[[30, 30, 34, 34]])).getcolors() == [(size * size, (200, 200, 200))])
 
 
+def book_locked(root, *children):
+    """Every page of the proof story locked, for each child."""
+    drawn(root, "pippa")
+    friend_drawn(root, "maya")
+    for child in children:
+        child_drawn(root, child)
+        for number in range(1, 5):
+            book_paged(root, child, number)
+
+
+def make_book(root, output, child="kennedi", cover=2, env=None):
+    return run(root, "make-book", BOOK, child, "--cover", cover, "--output", output, env=env)
+
+
+def poppler(command, *args):
+    return subprocess.run([command, *map(str, args)], capture_output=True, check=True).stdout
+
+
+def near(one, other):
+    return all(abs(a - b) <= 6 for a, b in zip(one, other))
+
+
+def stopped(call, *args):
+    """What a tool function said when it exited, or None when it didn't."""
+    try:
+        call(*args)
+    except SystemExit as stop:
+        return str(stop)
+    return None
+
+
+def case_make_book(root):
+    """make-book puts a girl's and a boy's locked pages together: a cover, then each picture with its own words."""
+    book_locked(root, "kennedi", "leo")
+    module, story = tool(root), json.loads((root / "personal-stories" / f"{BOOK}.json").read_text())
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        for child, cover in (("kennedi", 2), ("leo", 4)):
+            profile, output = json.loads((root / f"children/{child}.json").read_text()), Path(tmp) / f"{child}.pdf"
+            code, out = make_book(root, output, child, cover)
+            check(f"{child}'s book is made", not code and output.is_file() and "a cover and 4 pages" in out, out)
+            info = poppler("pdfinfo", output).decode()
+            check("it has five 6 by 8.5 inch pages and the title is its name",
+                  re.search(r"Pages:\s+5\n", info) and "432 x 612 pts" in info
+                  and re.search(rf"Title:\s+{profile['name']} Meets Pippa\n", info), info)
+            texts = [" ".join(page.split()) for page in poppler("pdftotext", "-raw", output, "-").decode().split("\f")[:-1]]
+            check("the cover holds the title and each page its own paragraph, word for word",
+                  texts == [f"{profile['name']} Meets Pippa"] + [" ".join(p.split()) for p in module.paragraphs(
+                      module.fill(story["text"], profile))], texts)
+            fonts = [line.split() for line in poppler("pdffonts", output).decode().splitlines()[2:]]
+            check("both fonts are inside the file, and it names no other", len(fonts) == 2 and all(f[-5] == "yes" for f in fonts)
+                  and {f[0].split("+")[1] for f in fonts} == {"Baloo2-Bold", "Nunito-SemiBold"}, fonts)
+            images = [line.split() for line in poppler("pdfimages", "-list", output).decode().splitlines()[2:]]
+            check("each page has one picture, a full-size JPEG",
+                  [(i[0], *i[3:5], i[8]) for i in images] == [(str(n), "1328", "1328", "jpeg") for n in range(1, 6)], images)
+            poppler("pdftoppm", "-r", 72, "-png", output, Path(tmp) / child)
+            shown = [Image.open(path).convert("RGB") for path in sorted(Path(tmp).glob(f"{child}-*.png"))]
+            locked = [Image.open(root / book_folder(child, "locked") / f"page-0{n}.png").convert("RGB") for n in range(1, 5)]
+            check("the cover shows its page's picture under the title, and each page its own above the words",
+                  near(shown[0].getpixel((130, 310)), locked[cover - 1].getpixel((400, 400)))
+                  and all(near(page.getpixel((130, 130)), art.getpixel((400, 400))) for page, art in zip(shown[1:], locked))
+                  and len({art.getpixel((400, 400)) for art in locked}) == 4)
+            check("a picture reaches every edge of its place",
+                  all(near(page.getpixel(at), (250, 244, 230)) for page in shown[1:]
+                      for at in ((1, 1), (430, 1), (1, 430), (430, 430))) and near(shown[1].getpixel((1, 436)), (253, 246, 231)))
+            poppler("pdfimages", "-all", output, Path(tmp) / f"{child}-art")
+            held = output.read_bytes() + b"".join(path.read_bytes() for path in Path(tmp).glob(f"{child}-art*"))
+            check("it holds no prompt, recipe or folder name",
+                  not [word for word in (b"KSampler", b"prompt", b"qwen", b"watercolor", str(root).encode()) if word in held])
+            again = Path(tmp) / f"{child}-again.pdf"
+            make_book(root, again, child, cover)
+            check("made again, it is the same bytes", again.read_bytes() == output.read_bytes())
+        code, out = run(root, "selftest")
+        check("selftest still passes, and the storybook holds no book", not code and not list(root.rglob("*.pdf")), out)
+
+
+def case_make_book_refusals(root):
+    """make-book refuses what it can't make a sound book from, and leaves nothing behind."""
+    book_locked(root, "kennedi")
+    locked, story_path = root / book_folder("kennedi", "locked"), root / "personal-stories" / f"{BOOK}.json"
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp, tempfile.TemporaryDirectory(prefix="story-keep-") as keep:
+        out_dir = Path(tmp)
+
+        def held():
+            return {path.name: os.readlink(path) if path.is_symlink() else path.read_bytes() for path in out_dir.iterdir()}
+
+        def refused(label, *words, output=out_dir / "book.pdf", **options):
+            before = held()
+            code, out = make_book(root, output, **options)
+            check(f"refused: {label}", code and all(word in out for word in words) and "Traceback" not in out
+                  and held() == before, out)
+
+        def changed(path, data, label, *words):
+            kept = path.read_bytes()
+            path.write_bytes(data)
+            refused(label, *words)
+            path.write_bytes(kept)
+
+        def retold(label, *words, **fields):
+            changed(story_path, json.dumps({**json.loads(story_path.read_text()), **fields}).encode(), label, *words)
+
+        for some in (some for size in (1, 2, 3) for some in combinations((1, 2, 4), size)):
+            files = [path for n in some for path in locked.glob(f"page-0{n}.*")]
+            for path in files:
+                shutil.move(path, Path(keep) / path.name)
+            refused(f"pages {some} aren't locked", f"missing locked pages {', '.join(map(str, some))};")
+            for path in files:
+                shutil.move(Path(keep) / path.name, path)
+        page = Image.open(locked / "page-02.png")
+        meta, repainted = PngInfo(), io.BytesIO()
+        meta.add_text("prompt", page.info["prompt"])
+        Image.new("RGB", page.size, "red").save(repainted, "PNG", pnginfo=meta)
+        changed(locked / "page-02.png", repainted.getvalue(), "a locked picture changed", "page-02.png has changed since it was locked")
+        story = json.loads(story_path.read_text())
+        story["pages"][0]["place"] = "a straight road"
+        retold("the story changed after the lock", "page-01.recipe.json", pages=story["pages"])
+        sheet = root / CHILD_LOCKED / "kennedi.png"
+        changed(sheet, sheet.read_bytes() + b"\0", "the child's sheet changed after the lock", "page-01.recipe.json")
+        for cover in (-1, 0, 5):
+            refused(f"cover {cover}", "has pages 1 to 4", cover=cover)
+        retold("a letter the title's font lacks", "the title has '\u017e'", title="{name} Meets Bo\u017eka")
+        retold("a title that can't fit", "don't fit", "13 points: the title", title="{name} Meets Pippa " * 30)
+        existing = out_dir / "mine.pdf"
+        existing.write_bytes(b"mine")
+        refused("a file is there already", "exists already", output=existing)
+        (out_dir / "dangling.pdf").symlink_to(out_dir / "nowhere.pdf")
+        refused("a dangling link is there already", "exists already", output=out_dir / "dangling.pdf")
+        (out_dir / "dangling.pdf").unlink()
+        refused("the folder doesn't exist", "there is no folder", output=out_dir / "none" / "book.pdf")
+        refused("inside the storybook", "which is public", output=root / "book.pdf")
+        refused("inside the repository, beside the storybook", "which is public", output=root.parent / "book.pdf")
+        (Path(keep) / "link").symlink_to(root / "canon")
+        refused("inside the repository, through a link", "which is public", output=Path(keep) / "link" / "book.pdf")
+        check("and nothing was written in the repository", not list(root.parent.rglob("*.pdf")))
+        (Path(keep) / "reportlab").mkdir()
+        (Path(keep) / "reportlab/__init__.py").write_text("raise ImportError('not installed')")
+        without = {"PYTHONPATH": keep}
+        refused("ReportLab isn't installed", "sudo apt install python3-reportlab", env=without)
+        for command in (("selftest",), ("book-ready", BOOK, "kennedi"), ("--help",)):
+            code, out = run(root, *command, env=without)
+            check(f"{command[0]} runs without ReportLab", not code, out)
+        for cover in (1, 4):
+            code, out = make_book(root, out_dir / f"cover-{cover}.pdf", cover=cover)
+            check(f"cover {cover} is allowed", not code, out)
+
+
+def case_make_book_words(root):
+    """The words' size, line breaks and letters, on both sides of each limit; and the file is written whole or not
+    at all."""
+    module = tool(root)
+    _, _, metrics = module.reportlab()
+    check("lines break only between words, at exactly the width",
+          module.broken_lines("aa bb  cc", 5, len) == ["aa bb", "cc"] and module.broken_lines("aa bb cc", 4, len) == ["aa", "bb", "cc"])
+    check("a word as wide as the page fits, and a wider one doesn't",
+          module.broken_lines("a bbbbb", 5, len) == ["a", "bbbbb"] and module.broken_lines("a bbbbbb", 5, len) is None)
+    style = {"font": "none", "sizes": range(18, 12, -1), "leading": 1.5}
+    narrow = lambda text, font, size: 300 * len(text.split())     # one word a line: 144 points hold 7 lines at 13 and 5 at 18
+    lines = lambda count: " ".join(["word"] * count)
+    sizes = [module.set_words([lines(1), lines(count)], style, narrow)[0] for count in (5, 6, 7, 8)]
+    check("one size for all, the largest at which the longest fits", sizes == [18, 16, 13, None], sizes)
+    check("and the ones too long at the smallest size are named",
+          module.set_words([lines(8), lines(7), lines(9)], style, narrow) == (None, [lines(8), lines(9)]))
+    check("the words may be 18 to 13 points", list(module.WORDS_TYPE["sizes"]) == [18, 17, 16, 15, 14, 13])
+    roots = [json.loads(path.read_text()) for path in sorted((root / "personal-stories").glob("*.json"))]
+    heroes = [json.loads(path.read_text()) for path in sorted((root / "children").glob("*.json"))]
+    fitted = [module.set_words(module.paragraphs(module.fill(story["text"], hero)), module.WORDS_TYPE, metrics.stringWidth)[0]
+              for story in roots for hero in heroes]
+    check("every story here fits for every child here", len(fitted) >= 6 and all(fitted), fitted)
+    art = io.BytesIO()
+    noted = PngInfo()
+    noted.add_text("comment", "a private note")
+    Image.new("RGB", (64, 64), "red").save(art, "PNG", pnginfo=noted)
+    art = art.getvalue()
+    long = "word " * 300
+    check("a page's missing letters are named, each once, by page",
+          stopped(module.book_pdf, "Ren\u00e9e", ["Ren\u00e9e\u2019s day", "\u0141ukasz \u0141 \u674e"], [art, art], 1)
+          == "the book's fonts can't draw every letter: page 2 has '\u0141', '\u674e'")
+    check("a page whose words don't fit is named", (stopped(module.book_pdf, "T", ["a", long, "b"], [art] * 3, 1) or "")
+          .endswith("13 points: page 2"))
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        made = Path(tmp) / "book.pdf"
+        module.write_new(made, module.book_pdf("Ren\u00e9e", ["Ren\u00e9e\u2019s \u201cday\u201d"], [art], 1))
+        text = poppler("pdftotext", "-raw", made, "-").decode()
+        check("accents and curly quotes print", "Ren\u00e9e\u2019s \u201cday\u201d" in text, text)
+        poppler("pdfimages", "-all", made, Path(tmp) / "art")
+        check("a note inside a picture isn't copied into the book",
+              not any(b"private" in path.read_bytes() for path in Path(tmp).iterdir()))
+        whole = made.read_bytes()
+        check("a file that got there first is left alone",
+              "exists already" in (stopped(module.write_new, made, b"other") or "") and made.read_bytes() == whole)
+        before = folder_state(Path(tmp))
+        real, module.os.replace = module.os.replace, lambda *_: (_ for _ in ()).throw(OSError("disk full"))
+        try:
+            module.write_new(Path(tmp) / "new.pdf", b"new")
+            failed = False
+        except OSError:
+            failed = True
+        finally:
+            module.os.replace = real
+        check("a write that fails leaves nothing behind", failed and folder_state(Path(tmp)) == before)
+
+
+def case_make_book_reads_under_the_lock(root):
+    """The pages are checked and read under the art lock, and only the bytes that were checked are printed."""
+    book_locked(root, "kennedi")
+    module, events = tool(root), []
+    module.STORYBOOK = root.resolve()
+    real_lock, real_check = module.art_lock, module.book_lock_problems
+
+    @module.contextlib.contextmanager
+    def art_lock():
+        with real_lock():
+            events.append("locked")
+            yield
+            events.append("released")
+
+    def book_lock_problems(*args):
+        problems = real_check(*args)
+        events.append("checked")
+        if swap:
+            page = root / book_folder("kennedi", "locked") / "page-03.png"
+            page.write_bytes(page.read_bytes() + b"\0")
+        return problems
+    module.art_lock, module.book_lock_problems = art_lock, book_lock_problems
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        args = lambda name: SimpleNamespace(story=BOOK, child="kennedi", cover=1, output=Path(tmp) / name)
+        swap = False
+        module.cmd_make_book(args("one.pdf"))
+        check("the check happens under the lock", events == ["locked", "checked", "released"], events)
+        swap = True
+        why = stopped(module.cmd_make_book, args("two.pdf"))
+        check("a picture swapped after its check stops the book",
+              "page-03.png changed while" in (why or "") and sorted(p.name for p in Path(tmp).iterdir()) == ["one.pdf"], why)
+
+
 def main():
     cases = [case_fresh_storybook, case_character_lock_selftest, case_refusals, case_candidate_is_not_its_recipe, case_licence_allowlist,
              case_canon_change, case_lock_is_its_character, case_real_folders_only,
@@ -3147,7 +3385,8 @@ def main():
              case_book_ready_missing, case_book_ready_valid_and_invalid,
              case_runtime_record_and_resume, case_runtime_drift_and_validation, case_paired_proof, case_v1_step_comparison, case_actor_scene_proof, case_contact_sheet_reference_width, case_page_format_stability, case_page_format_boundaries,
              case_reshaped_sheets, case_reshape_refusals, case_reshape_lock_checks, case_reshape_file_check, case_reshape_circles,
-             case_reshape_step]
+             case_reshape_step, case_make_book, case_make_book_refusals, case_make_book_words,
+             case_make_book_reads_under_the_lock]
     for case in cases:
         print(f"\n== {case.__name__}: {case.__doc__}")
         with tempfile.TemporaryDirectory(prefix="story-test-") as tmp:
