@@ -203,3 +203,17 @@ its tests, and this contract.
 
 **Concurrency:** no change. **Out of scope:** a swipe book, and putting books
 online.
+
+**Cold diff audit,** read against `origin/main` (b0f9feb) on 2026-12-23.
+
+- Gaps: none. Only the four requests in `book_pdf` and one check in
+  `case_make_book` change.
+- Fail-first: the new check failed for both books on the tool as it was.
+- 912 of 912 checks pass, and `selftest` finds 0 problems.
+- Removing any one of the four requests fails the tests: 4 of 4 caught.
+- Kennedi's book, made with and without them, draws the same pixels and holds
+  the same words. Made twice, it is the same bytes. A strict PDF reader (pypdf)
+  reads all four back.
+- The operator's first test copy had a badly written scrolling request, which
+  came from the throwaway code. It was replaced with a book made by the tool.
+- Not shown here: what any real tablet does.
