@@ -1,6 +1,7 @@
 # Storybook: Put the Locked Pages Together as a Book
 
-**Status: PROPOSED, 2026-12-23. No code until the operator accepts.**
+**Status: ACCEPTED by the operator, 2026-12-23 ("Yes"), with page 2 on the cover
+of `meeting-pippa`.**
 Branch `storybook/make-book`.
 
 ## Before Code
