@@ -26,6 +26,8 @@ stack.
       Lock the pick as design-source/friends/locked/maya.png, with its text render and its recipe.
   python3 storybook/tools/story-recipe.py grownup <id>      (then lock-grownup <id> --seed 72 [--force])
       The same for a child's grown-up, from storybook/grownups/<id>.json.
+  python3 storybook/tools/story-recipe.py lock-shared <name> <picture.png> --note "<where from, who approved it>" [--force]
+      Keep a finished picture with nobody in it in design-source/shared/, for a family story's shared pages.
   python3 storybook/tools/story-recipe.py reshape-child kennedi     (or reshape-friend maya)
       Draw a person's reshaped sheet, <id>-reshaped-<seed>.png, from their candidate and the numbers in
       children/reshapes/<id>.json (or friends/reshapes/). No ComfyUI needed. While that file exists,
@@ -55,7 +57,8 @@ is the answers a parent gives -- a boy or a girl, an age and a look -- and is ne
 (storybook/friends/) is an invented child in the hero's world, drawn the same way; a personal story
 (storybook/personal-stories/) has slots for the child's name and pronouns, and casts at least one friend and one
 canon character. A family story is a personal story with "kind": "family": it casts the child and their grown-ups
-(storybook/grownups/, and storybook/families/<child>.json for whose home is whose) and nobody else. This repository
+(storybook/grownups/, and storybook/families/<child>.json for whose home is whose) and nobody else, and a page of it
+can be a finished picture with nobody in it (design-source/shared/) instead of one drawn for the child. This repository
 is public, so a family's files live only in a private copy of the storybook (--storybook). Renders need a running
 ComfyUI (--server, default http://127.0.0.1:8188) that can see the allowlisted models. Needs Pillow. One operator
 on one machine: the tool takes one lock on the storybook folder while it commits, and hardening against
@@ -202,6 +205,10 @@ FAMILY, HOMES = "family", ("home1", "home2")
 HOME_SLOTS = {f"{{{home}}}": {home, home.upper()} for home in HOMES}     # a cast's name for them -> the slots they fill
 CHILD_SLOTS = SLOTS | {"NAME"}
 FAMILY_SLOTS = CHILD_SLOTS.union(*HOME_SLOTS.values())
+# Its page is painted for the child, as any page is, or is one of the pictures with nobody in them, by name. Those come
+# finished, from anywhere, so no recipe can redraw them: a record keeps their SHA-256 and where they came from.
+SHARED, SHARED_KEYS = "design-source/shared", {"shared"}
+SHARED_RECORD = {"name", "sha256", "note"}
 FAMILY_KEYS, FAMILY_PAGES = {"kind", "source", "title", "text", "pages"}, range(4, 25)
 # What a personal story's scene may use instead of names: the page's cast, in order. The picture model mixes two girls
 # up when a scene calls them by name, and does so less when it points at their pictures (storybook-picture-scenes
@@ -510,6 +517,11 @@ def is_family(story):
     return story.get("kind") == FAMILY
 
 
+def is_shared(page):
+    """Whether a page of a story that passed its check is a people-free picture, not one drawn for the child."""
+    return "shared" in page
+
+
 def page_template(story):
     """The template this story's pages are drawn with."""
     return FAMILY_TEMPLATE if is_family(story) else PAGE_TEMPLATE
@@ -557,8 +569,14 @@ def story_problems(story, canon, personal=False, friends=None):
         problems.append(f"it plans {len(pages)} pages for {len(paragraphs(text))} paragraphs; a page plan has one "
                         f"page per paragraph")
     for number, page in enumerate(pages, 1):
+        if family and isinstance(page, dict) and set(page) == SHARED_KEYS:
+            if not (isinstance(page["shared"], str) and STORY_NAME.fullmatch(page["shared"])):
+                problems.append(f"page {number}'s shared {page['shared']!r} is not a picture's name (lowercase words "
+                                f"joined by hyphens)")
+            continue
         if not isinstance(page, dict) or set(page) != PAGE_KEYS:
-            problems.append(f"page {number} is not exactly {sorted(PAGE_KEYS)}")
+            problems.append(f"page {number} is not exactly {sorted(PAGE_KEYS)}"
+                            + (f", or {sorted(SHARED_KEYS)} alone" if family else ""))
             continue
         cast = page["cast"]
         if not (isinstance(cast, list) and 1 <= len(cast) <= 3 and len(set(map(str, cast))) == len(cast)):
@@ -1335,7 +1353,7 @@ def name_clash(story, profile, friends):
         names = [profile["name"], *home_names(friends).values()]
         return [f"page {number}'s {key} says {name} by name; it uses their slot, which is how the page knows whose "
                 f"picture to draw from" for number, page in enumerate(story["pages"], 1) for key in PAGE_TEXT
-                for name in names if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", page[key])]
+                for name in names if not is_shared(page) and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", page[key])]
     cast = {member.lower() for page in story["pages"] for member in page["cast"] if member != CHILD}
     if profile["name"].lower() in cast:
         return [f"the child is called {profile['name']}, as a character in the story is"]
@@ -1347,13 +1365,13 @@ def book_folder(story, child_id, kind):
 
 
 def book_references(page, child_id, friends):
-    """[(kind, id)] for a book page's cast, in picture order: the child's sheet, a friend's (friends: id -> profile,
-    named in the cast by their name), a grown-up's (friends is then the child's family, named by their home) or a canon
-    character's."""
+    """[(kind, id)] for a book page's cast, in picture order, and none for a shared page: the child's sheet, a friend's
+    (friends: id -> profile, named in the cast by their name), a grown-up's (friends is then the child's family, named
+    by their home) or a canon character's."""
     others = {(f"{{{profile['home']}}}" if "home" in profile else profile["name"]):
               ("grownup" if "home" in profile else "friend", person_id) for person_id, profile in friends.items()}
     return [("child", child_id) if member == CHILD else others.get(member, ("character", member.lower()))
-            for member in page["cast"]]
+            for member in page.get("cast", ())]
 
 
 def book_sheet_digests(references):
@@ -1463,6 +1481,8 @@ def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, f
             or manifest.get("render_version") not in PAGE_RENDERS):
         return problems + ["its story, child, page, template_version or render_version is not one the tool knows"]
     problems += name_clash(story, profile, friends)
+    if is_shared(story["pages"][number - 1]):
+        return problems + ["its page is a people-free picture in the story now, so nothing is drawn for it"]
     references = book_references(story["pages"][number - 1], child_id, friends)
     sheets = book_sheet_digests(references)
     problems += [f"{ref} has no locked sheet, and this page is drawn from it" for kind, ref in references
@@ -2019,7 +2039,11 @@ def book_inputs(args, whole=False):
     clash = name_clash(story, profile, friends)
     if clash:
         sys.exit(f"{args.child} can't be the hero of {args.story}: " + "; ".join(clash))
-    return canon, story, profile, friends, None if whole else page_number(args.story, story, args.number)
+    number = None if whole else page_number(args.story, story, args.number)
+    if number and is_shared(story["pages"][number - 1]):
+        sys.exit(f"page {number} of {args.story} is the people-free picture {story['pages'][number - 1]['shared']!r}; "
+                 f"nothing is drawn or locked for it")
+    return canon, story, profile, friends, number
 
 
 # Where each kind of book-page reference is locked, and the commands that draw and lock it.
@@ -2057,20 +2081,108 @@ def book_sheets(canon, child_id, profile, friends, references):
     return sheets, issues
 
 
+def picture_problems(data):
+    """Why these bytes can't be a shared page's picture: they are not a whole PNG the size of a drawn page, or some of it
+    is see-through, which a book can't print."""
+    size = PAGE_RENDERS[PAGE_RENDER]["size"]
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            if image.format != "PNG" or image.size != (size, size):
+                return [f"it is a {image.size[0]} by {image.size[1]} {image.format}, not a {size} by {size} PNG"]
+            if image.convert("RGBA").getextrema()[3][0] < 255:
+                return ["part of it is see-through, so it would print in other colours than it shows"]
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
+        return [f"it is not a picture that opens ({error})"]
+    return []
+
+
+def shared_picture(name):
+    """(the bytes of the people-free picture called name, [why they can't be used]). Caller holds art_lock through the
+    read, and uses these bytes: they are the ones checked."""
+    picture, record = (STORYBOOK / SHARED / f"{name}{end}" for end in (".png", ".json"))
+    if picture.resolve() != picture or record.resolve() != record:
+        return b"", [f"{name} goes through a symlink; pictures live only in the storybook"]
+    if not picture.is_file() or not record.is_file():
+        return b"", [f"{name} has no locked picture and record -- run `lock-shared {name}`, first"]
+    try:
+        kept = json.loads(record.read_text())
+    except ValueError as error:
+        return b"", [f"{name}'s record is not JSON ({error})"]
+    if (not isinstance(kept, dict) or set(kept) != SHARED_RECORD or kept["name"] != name
+            or not isinstance(kept["note"], str) or not kept["note"].strip()):
+        return b"", [f"{name}'s record is not exactly its {', '.join(sorted(SHARED_RECORD))}"]
+    data = picture.read_bytes()
+    if hashlib.sha256(data).hexdigest() != kept["sha256"]:
+        return b"", [f"{name}.png is not the picture its record has (sha256 differs)"]
+    return data, [f"{name}.png: {why}" for why in picture_problems(data)]
+
+
+def shared_problems():
+    """[(path, why)] for everything wrong in the folder of people-free pictures."""
+    folder = STORYBOOK / SHARED
+    if folder.resolve() != folder:
+        return [(folder, f"goes through a symlink to {folder.resolve()}; pictures live only in the storybook")]
+    problems, names = [], set()
+    for entry in sorted(folder.iterdir()) if folder.is_dir() else []:
+        if entry.suffix in (".png", ".json") and STORY_NAME.fullmatch(entry.stem):
+            names.add(entry.stem)
+        else:
+            problems.append((entry, "is not a picture or a record"))
+    return problems + [(folder / f"{name}.png", why) for name in sorted(names) for why in shared_picture(name)[1]]
+
+
+def cmd_lock_shared(args):
+    if not STORY_NAME.fullmatch(args.name):
+        sys.exit(f"{args.name!r} is not a name the tool takes (lowercase words joined by hyphens)")
+    if not args.note.strip():
+        sys.exit("the note is blank; it says where the picture came from, who approved it, and their words")
+    try:
+        data = args.picture.read_bytes()
+    except OSError as error:
+        sys.exit(f"{args.picture} can't be read ({error})")
+    problems = picture_problems(data)
+    if problems:
+        sys.exit(f"{args.picture} can't be a people-free picture: " + "; ".join(problems))
+    folder, digest = real_folder(SHARED), hashlib.sha256(data).hexdigest()
+    picture, record = folder / f"{args.name}.png", folder / f"{args.name}.json"
+    with art_lock():
+        if any(path.is_symlink() for path in (picture, record)):
+            sys.exit(f"{args.name} is a symlink; a lock writes only real files")
+        if not args.force and any(path.exists() for path in (picture, record)) and not (
+                picture.is_file() and sha256(picture) == digest):
+            sys.exit(f"{args.name} is already locked with a different picture (use --force to replace it)")
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder, prefix=".staging-") as tmp:
+            (Path(tmp) / picture.name).write_bytes(data)
+            (Path(tmp) / record.name).write_text(json.dumps({"name": args.name, "sha256": digest, "note": args.note},
+                                                            indent=1))
+            # A stop between the two leaves a picture its record doesn't have, which every reader refuses.
+            for path in (picture, record):
+                os.replace(Path(tmp) / path.name, path)
+    print(f"locked {SHARED}/{args.name}.png + .json")
+
+
 def cmd_book_ready(args):
     canon, story, profile, friends, _ = book_inputs(args, whole=True)
-    pages = {}
+    pages, shared = {}, {}
     for number, page in enumerate(story["pages"], 1):
         for reference in book_references(page, args.child, friends):
             pages.setdefault(reference, []).append(number)
+        if is_shared(page):
+            shared.setdefault(page["shared"], []).append(number)
     with art_lock():
         _, issues = book_sheets(canon, args.child, profile, friends, pages)
-    print(json.dumps({"story": args.story, "child": args.child, "scope": "reference-sheets-only",
-                      "runtime_checked": False, "references_ready": not issues,
+        pictures = [{"name": name, "pages": numbers, "problems": shared_picture(name)[1]}
+                    for name, numbers in shared.items()]
+    ready = not issues and not any(picture["problems"] for picture in pictures)
+    print(json.dumps({"story": args.story, "child": args.child,
+                      "scope": "reference-sheets-and-shared-pictures" if is_family(story) else "reference-sheets-only",
+                      "runtime_checked": False, "references_ready": ready,
                       "references": [{"kind": kind, "name": ref, "pages": numbers,
                                       "problems": issues.get((kind, ref), [])}
-                                     for (kind, ref), numbers in pages.items()]}, indent=2))
-    sys.exit(1 if issues else 0)
+                                     for (kind, ref), numbers in pages.items()],
+                      **({"shared": pictures} if is_family(story) else {})}, indent=2))
+    sys.exit(0 if ready else 1)
 
 
 def cmd_book_page(args):
@@ -2333,7 +2445,8 @@ def cmd_make_book(args):
     output = book_output(args.output)
     locked, pictures = STORYBOOK / book_folder(args.story, args.child, "locked"), []
     with art_lock():
-        missing = [n for n in range(1, len(story["pages"]) + 1) if not (locked / f"{page_stem(n)}.png").is_file()]
+        missing = [n for n, page in enumerate(story["pages"], 1)
+                   if not is_shared(page) and not (locked / f"{page_stem(n)}.png").is_file()]
         if missing:
             sys.exit(f"{args.story} for {args.child} is missing locked pages {', '.join(map(str, missing))}; draw each "
                      f"with `book-page` and lock your pick with `lock-book-page`")
@@ -2341,8 +2454,14 @@ def cmd_make_book(args):
         if problems:
             sys.exit("the locked pages fail their checks (run `selftest`): "
                      + "; ".join(f"{path.name}: {why}" for path, why in problems))
-        for number in range(1, len(story["pages"]) + 1):
+        for number, page in enumerate(story["pages"], 1):
             stem = page_stem(number)
+            if is_shared(page):
+                data, whys = shared_picture(page["shared"])
+                if whys:
+                    sys.exit(f"page {number}'s people-free picture can't be used: " + "; ".join(whys))
+                pictures.append(data)
+                continue
             data = (locked / f"{stem}.png").read_bytes()
             recorded = json.loads((locked / f"{stem}.recipe.json").read_text())["files"][f"{stem}.png"]
             if hashlib.sha256(data).hexdigest() != recorded:
@@ -2518,7 +2637,7 @@ def child_and_book_problems(canon):
     story_whys, stories = sound_files(STORYBOOK / PERSONAL,
                                       lambda story: story_problems(story, canon, personal=True, friends=friends))
     family_whys, families, grownups = family_roster(profiles)
-    problems += (friend_whys + story_whys + family_whys + person_locked_problems("child", profiles)
+    problems += (friend_whys + story_whys + family_whys + shared_problems() + person_locked_problems("child", profiles)
                  + person_locked_problems("friend", friends) + person_locked_problems("grownup", grownups))
     books = STORYBOOK / BOOKS
     for story_folder in sorted(books.iterdir()) if books.is_dir() else []:
@@ -2546,7 +2665,8 @@ def child_and_book_problems(canon):
                       "book page locks": count(books, "*/*/locked/*.recipe.json"),
                       "grown-ups": count(STORYBOOK / GROWNUPS, "*.json"),
                       "grown-up locks": count(STORYBOOK / GROWNUP_LOCKED, "*.recipe.json"),
-                      "families": count(STORYBOOK / FAMILIES, "*.json")}
+                      "families": count(STORYBOOK / FAMILIES, "*.json"),
+                      "people-free pictures": count(STORYBOOK / SHARED, "*.png")}
 
 
 def cmd_selftest(args):
@@ -2601,6 +2721,11 @@ def main():
     lg.add_argument("grownup")
     lg.add_argument("--seed", type=int, required=True)
     lg.add_argument("--force", action="store_true")
+    ls = sub.add_parser("lock-shared", help="keep a finished picture with nobody in it, for family stories")
+    ls.add_argument("name")
+    ls.add_argument("picture", type=Path)
+    ls.add_argument("--note", required=True, help="where it came from, who approved it, and their words")
+    ls.add_argument("--force", action="store_true")
     sub.add_parser("reshape-child", help="draw a child's reshaped sheet from their candidate").add_argument("child")
     sub.add_parser("reshape-friend", help="draw a friend's reshaped sheet from their candidate").add_argument("friend")
     for command in ("book-page", "lock-book-page"):
@@ -2645,6 +2770,7 @@ def main():
         {"character": cmd_character, "lock": cmd_lock, "page": cmd_page, "lock-page": cmd_lock_page,
          "child": cmd_child, "lock-child": cmd_lock_child, "friend": cmd_friend, "lock-friend": cmd_lock_friend,
          "grownup": cmd_grownup, "lock-grownup": cmd_lock_grownup,
+         "lock-shared": cmd_lock_shared,
          "reshape-child": cmd_reshape_child, "reshape-friend": cmd_reshape_friend,
          "probe-book-scene": cmd_probe_book_scene, "book-page": cmd_book_page, "book-ready": cmd_book_ready, "compare-book-page": cmd_compare_book_page,
          "lock-book-page": cmd_lock_book_page, "make-book": cmd_make_book, "selftest": cmd_selftest}[args.cmd](args)
