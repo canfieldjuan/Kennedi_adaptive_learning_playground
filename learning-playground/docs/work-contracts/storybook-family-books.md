@@ -83,8 +83,8 @@ today's personal story. Any other value is refused.
 
 - `lock-shared <name> <picture> --note "<where it came from, who approved it, and
   their words>"` copies a finished picture into `design-source/shared/` with a
-  record of its SHA-256 and the note. It must be a 1328 by 1328 PNG. A different
-  picture under a name already taken needs `--force`.
+  record of its SHA-256 and the note. It must be a 1328 by 1328 PNG with no
+  see-through part. A different picture under a name already taken needs `--force`.
 - The tool can't tell whether a picture has a person in it, or whether an approval
   is real. The operator's eye settles both, and the note says so in words.
 
@@ -113,8 +113,8 @@ Each stops with a plain reason, names the page or file, and writes nothing:
   given as both;
 - two names that match, or a blank one;
 - a grown-up who is on the page but has no locked picture;
-- a people-free picture that is missing, is another size, or no longer matches
-  its record;
+- a people-free picture that is missing, is another size, is see-through anywhere,
+  or no longer matches its record;
 - a `{home1}` or `{home2}` in a story that isn't a family story.
 
 **Concurrency:** the same single lock that drawing and locking use today. A
@@ -143,6 +143,11 @@ Each is its own pull request of about 1,000 lines or less, tests included.
 - **People-free pictures are recorded, not redrawable.** Requiring a recipe would
   throw out two good pictures for no gain to the reader. The SHA-256 still catches
   any change.
+- **A see-through picture is refused** (added 2026-12-26, before slice 2's code). A
+  book's page has no transparency, so the tool would print the colours hidden
+  under the see-through part, not the ones the operator approved. One of the first
+  finished pictures was saved this way. A picture that only has room for
+  transparency, and uses none, is fine.
 - **Grown-ups get no blush cleanup step.** That step was added for one child's
   sheet. If theirs show it too, it comes back as a new template version.
 - **The code doesn't wait for the graphics card.** The tests use a stand-in for
