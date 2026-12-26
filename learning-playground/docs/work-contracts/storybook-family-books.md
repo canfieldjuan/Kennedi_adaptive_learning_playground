@@ -259,3 +259,47 @@ request.
   read back page by page: every page's words and picture, and both covers.
 - In a throwaway copy, five finished pictures were accepted and the see-through one
   was refused.
+
+## Amendment 1: A Relative (proposed 2026-12-26, not accepted yet)
+
+A child's book can have one more grown-up in it, such as a grandparent who lives in
+one of the homes. Today a family story can cast only the child and the two
+grown-ups. This replaces "Exactly two grown-ups" above.
+
+### Behavior
+
+- `families/<child id>.json` may also have `relative`, a grown-up's id. `home1` and
+  `home2` are still both needed.
+- A family story may use `{relative}`, and `{RELATIVE}` for shouting, in its words
+  and on its pages, by the same rules as `{home1}`.
+- A story that uses it can be made only for a child whose family has a relative. A
+  story that doesn't use it can be made for every family, with or without one.
+- A relative is drawn and locked with `grownup` and `lock-grownup`, as the others are.
+- A page still has one to three people in it. That is the picture model's limit.
+- There is one relative at most.
+- The version sold to families doesn't use this. Its choices stay as they are.
+
+### Failure Cases
+
+Each stops with a plain reason, names the file, and writes nothing:
+
+- a story that uses `{relative}` for a child whose family has none;
+- a `relative` who doesn't exist, or who is also `home1` or `home2`;
+- a relative with the same name as either grown-up or the child, by the same
+  comparison as today;
+- four people on a page;
+- `{relative}` in a story that isn't a family story.
+
+**Concurrency and privacy:** as in the contract above. Nothing new is written, and
+the folders that hold a relative are ignored by git already.
+
+### Settling Evidence
+
+- Both sides of each rule above.
+- Adding a relative to a family undoes none of its locked pages. Changing the
+  relative undoes the pages they are on and no others.
+- Every existing recipe, prompt and text is identical before and after, a family
+  story's included.
+- Mutation of each new check, the full suite, `selftest` and the contract check.
+- **By eye, when the card is safe to use:** the relative's sheet, then one page with
+  them, judged by the operator.
