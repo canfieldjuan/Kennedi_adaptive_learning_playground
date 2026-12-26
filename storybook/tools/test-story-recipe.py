@@ -3487,7 +3487,8 @@ def case_grownup_sheets(root):
     locked = sorted(p.name for p in (root / GROWNUP_LOCKED).iterdir())
     check("lock-grownup writes the sheet and its recipe, and selftest passes", not code and not code2
           and locked == ["ben.png", "ben.recipe.json"]
-          and "2 grown-ups, 1 grown-up locks, 1 families; 0 problems" in out2, (out + out2).strip()[-200:])
+          and "2 grown-ups, 1 grown-up locks, 1 families, 0 people-free pictures; 0 problems" in out2,
+          (out + out2).strip()[-200:])
     for args, why in [(("grownup", "kennedi"), "is not a grownup"), (("grownup", "maya"), "is not a grownup"),
                       (("child", "ben"), "is not a child"), (("friend", "ben"), "is not a friend"),
                       (("character", "ben"), "is not a character"), (("grownup", "../children/leo"), "is not a grownup")]:
@@ -3851,7 +3852,7 @@ def case_shared_pictures(root):
             ("a record with a blank note", record, json.dumps({**kept, "note": " "}).encode(), "record is not exactly"),
             ("a record with a note that isn't words", record, json.dumps({**kept, "note": 5}).encode(), "record is not exactly"),
             ("a record with something extra", record, json.dumps({**kept, "seed": 1}).encode(), "record is not exactly"),
-            ("a record that is a list", record, b"[]", "record is not exactly"),
+            ("a record that is a list of the right words", record, b'["name", "sha256", "note"]', "record is not exactly"),
             ("a file that isn't a picture or a record", folder / "notes.txt", b"x", "is not a picture or a record"),
             ("a picture with a name lock-shared doesn't take", folder / "Big.png", red, "is not a picture or a record")]:
         before = held()
@@ -3880,7 +3881,7 @@ def case_shared_pictures(root):
         shutil.move(folder, Path(tmp) / "shared")
         folder.symlink_to(Path(tmp) / "shared")
         (code, out), (locked, said) = run(root, "selftest"), lock_shared(root, "new", red)
-        check("so is a folder that is a link", code and "goes through a symlink" in out and locked
+        check("so is a folder that is a link", code and "FAIL design-source/shared: goes through a symlink" in out and locked
               and "goes through a symlink" in said and not (Path(tmp) / "shared/new.png").exists(), (out[-200:], said))
         folder.unlink()
 
@@ -3986,7 +3987,8 @@ def case_shared_book(root):
             words = [module.fill(text, profile, homes=dict(zip(("home1", "home2"), homes)))
                      for text in (story["title"], *module.paragraphs(story["text"]))]
             check(f"{child}'s 24 pages and cover have their own words, in story order", not code
-                  and "a cover and 24 pages" in out and texts == [" ".join(text.split()) for text in words], (out, texts))
+                  and "a cover and 24 pages" in out and same_words(texts, [" ".join(text.split()) for text in words]),
+                  (out, texts))
             poppler("pdftoppm", "-r", 72, "-png", output, Path(tmp) / child)
             shown = [Image.open(path).convert("RGB") for path in sorted(Path(tmp).glob(f"{child}-*.png"))]
             locked = {n: Image.open(root / family_folder(child, "locked") / f"page-{n:02}.png").convert("RGB") for n in painted}
