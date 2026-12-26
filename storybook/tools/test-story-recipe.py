@@ -3772,6 +3772,233 @@ def case_family_book(root):
     check("two children's pages of one family story check out side by side", not code and "8 book page locks" in out, out)
 
 
+def painting(colour, size=(1328, 1328), mode="RGB", form="PNG"):
+    """A finished picture's bytes, all one colour."""
+    data = io.BytesIO()
+    Image.new(mode, size, colour).save(data, form)
+    return data.getvalue()
+
+
+def lock_shared(root, name, data, *options, note="Painted by hand; the operator said yes"):
+    with tempfile.TemporaryDirectory(prefix="story-art-") as tmp:
+        (Path(tmp) / "art.png").write_bytes(data)
+        return run(root, "lock-shared", name, Path(tmp) / "art.png", "--note", note, *options)
+
+
+def shared_story(root, *shared, pages=4):
+    """The family story with these pages ({number: picture's name}) as people-free pictures."""
+    story, shared = family_story(pages), dict(shared)
+    story["pages"] = [{"shared": shared[n]} if n in shared else page for n, page in enumerate(story["pages"], 1)]
+    return story_file(root, story)
+
+
+def case_shared_pictures(root):
+    """lock-shared keeps a finished picture with its record, and refuses one a book couldn't print."""
+    folder, art = root / "design-source/shared", painting((10, 90, 160))
+    held = lambda: {path.name: path.read_bytes() for path in folder.iterdir()} if folder.is_dir() else {}
+    note = "Drawn on this computer; approved by the operator: \u201cyes, that one\u201d"
+    code, out = lock_shared(root, "small-shoes", art, note=note)
+    check("a finished picture is kept, byte for byte, with where it came from", not code
+          and held()["small-shoes.png"] == art and set(held()) == {"small-shoes.png", "small-shoes.json"}
+          and json.loads(held()["small-shoes.json"]) == {"name": "small-shoes", "sha256": sha(art), "note": note}, out)
+    code, out = run(root, "selftest")
+    check("selftest counts it", not code and "1 people-free pictures; 0 problems" in out, out[-200:])
+    clear, faint = Image.new("RGBA", (1328, 1328), (9, 9, 9, 255)), io.BytesIO()
+    clear.putpixel((700, 3), (9, 9, 9, 254))
+    clear.save(faint, "PNG")
+    before = held()
+    for label, name, data, why in [
+            ("one pixel too small", "a", painting("red", (1327, 1327)), "1327 by 1327 PNG"),
+            ("one pixel too big", "a", painting("red", (1329, 1329)), "1329 by 1329 PNG"),
+            ("not square", "a", painting("red", (1328, 1327)), "1328 by 1327 PNG"),
+            ("not square the other way", "a", painting("red", (1327, 1328)), "1327 by 1328 PNG"),
+            ("a JPEG", "a", painting("red", form="JPEG"), "1328 by 1328 JPEG"),
+            ("cut off", "a", art[:len(art) // 2], "not a picture that opens"),
+            ("not a picture", "a", b"hello", "not a picture that opens"),
+            ("see-through in one spot", "a", faint.getvalue(), "see-through"),
+            ("a name with a folder in it", "../a", art, "not a name the tool takes"),
+            ("a name in capitals", "Shoes", art, "not a name the tool takes"),
+            ("a name already taken by another picture", "small-shoes", painting("red"), "already locked with a different")]:
+        code, out = lock_shared(root, name, data)
+        check(f"refused, with nothing written: {label}", code and why in out and "Traceback" not in out
+              and held() == before and not (root / "design-source/a.png").exists(), out)
+    code, out = lock_shared(root, "a", art, note="  ")
+    check("refused, with nothing written: a blank note", code and "the note is blank" in out and held() == before, out)
+    code, out = run(root, "lock-shared", "a", root / "nowhere.png", "--note", "x")
+    check("refused, with nothing written: no such picture", code and "can't be read" in out and "Traceback" not in out
+          and held() == before, out)
+    for name, mode, colour in (("room-for-clear", "RGBA", (9, 9, 9, 255)), ("grey", "L", 90)):
+        code, out = lock_shared(root, name, painting(colour, mode=mode))
+        check(f"a solid {mode} picture is fine", not code, out)
+        for end in (".png", ".json"):
+            (folder / (name + end)).unlink()
+    code, out = lock_shared(root, "small-shoes", art, note="better words")
+    check("the same picture again only changes its note", not code and held()["small-shoes.png"] == art
+          and json.loads(held()["small-shoes.json"])["note"] == "better words", out)
+    red = painting("red")
+    code, out = lock_shared(root, "small-shoes", red, "--force")
+    check("--force replaces a picture and its record", not code and held()["small-shoes.png"] == red
+          and json.loads(held()["small-shoes.json"])["sha256"] == sha(red), out)
+    picture, record = folder / "small-shoes.png", folder / "small-shoes.json"
+    kept, small = json.loads(record.read_text()), painting("red", (64, 64))
+    for label, path, data, why in [
+            ("a changed picture", picture, red + b"\0", "sha256 differs"),
+            ("a small picture with a matching record", None, small, "64 by 64 PNG"),
+            ("no record", record, None, "no locked picture and record"),
+            ("no picture", picture, None, "no locked picture and record"),
+            ("a record that isn't JSON", record, b"{", "record is not JSON"),
+            ("a record of another picture", record, json.dumps({**kept, "name": "big-shoes"}).encode(), "record is not exactly"),
+            ("a record with a blank note", record, json.dumps({**kept, "note": " "}).encode(), "record is not exactly"),
+            ("a record with a note that isn't words", record, json.dumps({**kept, "note": 5}).encode(), "record is not exactly"),
+            ("a record with something extra", record, json.dumps({**kept, "seed": 1}).encode(), "record is not exactly"),
+            ("a record that is a list", record, b"[]", "record is not exactly"),
+            ("a file that isn't a picture or a record", folder / "notes.txt", b"x", "is not a picture or a record"),
+            ("a picture with a name lock-shared doesn't take", folder / "Big.png", red, "is not a picture or a record")]:
+        before = held()
+        if path is None:
+            picture.write_bytes(data)
+            record.write_text(json.dumps({**kept, "sha256": sha(data)}))
+        elif data is None:
+            path.unlink()
+        else:
+            path.write_bytes(data)
+        code, out = run(root, "selftest")
+        check(f"selftest finds {label}", code and why in out and "Traceback" not in out, out[-300:])
+        for path in folder.iterdir():
+            path.unlink()
+        for name, data in before.items():
+            (folder / name).write_bytes(data)
+    with tempfile.TemporaryDirectory(prefix="story-else-") as tmp:
+        for moved in (picture, record):
+            shutil.move(moved, Path(tmp) / moved.name)
+            moved.symlink_to(Path(tmp) / moved.name)
+            (code, out), (locked, said) = run(root, "selftest"), lock_shared(root, "small-shoes", red, "--force")
+            check(f"a {moved.suffix} that is a link elsewhere is refused, and never written through",
+                  code and "goes through a symlink" in out and locked and "is a symlink" in said, (out[-200:], said))
+            moved.unlink()
+            shutil.move(Path(tmp) / moved.name, moved)
+        shutil.move(folder, Path(tmp) / "shared")
+        folder.symlink_to(Path(tmp) / "shared")
+        (code, out), (locked, said) = run(root, "selftest"), lock_shared(root, "new", red)
+        check("so is a folder that is a link", code and "goes through a symlink" in out and locked
+              and "goes through a symlink" in said and not (Path(tmp) / "shared/new.png").exists(), (out[-200:], said))
+        folder.unlink()
+
+
+def case_shared_pages(root):
+    """A family story's page can be a people-free picture: nothing is drawn for it, and the book needs it whole."""
+    module = tool(root)
+    family_in(root)
+    story, canon = shared_story(root, (1, "small-shoes"), (3, "small-shoes")), module.load_canon()
+
+    def problems(story, **changes):
+        story = {**story, **changes, "source": {"content_sha256": sha(story["text"].encode())}}
+        return module.story_problems(story, canon, personal=True, friends={})
+
+    first, *rest = story["pages"]
+    painted = family_story()["pages"]
+    check("a family story with people-free pages is fine", not problems(story), problems(story))
+    for label, pages, why in [
+            ("both kinds at once", [{**painted[0], **first}, *rest], "page 1 is not exactly"),
+            ("neither kind", [{}, *rest], "page 1 is not exactly"),
+            ("a name that isn't one", [{"shared": "Small Shoes"}, *rest], "is not a picture's name"),
+            ("a path", [{"shared": "../small-shoes"}, *rest], "is not a picture's name"),
+            ("a number for a name", [{"shared": 7}, *rest], "is not a picture's name"),
+            ("nobody painted", [first] * 4, "the child is the hero"),
+            ("no child painted", [first] * 3 + [{**painted[1], "cast": [HOME1], "scene": "{home1} hums"}],
+             "the child is the hero")]:
+        found = problems(story, pages=pages)
+        check(f"a family story with {label} is refused", any(why in w for w in found), found)
+    book = json.loads((root / "personal-stories" / f"{BOOK}.json").read_text())
+    friends = {p.stem: json.loads(p.read_text()) for p in sorted((root / "friends").glob("*.json"))}
+    daily = json.loads((root / "stories" / f"{STORY}.json").read_text())
+    book, daily = ({**other, "pages": [first, *other["pages"][1:]]} for other in (book, daily))
+    for label, found in (("a personal story", module.story_problems(book, canon, personal=True, friends=friends)),
+                         ("a daily story", module.story_problems(daily, canon))):
+        check(f"{label} has no people-free pages", any("page 1 is not exactly" in w for w in found), found)
+
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    with tempfile.TemporaryDirectory(prefix="story-proof-") as tmp:
+        for command in (("book-page", FAMILY_STORY, "kennedi", 1),
+                        ("lock-book-page", FAMILY_STORY, "kennedi", 1, "--seed", 72),
+                        ("compare-book-page", FAMILY_STORY, "kennedi", 1, "--seed", 72, "--output", Path(tmp) / "pair")):
+            out = refused_before_drawing(root, *command)
+            check(f"{command[0]} on a people-free page draws nothing and says which picture it is",
+                  out and "'small-shoes'" in out and "nothing is drawn" in out and "Traceback" not in out
+                  and not list(Path(tmp).iterdir()) and not (root / family_folder("kennedi", "drafts")).exists(), out)
+
+    def ready():
+        code, out = run(root, "book-ready", FAMILY_STORY, "kennedi")
+        return code, json.loads(out)
+
+    code, report = ready()
+    check("book-ready says which picture is missing, once, and on which pages", code == 1 and not report["references_ready"]
+          and [(p["name"], p["pages"]) for p in report["shared"]] == [("small-shoes", [1, 3])]
+          and "run `lock-shared small-shoes`, first" in str(report["shared"][0]["problems"])
+          and [(ref["name"], ref["pages"]) for ref in report["references"]] == [
+              ("kennedi", [2, 4]), ("ana", [2, 4]), ("ben", [4])],
+          report)
+    art = painting((10, 90, 160))
+    lock_shared(root, "small-shoes", art)
+    code, report = ready()
+    check("with the picture locked, the book is ready", not code and report["references_ready"]
+          and report["shared"][0]["problems"] == [], report)
+    family_pages(root, "kennedi", 2, 4)
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        picture, output = root / "design-source/shared/small-shoes.png", Path(tmp) / "book.pdf"
+        command = ("make-book", FAMILY_STORY, "kennedi", "--cover", 1, "--output", output)
+        for label, data, why in (("changed by one byte", art[:-1] + bytes([art[-1] ^ 1]), "sha256 differs"),
+                                 ("missing", None, "no locked picture and record")):
+            picture.unlink() if data is None else picture.write_bytes(data)
+            (code, out), (unready, report) = run(root, *command), ready()
+            check(f"a people-free picture {label} stops the book, and book-ready says so", code and why in out
+                  and "page 1's people-free picture" in out and "Traceback" not in out and not output.exists()
+                  and unready == 1 and why in str(report["shared"][0]["problems"]), out)
+            picture.write_bytes(art)
+        code, out = run(root, *command)
+        check("with it whole again, the book is made, and the painted pages are all it waits for", not code
+              and output.is_file(), out)
+    shared_story(root, (2, "small-shoes"))
+    code, out = run(root, "selftest")
+    check("a page painted before it became a people-free picture is found", code and "page-02.recipe.json" in out
+          and "nothing is drawn for it" in out and "Traceback" not in out, out[-400:])
+
+
+def case_shared_book(root):
+    """A whole 24-page family book, painted and people-free pages mixed, for a girl and a boy, read back page by page."""
+    module, painted = tool(root), (2, 8, 15, 24)
+    family_in(root)
+    (root / "families/leo.json").write_text(json.dumps({"home1": MAN, "home2": WOMAN}))
+    colours = {"shoes": (200, 40, 40), "tent": (40, 160, 60), "bites": (50, 70, 200)}
+    for name, colour in colours.items():
+        lock_shared(root, name, painting(colour))
+    names = {n: list(colours)[n % 3] for n in range(1, 25) if n not in painted}
+    story = shared_story(root, *names.items(), pages=24)
+    grownups_drawn(root)
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        for child, homes, cover in (("kennedi", ("Mama Ana", "Papa Ben"), 1), ("leo", ("Papa Ben", "Mama Ana"), 24)):
+            child_drawn(root, child)
+            family_pages(root, child, *painted)
+            profile, output = json.loads((root / f"children/{child}.json").read_text()), Path(tmp) / f"{child}.pdf"
+            code, out = run(root, "make-book", FAMILY_STORY, child, "--cover", cover, "--output", output)
+            texts = [" ".join(page.split()) for page in poppler("pdftotext", "-raw", output, "-").decode().split("\f")[:-1]]
+            words = [module.fill(text, profile, homes=dict(zip(("home1", "home2"), homes)))
+                     for text in (story["title"], *module.paragraphs(story["text"]))]
+            check(f"{child}'s 24 pages and cover have their own words, in story order", not code
+                  and "a cover and 24 pages" in out and texts == [" ".join(text.split()) for text in words], (out, texts))
+            poppler("pdftoppm", "-r", 72, "-png", output, Path(tmp) / child)
+            shown = [Image.open(path).convert("RGB") for path in sorted(Path(tmp).glob(f"{child}-*.png"))]
+            locked = {n: Image.open(root / family_folder(child, "locked") / f"page-{n:02}.png").convert("RGB") for n in painted}
+            art = [colours[names[n]] if n in names else locked[n].getpixel((400, 400)) for n in range(1, 25)]
+            check("each page shows its own picture, painted or people-free, and the cover shows its page's", len(shown) == 25
+                  and near(shown[0].getpixel((130, 310)), art[cover - 1])
+                  and [n for n in range(1, 25) if not near(shown[n].getpixel((130, 130)), art[n - 1])] == [], art)
+    code, out = run(root, "selftest")
+    check("both children's books check out", not code and "8 book page locks" in out
+          and "3 people-free pictures" in out, out)
+
+
 PRIVATE = ("grownups", "families", "design-source/shared", "design-source/children", "design-source/grownups",
            "design-source/books")
 
@@ -3822,7 +4049,8 @@ def main():
              case_reshaped_sheets, case_reshape_refusals, case_reshape_lock_checks, case_reshape_file_check, case_reshape_circles,
              case_reshape_step, case_make_book, case_make_book_refusals, case_make_book_words,
              case_make_book_reads_under_the_lock, case_grownup_sheets, case_family_files, case_family_story_check,
-             case_family_pages, case_family_book, case_family_files_stay_out]
+             case_family_pages, case_family_book, case_shared_pictures, case_shared_pages, case_shared_book,
+             case_family_files_stay_out]
     for case in cases:
         print(f"\n== {case.__name__}: {case.__doc__}")
         with tempfile.TemporaryDirectory(prefix="story-test-") as tmp:
