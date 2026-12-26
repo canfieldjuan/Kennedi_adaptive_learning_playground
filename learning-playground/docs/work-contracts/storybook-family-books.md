@@ -172,3 +172,44 @@ Each is its own pull request of about 1,000 lines or less, tests included.
 - Any story's words, or who may approve a page. Friends, relatives and pets in a
   family book. Paper printing, a website, orders and payment.
 - Stretching a grown-up's proportions, as `reshape-child` does for a child.
+
+## Cold Diff Audit, Slice 1
+
+Read against `origin/main` (3b89e52) on 2026-12-26, at the code in this pull
+request.
+
+### Gaps
+
+- change without contract trace: none.
+- contract requirement not delivered in this slice: none. People-free pictures
+  (`lock-shared`, `shared` pages) are slice 2, so a page without a cast is still
+  refused.
+- protected surface touched: none. 307 recipes, prompts and filled texts for every
+  sheet, story and child in the repository are byte for byte the same from the old
+  tool and the new one, and a private book made earlier still passes `selftest`.
+- Noted: `selftest`'s summary line gains three counts at its end.
+- Noted: a scene that says a family member's name instead of using their slot is
+  caught by matching whole words with their capitals. It is there for a slip by
+  whoever writes the story. It misses a name in small letters, and that is
+  deliberate: a grown-up called Joy must not stop a child who jumps for joy. Who is
+  drawn is decided by the cast and its slots, not by this match.
+- Noted: changing which grown-up has which home after a page with both was drawn
+  asks for that page's old drafts to be moved first, as reordering any cast does.
+
+### Where Each Part Is (`storybook/tools/story-recipe.py`)
+
+- `PAGE_TEMPLATES["v3"]`, `page_template`, `template_fits`: the family template,
+  and the rule that only a family story uses it. `selftest` applies it to recipes.
+- `FAMILY_SLOTS`, `HOME_SLOTS`, `fill`: the two grown-ups' names, and shouted names.
+- `story_problems`, `page_cast_problems`: what a family story and its pages may say.
+- `grownup_problems`, `family_problems`, `family_roster`, `load_family`: who can be
+  a grown-up, and whose they are. A family takes the place the friends have in every
+  later step, so drawing, locking and printing each kept one path.
+- `PEOPLE`, `SHEET_KINDS`: a grown-up's folders, template and commands.
+  `kept_candidates` now reads `SHEET_KINDS` instead of its own list of kinds.
+- `storybook/.gitignore`, and `case_family_files_stay_out` in the tests.
+
+### Evidence
+
+- Full suite: 66 cases, 1,044 checks, all passing. It was 912 checks before.
+- Mutation: 67 single changes, each weakening one new rule, all caught.
