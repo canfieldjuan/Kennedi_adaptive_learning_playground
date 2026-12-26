@@ -218,3 +218,44 @@ request.
 
 - Full suite: 66 cases, 1,044 checks, all passing. It was 912 checks before.
 - Mutation: 67 single changes, each weakening one new rule, all caught.
+
+## Cold Diff Audit, Slice 2
+
+Read against slice 1's branch (f8f96cb) on 2026-12-26, at the code in this pull
+request.
+
+### Gaps
+
+- change without contract trace: none.
+- contract requirement not delivered: none in code. The evidence by eye (one page
+  with each grown-up, and one with both) waits for a graphics card that is safe to
+  use, and no other page is drawn before it.
+- protected surface touched: none. The same 307 recipes, prompts and filled texts
+  are byte for byte the same as before either slice.
+- Noted: the see-through rule was added to this contract, in its own commit, before
+  the code.
+- Noted: turning a page that was already painted and locked into a people-free one
+  makes `selftest` and `make-book` stop until its old lock is moved away, as any
+  other change to a locked page does.
+- Noted: a family story whose people-free picture isn't locked yet passes
+  `selftest`. `book-ready` and `make-book` are what report it, as they do a sheet.
+
+### Where Each Part Is (`storybook/tools/story-recipe.py`)
+
+- `story_problems`, `is_shared`: a page is painted or shared, never both or neither,
+  and only a family story may have shared pages.
+- `picture_problems`: a whole PNG, 1328 by 1328, solid everywhere.
+- `shared_picture`: the one reader. It checks the record and the picture, and
+  returns the bytes it checked. `book-ready`, `make-book` and `selftest` all use it.
+- `cmd_lock_shared`, `shared_problems`: writing a picture with its record, and what
+  else is in their folder.
+- `book_inputs`: every command that takes a page number stops here for a shared one.
+
+### Evidence
+
+- Full suite: 69 cases, 1,102 checks, all passing.
+- Mutation: 48 single changes, each weakening one new rule, all caught.
+- A 24-page book for a girl and one for a boy, 4 painted pages and 20 people-free,
+  read back page by page: every page's words and picture, and both covers.
+- In a throwaway copy, five finished pictures were accepted and the see-through one
+  was refused.
