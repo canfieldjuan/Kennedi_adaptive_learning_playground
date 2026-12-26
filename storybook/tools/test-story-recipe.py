@@ -3533,7 +3533,7 @@ def case_family_files(root):
             ("a grown-up nobody has a profile for", {**ok, "home2": "zed"}, "'zed' is not a grown-up"),
             ("an id that is a list", {**ok, "home2": ["ben"]}, "is not a grown-up"),
             ("one home", {"home1": "ana"}, "not exactly"), ("three homes", {**ok, "home3": "eve"}, "not exactly"),
-            ("a list", ["ana", "ben"], "not exactly")]:
+            ("a list", ["home1", "home2"], "not exactly")]:
         found = module.family_problems(family, kennedi, people)
         check(f"a family of {label} is {'refused, for one reason' if why else 'fine'}",
               len(found) == 1 and why in found[0] if why else not found, found)
