@@ -3388,7 +3388,7 @@ def case_make_book_reads_under_the_lock(root):
 
 GROWNUP_DRAFTS, GROWNUP_LOCKED = "design-source/grownups/drafts", "design-source/grownups/locked"
 FAMILY_STORY, WOMAN, MAN = "two-front-doors", "ana", "ben"      # an invented family, only ever in a temporary folder
-HOME1, HOME2 = "{home1}", "{home2}"
+HOME1, HOME2, KIN = "{home1}", "{home2}", "{relative}"
 
 
 def grownup(name, drawn_as, **look):
@@ -3536,10 +3536,18 @@ def case_family_files(root):
             ("two mothers with two names", {"home1": "ana", "home2": "eve"}, None),
             ("a name inside a longer name", {"home1": "ben", "home2": "eve"}, None),
             ("two names that differ only in capitals", {"home1": "ana", "home2": "cat"}, same),
-            ("one person for both homes", {"home1": "ana", "home2": "ana"}, "for both homes"),
+            ("one person for both homes", {"home1": "ana", "home2": "ana"}, "for both home1 and home2"),
             ("a grown-up with the child's name", {"home1": "dot", "home2": "ben"}, "as the child is"),
             ("a grown-up nobody has a profile for", {**ok, "home2": "zed"}, "'zed' is not a grown-up"),
             ("an id that is a list", {**ok, "home2": ["ben"]}, "is not a grown-up"),
+            ("two homes and a relative", {**ok, "relative": "eve"}, None),
+            ("a relative who is home1 too", {**ok, "relative": "ana"}, "for both home1 and relative"),
+            ("a relative who is home2 too", {**ok, "relative": "ben"}, "for both home2 and relative"),
+            ("a relative with a grown-up's name in capitals", {**ok, "relative": "cat"}, same),
+            ("a relative with the child's name", {**ok, "relative": "dot"}, "as the child is"),
+            ("a relative nobody has a profile for", {**ok, "relative": "zed"}, "its relative 'zed' is not a grown-up"),
+            ("a relative who is null", {**ok, "relative": None}, "is not a grown-up"),
+            ("a relative and one home", {"home1": "ana", "relative": "eve"}, "not exactly"),
             ("one home", {"home1": "ana"}, "not exactly"), ("three homes", {**ok, "home3": "eve"}, "not exactly"),
             ("a list", ["home1", "home2"], "not exactly")]:
         found = module.family_problems(family, kennedi, people)
@@ -3601,6 +3609,13 @@ def case_family_story_check(root):
             ("the child cast and left out", paged_as(2, scene="{home1} stirs"), "fills in no slot for the child"),
             ("pictures and names together", paged_as(3, scene="{picture1} calls {picture2}, {home2}"), "never both"),
             ("a picture nobody is in", paged_as(3, scene="{picture1}, {picture2} and {picture3}"), "its cast has 2"),
+            ("the whole family on one page", paged_as(4, cast=[CHILD, HOME1, HOME2, KIN],
+                                                      scene="{name}, {home1}, {home2} and {relative} wave"),
+             "one to three different characters"),
+            ("a relative in a scene but not the cast", paged_as(1, scene="{name} waves to {relative}"),
+             "names {relative}, who"),
+            ("a relative shouted for but not cast", paged_as(1, scene="{name} yells {RELATIVE}"), "names {relative}, who"),
+            ("a relative cast and left out", paged_as(1, cast=[CHILD, KIN]), "cast has {relative} but its scene never"),
             ("the moon", paged_as(1, scene="{name} looks at the moon"), "says 'moon'"),
             ("another story's light", paged_as(1, time="night"), "time 'night' is not one of"),
             ("a season in the text", {**story, "title": "{season}"}, "which is not one of the slots"),
@@ -3622,6 +3637,9 @@ def case_family_story_check(root):
             ("{home1} in its text", {**book, "text": book["text"] + " {home1}"}, "{home1}, which is not one of"),
             ("{HOME2} in its title", {**book, "title": "{HOME2}"}, "{HOME2}, which is not one of"),
             ("{NAME} in its title", {**book, "title": "{NAME}"}, "{NAME}, which is not one of"),
+            ("{relative} in its text", {**book, "text": book["text"] + " {relative}"}, "{relative}, which is not one of"),
+            ("a relative in a cast", {**book, "pages": [{**book["pages"][0], "cast": [CHILD, KIN]}, *book["pages"][1:]]},
+             "who is not a character in"),
             ("a grown-up in a cast", {**book, "pages": [{**book["pages"][0], "cast": [CHILD, HOME1]}, *book["pages"][1:]]},
              "who is not a character in"),
             ("lamplight", {**book, "pages": [{**book["pages"][0], "time": "lamplight"}, *book["pages"][1:]]}, "is not one of"),
@@ -4001,6 +4019,74 @@ def case_shared_book(root):
           and "3 people-free pictures" in out, out)
 
 
+def case_family_relative(root):
+    """A family can have a relative too: a story with one needs a family with one, and every other book is untouched."""
+    plain, module = family_in(root), tool(root)
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    family_pages(root, "kennedi", 1, 2, 3, 4)
+    locked, path = root / family_folder("kennedi", "locked"), root / "families/kennedi.json"
+    before, two = {file.name: file.read_bytes() for file in locked.iterdir()}, path.read_text()
+    (root / "grownups/gran.json").write_text(json.dumps(grownup("Nana Bo", "woman")))
+    path.write_text(json.dumps({**json.loads(two), "relative": "gran"}))
+    code, out = run(root, "selftest")
+    check("adding a relative to a family undoes none of its pages", not code and "4 book page locks" in out, out[-300:])
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        code, out = run(root, "make-book", FAMILY_STORY, "kennedi", "--cover", 1, "--output", Path(tmp) / "plain.pdf")
+        check("and a story without a relative still makes its book", not code, out)
+    story_file(root, {**plain, "pages": [{**plain["pages"][0], "scene": "{name} waves at a picture of Nana Bo"},
+                                         *plain["pages"][1:]]}, "photo")
+    code, out = run(root, "book-ready", "photo", "kennedi")
+    check("a relative who isn't in the story has no say in what its pages say", "can't be the hero" not in out
+          and json.loads(out)["references_ready"], out)
+    (root / "personal-stories/photo.json").unlink()
+
+    # The same story with the relative on page 2 instead of {home1}, who stays in the words.
+    kin = {**plain, "text": plain["text"].replace("{Subject} had {home1}.", "\"{RELATIVE}!\" {Subject} had {relative}."),
+           "pages": [plain["pages"][0], {**plain["pages"][1], "cast": [CHILD, KIN],
+                                         "scene": "{name} sits on {relative}'s lap"}, *plain["pages"][2:]]}
+    story_file(root, kin)
+    path.write_text(two)
+    why = "it has a relative in it, and this child's file in families/ gives none"
+    for command in (("book-page", FAMILY_STORY, "kennedi", 1), ("book-page", FAMILY_STORY, "kennedi", 2),
+                    ("book-ready", FAMILY_STORY, "kennedi"),
+                    ("make-book", FAMILY_STORY, "kennedi", "--cover", 1, "--output", root.parent / "no.pdf")):
+        out = refused_before_drawing(root, *command)
+        check(f"{command[0]} {command[-1]} refuses a story with a relative for a family without one", out and why in out
+              and "Traceback" not in out and {f.name: f.read_bytes() for f in locked.iterdir()} == before, out)
+    code, out = run(root, "selftest")
+    check("and selftest says so of its locked pages", code and why in out and "Traceback" not in out, out[-300:])
+    for label, story in (("only in the title", {**plain, "title": "{relative} and {name}"}),
+                         ("only shouted in the text", {**plain, "text": plain["text"] + " {RELATIVE}!"}),
+                         ("only on a page", {**kin, "text": plain["text"]})):
+        story_file(root, story)
+        out = refused_before_drawing(root, "book-page", FAMILY_STORY, "kennedi", 1)
+        check(f"a relative {label} counts", out and why in out, out)
+    story_file(root, kin)
+    path.write_text(json.dumps({**json.loads(two), "relative": "gran"}))
+    out = refused_before_drawing(root, "book-page", FAMILY_STORY, "kennedi", 2)
+    check("a relative's page needs their sheet", out and "gran has no locked sheet" in out, out)
+    commanded(root, ("grownup", "gran"), ("lock-grownup", "gran", "--seed", 72))
+    for file in locked.iterdir():
+        file.unlink()
+    shutil.rmtree(root / family_folder("kennedi", "drafts"))
+    family_pages(root, "kennedi", 1, 2, 3, 4)
+    recipe = json.loads((locked / "page-02.recipe.json").read_text())
+    check("the page draws the child and the relative, each from their own sheet", "Kennedi is the girl in picture 1 and Nana "
+          "Bo is the woman in picture 2, each drawn exactly as in their picture. Kennedi sits on Nana Bo's lap." in
+          recipe["prompt"] and list(recipe["grownups"]) == ["gran"], recipe["prompt"])
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        output = Path(tmp) / "kin.pdf"
+        code, out = run(root, "make-book", FAMILY_STORY, "kennedi", "--cover", 2, "--output", output)
+        last = " ".join(poppler("pdftotext", "-raw", output, "-").decode().split("\f")[4].split())
+        check("the book has the relative's name, shouted where it is shouted", not code
+              and last == '"NANA BO!" She had Nana Bo. She had Papa Ben.', (out, last))
+    (root / "grownups/gran.json").write_text(json.dumps(grownup("Nana Jo", "woman")))
+    code, out = run(root, "selftest")
+    named = {n for n in range(1, 5) if f"page-0{n}.recipe.json" in out}
+    check("changing the relative undoes the page they are on, and no other", code and named == {2}, out[-600:])
+
+
 PRIVATE = ("grownups", "families", "design-source/shared", "design-source/children", "design-source/grownups",
            "design-source/books")
 
@@ -4052,7 +4138,7 @@ def main():
              case_reshape_step, case_make_book, case_make_book_refusals, case_make_book_words,
              case_make_book_reads_under_the_lock, case_grownup_sheets, case_family_files, case_family_story_check,
              case_family_pages, case_family_book, case_shared_pictures, case_shared_pages, case_shared_book,
-             case_family_files_stay_out]
+             case_family_relative, case_family_files_stay_out]
     for case in cases:
         print(f"\n== {case.__name__}: {case.__doc__}")
         with tempfile.TemporaryDirectory(prefix="story-test-") as tmp:
