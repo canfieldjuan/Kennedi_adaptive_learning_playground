@@ -260,7 +260,9 @@ request.
 - In a throwaway copy, five finished pictures were accepted and the see-through one
   was refused.
 
-## Amendment 1: A Relative (proposed 2026-12-26, not accepted yet)
+## Amendment 1: A Relative (accepted 2026-12-26)
+
+Accepted by the operator on 2026-12-26: "yes, I accept the plan change".
 
 A child's book can have one more grown-up in it, such as a grandparent who lives in
 one of the homes. Today a family story can cast only the child and the two
