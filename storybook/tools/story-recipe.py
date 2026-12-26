@@ -57,7 +57,8 @@ is the answers a parent gives -- a boy or a girl, an age and a look -- and is ne
 (storybook/friends/) is an invented child in the hero's world, drawn the same way; a personal story
 (storybook/personal-stories/) has slots for the child's name and pronouns, and casts at least one friend and one
 canon character. A family story is a personal story with "kind": "family": it casts the child and their grown-ups
-(storybook/grownups/, and storybook/families/<child>.json for whose home is whose) and nobody else, and a page of it
+(storybook/grownups/, and storybook/families/<child>.json for whose home is whose, and for a relative if there is
+one) and nobody else, and a page of it
 can be a finished picture with nobody in it (design-source/shared/) instead of one drawn for the child. This repository
 is public, so a family's files live only in a private copy of the storybook (--storybook). Renders need a running
 ComfyUI (--server, default http://127.0.0.1:8188) that can see the allowlisted models. Needs Pillow. One operator
@@ -81,6 +82,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from itertools import combinations
 from math import isqrt
 from pathlib import Path
 
@@ -199,12 +201,13 @@ PRONOUNS = {"boy": {"subject": "he", "object": "him", "possessive": "his", "refl
 # What a personal story's text, title, places and scenes may fill in; a page's cast names the child as CHILD.
 SLOTS = {"name", *PRONOUNS["boy"], *(slot.capitalize() for slot in PRONOUNS["boy"])}
 CHILD = "{child}"
-# A family story (storybook-family-books contract) also casts the child's two grown-ups, one for each home. Its text may
-# fill in their names, and any of the three names in capitals, for shouting.
-FAMILY, HOMES = "family", ("home1", "home2")
-HOME_SLOTS = {f"{{{home}}}": {home, home.upper()} for home in HOMES}     # a cast's name for them -> the slots they fill
+# A family story (storybook-family-books contract) also casts the child's two grown-ups, one for each home, and a relative
+# if their family has one. Its text may fill in their names, and any of the names in capitals, for shouting.
+FAMILY, HOMES, RELATIVE = "family", ("home1", "home2"), "relative"
+MEMBERS = (*HOMES, RELATIVE)
+MEMBER_SLOTS = {f"{{{role}}}": {role, role.upper()} for role in MEMBERS}     # a cast's name for them -> the slots they fill
 CHILD_SLOTS = SLOTS | {"NAME"}
-FAMILY_SLOTS = CHILD_SLOTS.union(*HOME_SLOTS.values())
+FAMILY_SLOTS = CHILD_SLOTS.union(*MEMBER_SLOTS.values())
 # Its page is painted for the child, as any page is, or is one of the pictures with nobody in them, by name. Those come
 # finished, from anywhere, so no recipe can redraw them: a record keeps their SHA-256 and where they came from.
 SHARED, SHARED_KEYS = "design-source/shared", {"shared"}
@@ -542,8 +545,8 @@ def story_problems(story, canon, personal=False, friends=None):
     has PERSONAL_PAGES pages; a page's place or scene names nobody the page doesn't cast, its scene names everybody it
     does (the child by a slot, or the whole cast by their PICTURES slots, which no other field and no daily story may
     use), and neither says "moon" (the picture model draws one); its text has no [cue]; and an edition_of record is
-    true (edition_problems). A family story is a personal story that casts {child}, {home1} and {home2} and nobody
-    else, may fill in all three names, has FAMILY_PAGES pages and no season, and mixes in no friend or animal."""
+    true (edition_problems). A family story is a personal story that casts {child}, {home1}, {home2} and {relative} and
+    nobody else, may fill in all their names, has FAMILY_PAGES pages and no season, and mixes in no friend or animal."""
     source = story.get("source") if isinstance(story.get("source"), dict) else {}
     text = story.get("text")
     if not isinstance(text, str) or hashlib.sha256(text.encode()).hexdigest() != source.get("content_sha256"):
@@ -559,7 +562,7 @@ def story_problems(story, canon, personal=False, friends=None):
     known = f"a character in {CANON}" + (f", {CHILD} or a friend in {FRIENDS}/" if personal else "")
     allowed, lengths = (FAMILY_SLOTS, FAMILY_PAGES) if family else (SLOTS, PERSONAL_PAGES)
     if family:
-        names = [CHILD, *HOME_SLOTS]
+        names = [CHILD, *MEMBER_SLOTS]
         known = f"one of a family story's {', '.join(names)}"
     elif not isinstance(story.get("season"), str) or not story["season"].strip():
         problems.append("it has no season")
@@ -641,7 +644,7 @@ def page_cast_problems(number, page, characters):
     problems, cast = [], page["cast"]
     uninvited = names_in(f"{page['place']} {page['scene']}", characters) - set(cast)
     said = set().union(*(slots(page[key], "", FAMILY_SLOTS | set(PICTURES))[0] for key in PAGE_TEXT))
-    uninvited |= {member for member, theirs in HOME_SLOTS.items() if said & theirs and member not in cast}
+    uninvited |= {member for member, theirs in MEMBER_SLOTS.items() if said & theirs and member not in cast}
     if uninvited:
         problems.append(f"page {number}'s place or scene names {', '.join(sorted(uninvited))}, who is not in its "
                         f"cast, so they would be drawn without their sheet")
@@ -663,7 +666,7 @@ def page_cast_problems(number, page, characters):
     for member in cast if not pictured else []:
         if member == CHILD and not named_slots & CHILD_SLOTS:
             problems.append(f"page {number}'s cast has {CHILD} but its scene fills in no slot for the child")
-        elif member != CHILD and not (named_slots & HOME_SLOTS[member] if member in HOME_SLOTS
+        elif member != CHILD and not (named_slots & MEMBER_SLOTS[member] if member in MEMBER_SLOTS
                                       else names_in(page["scene"], [member])):
             problems.append(f"page {number}'s cast has {member} but its scene never names them, and the picture "
                             f"would draw them anyway")
@@ -980,16 +983,19 @@ def load_friends(canon):
 def family_problems(family, profile, grownups):
     """Why a families/ file can't say who this child's (profile) grown-ups are, from the grown-ups who pass their check
     (id -> profile); an empty list when it can. One name in a book means one person."""
-    if not isinstance(family, dict) or set(family) != set(HOMES):
-        return [f"it is not exactly {sorted(HOMES)}"]
-    problems = [f"its {home} {family[home]!r} is not a grown-up in {GROWNUPS}/ who passes their check"
-                for home in HOMES if not (isinstance(family[home], str) and family[home] in grownups)]
+    if not isinstance(family, dict) or set(family) not in (set(HOMES), set(MEMBERS)):
+        return [f"it is not exactly {sorted(HOMES)}, with {RELATIVE!r} if there is one"]
+    roles = [role for role in MEMBERS if role in family]
+    problems = [f"its {role} {family[role]!r} is not a grown-up in {GROWNUPS}/ who passes their check"
+                for role in roles if not (isinstance(family[role], str) and family[role] in grownups)]
     if problems:
         return problems
-    if family["home1"] == family["home2"]:
-        return [f"it gives {family['home1']!r} for both homes"]
-    names = [grownups[family[home]]["name"] for home in HOMES]
-    if names[0].casefold() == names[1].casefold():
+    twice = [f"it gives {family[one]!r} for both {one} and {other}" for one, other in combinations(roles, 2)
+             if family[one] == family[other]]
+    if twice:
+        return twice
+    names = [grownups[family[role]]["name"] for role in roles]
+    if len({name.casefold() for name in names}) < len(names):
         problems.append("Please choose a different name for each grown-up so your child can easily follow the story.")
     problems += [f"a grown-up is called {name}, as the child is" for name in names
                  if name.casefold() == profile["name"].casefold()]
@@ -999,7 +1005,7 @@ def family_problems(family, profile, grownups):
 def family_roster(profiles):
     """([(path, why)], {child id: their family}, {id: profile} of the grown-ups who pass their check) for every
     families/ file. A family is what a family story draws on in place of the friends: {id: profile} of its two
-    grown-ups, each profile with the home they are."""
+    grown-ups and its relative if it has one, each profile with who they are (home1, home2, relative) as its home."""
     grownup_whys, grownups = sound_files(STORYBOOK / GROWNUPS, grownup_problems)
     problems, files = sound_files(STORYBOOK / FAMILIES, lambda family: [])
     families = {}
@@ -1008,7 +1014,8 @@ def family_roster(profiles):
                 else [f"there is no child {child_id!r} in {CHILDREN}/ who passes their check"])
         problems += [(STORYBOOK / FAMILIES / f"{child_id}.json", why) for why in whys]
         if not whys:
-            families[child_id] = {family[home]: {**grownups[family[home]], "home": home} for home in HOMES}
+            families[child_id] = {family[role]: {**grownups[family[role]], "home": role}
+                                  for role in MEMBERS if role in family}
     return grownup_whys + problems, families, grownups
 
 
@@ -1344,13 +1351,26 @@ def load_personal(name):
     return json.loads(path.read_text())
 
 
+def has_relative(story):
+    """Whether a family story that passed its check has a relative in it, on a page or in its words."""
+    member = f"{{{RELATIVE}}}"
+    words = slots(story["title"], "", FAMILY_SLOTS)[0] | slots(story["text"], "", FAMILY_SLOTS)[0]
+    return bool(words & MEMBER_SLOTS[member]) or any(member in page.get("cast", ()) for page in story["pages"])
+
+
 def name_clash(story, profile, friends):
     """Why this child can't be the hero of this story -- their name is a cast member's in it, a canon character's or
     a friend's -- or []. The prompt would otherwise call two different characters by one name. In a family story, also
-    why a page can't be drawn for this family: it says somebody's name where only their slot shows who they are. That is
-    read with its capitals, so a grown-up called Joy doesn't stop a child who jumps for joy."""
+    it can't be made for this family: it has a relative and they have none, or a page says somebody's name where only
+    their slot shows who they are. That is read with its capitals, so a grown-up called Joy doesn't stop a child who
+    jumps for joy. A relative who isn't in the story has no say in it."""
     if is_family(story):
-        names = [profile["name"], *home_names(friends).values()]
+        homes = home_names(friends)
+        if not has_relative(story):
+            homes.pop(RELATIVE, None)
+        elif RELATIVE not in homes:
+            return [f"it has a relative in it, and this child's file in {FAMILIES}/ gives none"]
+        names = [profile["name"], *homes.values()]
         return [f"page {number}'s {key} says {name} by name; it uses their slot, which is how the page knows whose "
                 f"picture to draw from" for number, page in enumerate(story["pages"], 1) for key in PAGE_TEXT
                 for name in names if not is_shared(page) and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", page[key])]
@@ -1481,6 +1501,8 @@ def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, f
             or manifest.get("render_version") not in PAGE_RENDERS):
         return problems + ["its story, child, page, template_version or render_version is not one the tool knows"]
     problems += name_clash(story, profile, friends)
+    if is_family(story) and has_relative(story) and RELATIVE not in home_names(friends):
+        return problems
     if is_shared(story["pages"][number - 1]):
         return problems + ["its page is a people-free picture in the story now, so nothing is drawn for it"]
     references = book_references(story["pages"][number - 1], child_id, friends)
