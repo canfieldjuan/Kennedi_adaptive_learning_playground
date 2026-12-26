@@ -3156,6 +3156,13 @@ def poppler(command, *args):
     return subprocess.run([command, *map(str, args)], capture_output=True, check=True).stdout
 
 
+def same_words(texts, expected):
+    """Whether a book's pages, as pdftotext gave them, hold these words. The cover's title is compared by its letters: its
+    centred lines have no space between them in the file, and Poppler 26 joins them where 24 breaks the line."""
+    letters = lambda text: "".join(text.split())
+    return bool(texts) and letters(texts[0]) == letters(expected[0]) and texts[1:] == expected[1:]
+
+
 def near(one, other):
     return all(abs(a - b) <= 6 for a, b in zip(one, other))
 
@@ -3746,11 +3753,11 @@ def case_family_book(root):
             texts = [" ".join(page.split()) for page in poppler("pdftotext", "-raw", output, "-").decode().split("\f")[:-1]]
             said, name = profile["child"] == "girl" and "She" or "He", profile["name"]
             check(f"{child}'s book has a cover and four pages with the right names, shouted where they are shouted",
-                  not code and texts == [f"{name} at {homes[0]}'s and {homes[1]}'s", f"{name} had two front doors.",
-                                         f'{homes[0]} said, "Stir, {name}, stir!"',
-                                         f'"{homes[1].upper()}!" {said.lower()} called. "{name.upper()}!" called {homes[1]}. '
-                                         f"It was {homes[1]}'s-house loud.", f"{said} had {homes[0]}. {said} had {homes[1]}."],
-                  (out, texts))
+                  not code and same_words(texts, [
+                      f"{name} at {homes[0]}'s and {homes[1]}'s", f"{name} had two front doors.",
+                      f'{homes[0]} said, "Stir, {name}, stir!"',
+                      f'"{homes[1].upper()}!" {said.lower()} called. "{name.upper()}!" called {homes[1]}. '
+                      f"It was {homes[1]}'s-house loud.", f"{said} had {homes[0]}. {said} had {homes[1]}."]), (out, texts))
             images = [line.split() for line in poppler("pdfimages", "-list", output).decode().splitlines()[2:]]
             check("each page has its one full-size picture", [(i[0], *i[3:5]) for i in images]
                   == [(str(n), "1328", "1328") for n in range(1, 6)], images)
