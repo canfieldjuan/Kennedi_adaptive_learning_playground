@@ -305,3 +305,25 @@ the folders that hold a relative are ignored by git already.
 - Mutation of each new check, the full suite, `selftest` and the contract check.
 - **By eye, when the card is safe to use:** the relative's sheet, then one page with
   them, judged by the operator.
+
+### Cold Diff Audit, Amendment 1
+
+Read against `origin/main` (d223de4) on 2026-12-26, at the code in this pull request.
+
+- change without contract trace: none.
+- contract requirement not delivered: none in code. The relative's sheet and a page
+  with them, judged by eye, wait for a graphics card that is safe to use.
+- protected surface touched: none. 307 recipes, prompts and filled texts for what
+  the repository has are byte for byte the same, and so are 15 for an invented
+  family's story, before the change, after it, and after adding a relative.
+- Noted: a recipe still records who a grown-up is under `home`, now also with the
+  value `relative`. Renaming it would have undone every family page.
+- Noted: a relative who isn't in a story has no say in it, not even when a scene
+  says their name. That is what lets a story without one be made for every family.
+
+Where it is, in `storybook/tools/story-recipe.py`: `MEMBERS` and `MEMBER_SLOTS` say
+who can be in a family story, `family_problems` who can be whose, and `has_relative`
+with `name_clash` which stories need a family with a relative.
+
+Evidence: 70 cases, 1,131 checks, all passing. 20 single changes, each weakening one
+new rule, all caught.
