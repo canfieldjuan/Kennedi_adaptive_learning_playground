@@ -24,6 +24,8 @@ stack.
       design-source/friends/drafts/, the same way.
   python3 storybook/tools/story-recipe.py lock-friend maya --seed 72 [--force]
       Lock the pick as design-source/friends/locked/maya.png, with its text render and its recipe.
+  python3 storybook/tools/story-recipe.py grownup <id>      (then lock-grownup <id> --seed 72 [--force])
+      The same for a child's grown-up, from storybook/grownups/<id>.json.
   python3 storybook/tools/story-recipe.py reshape-child kennedi     (or reshape-friend maya)
       Draw a person's reshaped sheet, <id>-reshaped-<seed>.png, from their candidate and the numbers in
       children/reshapes/<id>.json (or friends/reshapes/). No ComfyUI needed. While that file exists,
@@ -52,7 +54,9 @@ in storybook/stories/ are snapshots of its published stories, each with a page p
 is the answers a parent gives -- a boy or a girl, an age and a look -- and is never a canon character; a friend
 (storybook/friends/) is an invented child in the hero's world, drawn the same way; a personal story
 (storybook/personal-stories/) has slots for the child's name and pronouns, and casts at least one friend and one
-canon character. Renders need a running
+canon character. A family story is a personal story with "kind": "family": it casts the child and their grown-ups
+(storybook/grownups/, and storybook/families/<child>.json for whose home is whose) and nobody else. This repository
+is public, so a family's files live only in a private copy of the storybook (--storybook). Renders need a running
 ComfyUI (--server, default http://127.0.0.1:8188) that can see the allowlisted models. Needs Pillow. One operator
 on one machine: the tool takes one lock on the storybook folder while it commits, and hardening against
 concurrent or adversarial use beyond that is out of scope.
@@ -146,6 +150,16 @@ PAGE_TEMPLATES = {"v1": {
 }}
 # v2: the same text and times with the v2 style, so a page's moonlight comes only from its time of day (night).
 PAGE_TEMPLATES["v2"] = {**PAGE_TEMPLATES["v1"], "style": SHEET_TEMPLATES["v2"]["style"]}
+# v3 (storybook-family-books, 2026-12-26): a family story's pages, in rooms, yards and cars. v2's style, no season, and
+# lights that suit a room. Only a family story uses it, and a family story uses nothing else.
+PAGE_TEMPLATES["v3"] = {
+    "style": PAGE_TEMPLATES["v2"]["style"],
+    "text": ("{style}. {cast}, each drawn exactly as in their picture. {scene}. The setting is {place}, {light}. "
+             "A full-page storybook illustration with no text."),
+    "lights": {"morning": "soft early-morning light", "day": "gentle bright daylight",
+               "late-afternoon": "warm golden late-afternoon light", "evening": "soft blue evening light",
+               "lamplight": "warm lamplight"}}
+FAMILY_TEMPLATES = ("v3",)
 # ComfyUI's "Image Edit (Qwen 2511)" blueprint, except that the page size is the recipe's (an empty latent) rather
 # than image1's, and the model is the GGUF; the reference method is the one its note says repackaged files need.
 PAGE_RENDERS = {"v1": {"size": 1328, "shift": 3.1, "cfg_norm": 1.0, "reference_method": "index_timestep_zero",
@@ -158,6 +172,7 @@ PAGE_RENDERS["v2"] = {**PAGE_RENDERS["v1"], "steps": 4, "cfg": 1.0, "lora": "edi
 PAGE_RENDERS["v3"] = {**PAGE_RENDERS["v1"], "steps": 20}
 # Owner-selected visual baseline; faster render versions remain explicit, isolated comparisons.
 PAGE_TEMPLATE, PAGE_RENDER = "v2", "v1"
+FAMILY_TEMPLATE = "v3"
 PAGE_FORMAT_KEYS = ("template_version", "render_version", "template", "settings", "models")
 
 
@@ -181,6 +196,13 @@ PRONOUNS = {"boy": {"subject": "he", "object": "him", "possessive": "his", "refl
 # What a personal story's text, title, places and scenes may fill in; a page's cast names the child as CHILD.
 SLOTS = {"name", *PRONOUNS["boy"], *(slot.capitalize() for slot in PRONOUNS["boy"])}
 CHILD = "{child}"
+# A family story (storybook-family-books contract) also casts the child's two grown-ups, one for each home. Its text may
+# fill in their names, and any of the three names in capitals, for shouting.
+FAMILY, HOMES = "family", ("home1", "home2")
+HOME_SLOTS = {f"{{{home}}}": {home, home.upper()} for home in HOMES}     # a cast's name for them -> the slots they fill
+CHILD_SLOTS = SLOTS | {"NAME"}
+FAMILY_SLOTS = CHILD_SLOTS.union(*HOME_SLOTS.values())
+FAMILY_KEYS, FAMILY_PAGES = {"kind", "source", "title", "text", "pages"}, range(4, 25)
 # What a personal story's scene may use instead of names: the page's cast, in order. The picture model mixes two girls
 # up when a scene calls them by name, and does so less when it points at their pictures (storybook-picture-scenes
 # contract). A scene uses these for its whole cast or not at all.
@@ -227,6 +249,19 @@ CHILD_TEMPLATE = "v2"
 FRIENDS = "friends"
 FRIEND_DRAFTS, FRIEND_LOCKED = "design-source/friends/drafts", "design-source/friends/locked"
 FRIEND_KEYS, ROLES = CHILD_KEYS | {"personality", "role"}, ("friend", "met")
+
+# A child's grown-ups, for family stories only. Drawn as a friend is, from their own template: one render, with none of
+# a child sheet's blush cleanup.
+GROWNUPS, FAMILIES = "grownups", "families"
+GROWNUP_DRAFTS, GROWNUP_LOCKED = "design-source/grownups/drafts", "design-source/grownups/locked"
+GROWNUP_KEYS, DRAWN_AS = {"name", "drawn_as", "appearance", "source"}, {"man": "He", "woman": "She"}
+GROWNUP_TEMPLATES = {"v1": {
+    "style": SHEET_TEMPLATES["v2"]["style"],
+    "text": ("{style}. A single grown-up {drawn_as}, tall with adult proportions, standing in a relaxed three-quarter "
+             "view. {Subject} has {skin}, {eyes}, and {hair}. {Subject} is wearing {outfit}{glasses}. Plain soft cream "
+             "background, full body, centered, no text"),
+}}
+GROWNUP_TEMPLATE = "v1"
 
 # A reshape file changes a person's proportions, which no wording of the prompt did: <folder>/reshapes/<id>.json holds
 # the numbers that stretch their picked candidate, in its pixels. The file's existence is what makes their sheet a
@@ -471,6 +506,20 @@ def edition_problems(story):
                                       f"{edition['story']!r} holds it {wanted}"]
 
 
+def is_family(story):
+    return story.get("kind") == FAMILY
+
+
+def page_template(story):
+    """The template this story's pages are drawn with."""
+    return FAMILY_TEMPLATE if is_family(story) else PAGE_TEMPLATE
+
+
+def template_fits(version, family=False):
+    """Whether a recipe's template_version is one a family story's pages can be drawn with, or any other story's."""
+    return version in PAGE_TEMPLATES and (version in FAMILY_TEMPLATES) == family
+
+
 def story_problems(story, canon, personal=False, friends=None):
     """Why a story's snapshot and page plan can't be drawn from; an empty list when they can. A personal story
     (personal=True) is checked the same way, and also: every free-text field in STORY_TEXT and PAGE_TEXT is read
@@ -481,18 +530,29 @@ def story_problems(story, canon, personal=False, friends=None):
     has PERSONAL_PAGES pages; a page's place or scene names nobody the page doesn't cast, its scene names everybody it
     does (the child by a slot, or the whole cast by their PICTURES slots, which no other field and no daily story may
     use), and neither says "moon" (the picture model draws one); its text has no [cue]; and an edition_of record is
-    true (edition_problems)."""
+    true (edition_problems). A family story is a personal story that casts {child}, {home1} and {home2} and nobody
+    else, may fill in all three names, has FAMILY_PAGES pages and no season, and mixes in no friend or animal."""
     source = story.get("source") if isinstance(story.get("source"), dict) else {}
     text = story.get("text")
     if not isinstance(text, str) or hashlib.sha256(text.encode()).hexdigest() != source.get("content_sha256"):
         return ["its text does not hash to its recorded content_sha256 (the snapshot was edited)"]
+    if personal and "kind" in story and not is_family(story):
+        return [f"its kind {story['kind']!r} is not {FAMILY!r}, the only kind a personal story may give"]
+    family = personal and is_family(story)
+    if family and set(story) != FAMILY_KEYS:
+        return [f"it is not exactly {sorted(FAMILY_KEYS)}, as a family story is"]
     canon_names = [c["name"] for c in canon["characters"]]
     friend_names = [profile["name"] for profile in (friends or {}).values()] if personal else []
     problems, names = [], canon_names + ([CHILD, *friend_names] if personal else [])
-    if not isinstance(story.get("season"), str) or not story["season"].strip():
+    known = f"a character in {CANON}" + (f", {CHILD} or a friend in {FRIENDS}/" if personal else "")
+    allowed, lengths = (FAMILY_SLOTS, FAMILY_PAGES) if family else (SLOTS, PERSONAL_PAGES)
+    if family:
+        names = [CHILD, *HOME_SLOTS]
+        known = f"one of a family story's {', '.join(names)}"
+    elif not isinstance(story.get("season"), str) or not story["season"].strip():
         problems.append("it has no season")
     pages = story.get("pages") if isinstance(story.get("pages"), list) else []
-    lights = PAGE_TEMPLATES[PAGE_TEMPLATE]["lights"]
+    lights = PAGE_TEMPLATES[page_template(story) if personal else PAGE_TEMPLATE]["lights"]
     if len(pages) != len(paragraphs(text)):
         problems.append(f"it plans {len(pages)} pages for {len(paragraphs(text))} paragraphs; a page plan has one "
                         f"page per paragraph")
@@ -505,17 +565,16 @@ def story_problems(story, canon, personal=False, friends=None):
             problems.append(f"page {number}'s cast {cast!r} is not one to three different characters (the edit "
                             f"model takes three references)")
         elif any(name not in names for name in cast):
-            problems.append(f"page {number}'s cast {cast!r} names someone who is not a character in {CANON}"
-                            + (f", {CHILD} or a friend in {FRIENDS}/" if personal else ""))
+            problems.append(f"page {number}'s cast {cast!r} names someone who is not {known}")
         if not isinstance(page["time"], str) or page["time"] not in lights:
             problems.append(f"page {number}'s time {page['time']!r} is not one of {', '.join(lights)}")
         for key, slotted in PAGE_TEXT.items():
             if not isinstance(page[key], str) or not page[key].strip():
                 problems.append(f"page {number} has no {key}")
             elif personal:
-                used, whys = read_field(page[key], f"page {number}'s {key}", slotted, pictured=key == "scene")
+                used, whys = read_field(page[key], f"page {number}'s {key}", slotted, key == "scene", allowed)
                 problems += whys
-                used -= set(PICTURES)
+                used &= CHILD_SLOTS
                 if used and not (isinstance(cast, list) and CHILD in cast):
                     problems.append(f"page {number}'s {key} fills in {', '.join(sorted(used))} but its cast has no "
                                     f"{CHILD}, so the child would be drawn without their sheet")
@@ -530,12 +589,12 @@ def story_problems(story, canon, personal=False, friends=None):
             problems.append("it has no title")
         for key, slotted in STORY_TEXT.items():
             if isinstance(story.get(key), str):
-                problems += read_field(story[key], f"its {key}", slotted)[1]
+                problems += read_field(story[key], f"its {key}", slotted, allowed=allowed)[1]
         casts = [set(map(str, page["cast"])) for page in pages
                  if isinstance(page, dict) and isinstance(page.get("cast"), list)]
-        if len(pages) not in PERSONAL_PAGES:
-            problems.append(f"it has {len(pages)} pages; a personal story has {PERSONAL_PAGES.start} to "
-                            f"{PERSONAL_PAGES.stop - 1}")
+        if len(pages) not in lengths:
+            problems.append(f"it has {len(pages)} pages; a {'family' if family else 'personal'} story has "
+                            f"{lengths.start} to {lengths.stop - 1}")
         if isinstance(text, str) and ("[" in text or "]" in text):
             problems.append("its text has a [cue] in square brackets, which would print in the book")
         problems += edition_problems(story)
@@ -544,47 +603,50 @@ def story_problems(story, canon, personal=False, friends=None):
         if not any(CHILD in cast for cast in casts):
             problems.append(f"no page's cast has {CHILD}, and the child is the hero")
         # The operator, 2026-10-06: "I do t want there to just a kid and a bunch of animals, we mix it up."
-        if not any(cast & set(friend_names) for cast in casts):
+        if not family and not any(cast & set(friend_names) for cast in casts):
             problems.append(f"no page's cast has a friend from {FRIENDS}/, and a book mixes children and animals")
-        if not any(cast & set(canon_names) for cast in casts):
+        if not family and not any(cast & set(canon_names) for cast in casts):
             problems.append(f"no page's cast has a character from {CANON}, and a book mixes children and animals")
     return problems
 
 
 def page_cast_problems(number, page, characters):
-    """Why a personal story's page says more or less than it casts (characters: every name a cast may hold but the
-    child): its place or scene names someone the cast lacks, who would be drawn without their sheet; its scene
-    leaves out someone the cast has, who is drawn anyway; or it says "moon". A scene that points at the pictures
-    names its cast by their slots, every one of them, and in no other way. Nothing for a page the plan check has
-    already refused as malformed."""
+    """Why a personal story's page says more or less than it casts (characters: every friend's and animal's name; a
+    grown-up goes by their slots): its place or scene names someone the cast lacks, who would be drawn without their
+    sheet; its scene leaves out someone the cast has, who is drawn anyway; or it says "moon". A scene that points at the
+    pictures names its cast by their slots, every one of them, and in no other way. Nothing for a page the plan check
+    has already refused as malformed."""
     if not (isinstance(page, dict) and set(page) == PAGE_KEYS and isinstance(page["cast"], list)
             and all(isinstance(member, str) for member in page["cast"])
             and all(isinstance(page[key], str) for key in PAGE_TEXT)):
         return []
     problems, cast = [], page["cast"]
     uninvited = names_in(f"{page['place']} {page['scene']}", characters) - set(cast)
+    said = set().union(*(slots(page[key], "", FAMILY_SLOTS | set(PICTURES))[0] for key in PAGE_TEXT))
+    uninvited |= {member for member, theirs in HOME_SLOTS.items() if said & theirs and member not in cast}
     if uninvited:
         problems.append(f"page {number}'s place or scene names {', '.join(sorted(uninvited))}, who is not in its "
                         f"cast, so they would be drawn without their sheet")
-    used = slots(page["scene"], "", SLOTS | set(PICTURES))[0]
-    pictured, child_slots = used & set(PICTURES), used & SLOTS
+    used = slots(page["scene"], "", FAMILY_SLOTS | set(PICTURES))[0]
+    pictured, named_slots = used & set(PICTURES), used - set(PICTURES)
     if pictured:
         wanted = dict(zip(PICTURES, cast))
         problems += [f"page {number}'s scene uses {{{slot}}} but its cast has {len(cast)}"
                      for slot in sorted(pictured - set(wanted))]
         problems += [f"page {number}'s cast has {member} but its scene never uses {{{slot}}}, and the picture would "
                      f"draw them anyway" for slot, member in wanted.items() if slot not in pictured]
-        if child_slots:
+        if named_slots:
             problems.append(f"page {number}'s scene points at the pictures and also fills in "
-                            f"{', '.join(sorted(child_slots))}; it uses pictures or names, never both")
+                            f"{', '.join(sorted(named_slots))}; it uses pictures or names, never both")
         named = names_in(page["scene"], characters) & set(cast)
         if named:
             problems.append(f"page {number}'s scene points at the pictures and also names {', '.join(sorted(named))}; "
                             f"it uses pictures or names, never both")
     for member in cast if not pictured else []:
-        if member == CHILD and not child_slots:
+        if member == CHILD and not named_slots & CHILD_SLOTS:
             problems.append(f"page {number}'s cast has {CHILD} but its scene fills in no slot for the child")
-        elif member != CHILD and not names_in(page["scene"], [member]):
+        elif member != CHILD and not (named_slots & HOME_SLOTS[member] if member in HOME_SLOTS
+                                      else names_in(page["scene"], [member])):
             problems.append(f"page {number}'s cast has {member} but its scene never names them, and the picture "
                             f"would draw them anyway")
     problems += [f"page {number}'s {key} says 'moon', which makes the picture model draw a moon; a page's light "
@@ -610,23 +672,31 @@ def slots(text, where, allowed=SLOTS):
     return {field for _, field, *_ in parts if field in allowed}, problems
 
 
-def read_field(text, where, slotted, pictured=False):
+def read_field(text, where, slotted, pictured=False, allowed=SLOTS):
     """({the slots a personal story's free-text field fills in}, [why it can't be used]): its braces aren't all plain
-    slots, or it fills in the child where it may not (slotted False). Only a pictured field may point at the
-    pictures."""
-    used, problems = slots(text, where, SLOTS | set(PICTURES) if pictured else SLOTS)
+    slots of the ones allowed, or it fills in the child where it may not (slotted False). Only a pictured field may
+    point at the pictures."""
+    used, problems = slots(text, where, allowed | set(PICTURES) if pictured else allowed)
     if used and not slotted:
         problems.append(f"{where} fills in {', '.join(sorted(used))}, but it is the story's and never the child's")
     return used, problems
 
 
-def fill(text, profile, cast=()):
-    """text with the child's name and pronouns in its slots, and each of cast ([(name, drawn as)], in picture order)
-    in its picture slot. Only for a text that passed slots(), and a profile that passed child_problems."""
+def home_names(friends):
+    """{"home1": their name, ...} for the grown-ups among friends (load_family), and {} for a story with none."""
+    return {profile["home"]: profile["name"] for profile in friends.values() if "home" in profile}
+
+
+def fill(text, profile, cast=(), homes=()):
+    """text with the child's name and pronouns in its slots, each of cast ([(name, drawn as)], in picture order) in its
+    picture slot, and the grown-ups' names (homes, from home_names) in theirs. Only for a text that passed slots(), and
+    a profile that passed child_problems."""
     words = PRONOUNS[profile["child"]]
     pictures = {slot: PICTURE_PHRASE.format(drawn_as=drawn_as, picture=picture)
                 for picture, (slot, (_, drawn_as)) in enumerate(zip(PICTURES, cast), 1)}
-    return text.format_map({"name": profile["name"], **words, **pictures,
+    names = {"name": profile["name"], **dict(homes)}
+    shouted = {slot.upper(): name.upper() for slot, name in names.items()}
+    return text.format_map({**names, **shouted, **words, **pictures,
                             **{slot.capitalize(): word.capitalize() for slot, word in words.items()}})
 
 
@@ -668,7 +738,7 @@ def page_prompt(template, story, page, cast):
     clauses = [f"{name} is the {species} in picture {i}" for i, (name, species) in enumerate(cast, 1)]
     listed = clauses[0] if len(clauses) == 1 else ", ".join(clauses[:-1]) + " and " + clauses[-1]
     return template["text"].format(style=template["style"], cast=listed, scene=page["scene"], place=page["place"],
-                                   season=story["season"], light=template["lights"][page["time"]])
+                                   season=story.get("season"), light=template["lights"][page["time"]])
 
 
 def page_graph(recipe, seed, prefix):
@@ -745,7 +815,7 @@ def page_embedded_problems(png, manifest, seed, canon, stories):
     name, number = manifest.get("story"), manifest.get("page")
     story = stories.get(name) if isinstance(name, str) else None
     if (story is None or type(number) is not int or not 1 <= number <= len(story["pages"])
-            or manifest.get("template_version") not in PAGE_TEMPLATES
+            or not template_fits(manifest.get("template_version"))
             or manifest.get("render_version") not in PAGE_RENDERS):
         return problems + ["its story, page, template_version or render_version is not one the tool knows"]
     cast = [member.lower() for member in story["pages"][number - 1]["cast"]]
@@ -777,24 +847,33 @@ def phrase_problem(value, what, longest):
     return None
 
 
+def name_problems(name):
+    if isinstance(name, str) and len(name) <= 24 and CHILD_NAME.fullmatch(name):
+        return []
+    return [f"its name {name!r} is not 1-24 letters joined by single spaces, hyphens or apostrophes"]
+
+
+def look_problems(look):
+    """Why a person's appearance can't be drawn from; an empty list when it can."""
+    if not isinstance(look, dict) or set(look) != LOOK_KEYS:
+        return [f"its appearance is not exactly {sorted(LOOK_KEYS)}"]
+    problems = [why for why in (phrase_problem(look[key], key, LOOK_PHRASE) for key in ("skin", "hair", "eyes", "outfit"))
+                if why]
+    if type(look["glasses"]) is not bool:
+        problems.append(f"its glasses {look['glasses']!r} is not true or false")
+    return problems
+
+
 def child_problems(profile):
     """Why a child profile can't be drawn from; an empty list when it can."""
     if not isinstance(profile, dict) or set(profile) != CHILD_KEYS:
         return [f"it is not exactly {sorted(CHILD_KEYS)}"]
-    problems, name, look = [], profile["name"], profile["appearance"]
-    if not (isinstance(name, str) and len(name) <= 24 and CHILD_NAME.fullmatch(name)):
-        problems.append(f"its name {name!r} is not 1-24 letters joined by single spaces, hyphens or apostrophes")
+    problems = name_problems(profile["name"])
     if not (isinstance(profile["child"], str) and profile["child"] in PRONOUNS):
         problems.append(f"its child {profile['child']!r} is not \"boy\" or \"girl\"")
     if type(profile["age"]) is not int or profile["age"] not in AGES:
         problems.append(f"its age {profile['age']!r} is not a whole number from {AGES[0]} to {AGES[-1]}")
-    if not isinstance(look, dict) or set(look) != LOOK_KEYS:
-        problems.append(f"its appearance is not exactly {sorted(LOOK_KEYS)}")
-    else:
-        problems += [why for why in (phrase_problem(look[key], key, LOOK_PHRASE) for key in ("skin", "hair", "eyes", "outfit"))
-                     if why]
-        if type(look["glasses"]) is not bool:
-            problems.append(f"its glasses {look['glasses']!r} is not true or false")
+    problems += look_problems(profile["appearance"])
     if not isinstance(profile["source"], str) or not profile["source"].strip():
         problems.append("it has no source")
     return problems
@@ -812,10 +891,27 @@ def friend_problems(profile):
     return problems
 
 
-# The two kinds of child the tool draws, both from the child template: the hero, and the friends. Each kind has its
-# own profiles, folders and commands, and a command of one kind never takes the other's id.
-PEOPLE = {"child": {"folder": CHILDREN, "drafts": CHILD_DRAFTS, "locked": CHILD_LOCKED, "check": child_problems},
-          "friend": {"folder": FRIENDS, "drafts": FRIEND_DRAFTS, "locked": FRIEND_LOCKED, "check": friend_problems}}
+def grownup_problems(profile):
+    """Why a grown-up's profile can't be drawn from; an empty list when it can."""
+    if not isinstance(profile, dict) or set(profile) != GROWNUP_KEYS:
+        return [f"it is not exactly {sorted(GROWNUP_KEYS)}"]
+    problems = name_problems(profile["name"])
+    if not (isinstance(profile["drawn_as"], str) and profile["drawn_as"] in DRAWN_AS):
+        problems.append(f"its drawn_as {profile['drawn_as']!r} is not \"man\" or \"woman\"")
+    problems += look_problems(profile["appearance"])
+    if not isinstance(profile["source"], str) or not profile["source"].strip():
+        problems.append("it has no source")
+    return problems
+
+
+# The people the tool draws: the hero and the friends, both from the child template, and a family's grown-ups. Each kind
+# has its own profiles, folders and commands, and a command of one kind never takes another's id.
+PEOPLE = {"child": {"folder": CHILDREN, "drafts": CHILD_DRAFTS, "locked": CHILD_LOCKED, "check": child_problems,
+                    "templates": CHILD_TEMPLATES, "template": CHILD_TEMPLATE},
+          "friend": {"folder": FRIENDS, "drafts": FRIEND_DRAFTS, "locked": FRIEND_LOCKED, "check": friend_problems,
+                     "templates": CHILD_TEMPLATES, "template": CHILD_TEMPLATE},
+          "grownup": {"folder": GROWNUPS, "drafts": GROWNUP_DRAFTS, "locked": GROWNUP_LOCKED, "check": grownup_problems,
+                      "templates": GROWNUP_TEMPLATES, "template": GROWNUP_TEMPLATE}}
 
 
 def load_person(kind, person_id):
@@ -863,6 +959,63 @@ def load_friends(canon):
     return friends
 
 
+def family_problems(family, profile, grownups):
+    """Why a families/ file can't say who this child's (profile) grown-ups are, from the grown-ups who pass their check
+    (id -> profile); an empty list when it can. One name in a book means one person."""
+    if not isinstance(family, dict) or set(family) != set(HOMES):
+        return [f"it is not exactly {sorted(HOMES)}"]
+    problems = [f"its {home} {family[home]!r} is not a grown-up in {GROWNUPS}/ who passes their check"
+                for home in HOMES if not (isinstance(family[home], str) and family[home] in grownups)]
+    if problems:
+        return problems
+    if family["home1"] == family["home2"]:
+        return [f"it gives {family['home1']!r} for both homes"]
+    names = [grownups[family[home]]["name"] for home in HOMES]
+    if names[0].casefold() == names[1].casefold():
+        problems.append("Please choose a different name for each grown-up so your child can easily follow the story.")
+    problems += [f"a grown-up is called {name}, as the child is" for name in names
+                 if name.casefold() == profile["name"].casefold()]
+    return problems
+
+
+def family_roster(profiles):
+    """([(path, why)], {child id: their family}, {id: profile} of the grown-ups who pass their check) for every
+    families/ file. A family is what a family story draws on in place of the friends: {id: profile} of its two
+    grown-ups, each profile with the home they are."""
+    grownup_whys, grownups = sound_files(STORYBOOK / GROWNUPS, grownup_problems)
+    problems, files = sound_files(STORYBOOK / FAMILIES, lambda family: [])
+    families = {}
+    for child_id, family in files.items():
+        whys = (family_problems(family, profiles[child_id], grownups) if child_id in profiles
+                else [f"there is no child {child_id!r} in {CHILDREN}/ who passes their check"])
+        problems += [(STORYBOOK / FAMILIES / f"{child_id}.json", why) for why in whys]
+        if not whys:
+            families[child_id] = {family[home]: {**grownups[family[home]], "home": home} for home in HOMES}
+    return grownup_whys + problems, families, grownups
+
+
+def load_family(child_id, profile):
+    """This child's family, or exit."""
+    path = STORYBOOK / FAMILIES / f"{child_id}.json"
+    problems, families, _ = family_roster({child_id: profile})
+    if child_id not in families:
+        # A grown-up's own problems are the reason a family file can't use them.
+        whys = [f"{found.relative_to(STORYBOOK)}: {why}" for found, why in problems
+                if found == path or found.parent.name == GROWNUPS]
+        if not path.is_file():
+            whys = [f"there is no such file; it gives a grown-up's id for each of {' and '.join(HOMES)}"]
+        sys.exit(f"{FAMILIES}/{child_id}.json can't say who {child_id}'s grown-ups are: {'; '.join(whys)}")
+    return families[child_id]
+
+
+def grownup_prompt(template, profile):
+    look = profile["appearance"]
+    return template["text"].format(style=template["style"], drawn_as=profile["drawn_as"],
+                                   Subject=DRAWN_AS[profile["drawn_as"]], skin=look["skin"], hair=look["hair"],
+                                   eyes=look["eyes"], outfit=look["outfit"],
+                                   glasses=", and round glasses" if look["glasses"] else "")
+
+
 def child_prompt(template, profile):
     look = profile["appearance"]
     return template["text"].format(style=template["style"], child=profile["child"], age=profile["age"],
@@ -876,10 +1029,11 @@ def person_manifest(kind, person_id, template_version, render_version, profile):
     alone (draft_manifest's pattern): editing the profile fails the sheet's lock. A template with a cleanup (v2 on)
     makes a two-stage sheet, and its recipe records the cleanup too: the prompt, settings and models of the edit job
     that takes each text render to its candidate."""
-    template = CHILD_TEMPLATES[template_version]
+    template = PEOPLE[kind]["templates"][template_version]
+    prompt = grownup_prompt if kind == "grownup" else child_prompt
     manifest = {"kind": f"{kind}-sheet", kind: person_id, "template_version": template_version,
                 "render_version": render_version, "profile": profile, "template": template,
-                "prompt": child_prompt(template, profile), "settings": RENDERS[render_version],
+                "prompt": prompt(template, profile), "settings": RENDERS[render_version],
                 "models": [{"role": role, **MODELS[role]} for role in SHEET_ROLES], "seeds": list(SEEDS)}
     if "cleanup" in template:
         manifest["cleanup"] = {
@@ -937,8 +1091,9 @@ def reshape_files(kind):
     folder = STORYBOOK / PEOPLE[kind]["folder"]
     problems, reshapes = sound_files(folder / RESHAPES, reshape_problems)
     for person_id in sorted(reshapes):
-        if not (folder / f"{person_id}.json").is_file():
-            problems.append((folder / RESHAPES / f"{person_id}.json", f"there is no {kind} {person_id!r} to reshape"))
+        if kind == "grownup" or not (folder / f"{person_id}.json").is_file():
+            why = "a grown-up's sheet is never reshaped" if kind == "grownup" else f"there is no {kind} {person_id!r} to reshape"
+            problems.append((folder / RESHAPES / f"{person_id}.json", why))
             del reshapes[person_id]
     return problems, reshapes
 
@@ -1128,7 +1283,7 @@ def person_embedded_problems(kind, png, manifest, seed, profiles, reshape=None):
     problems = allowlist_problems(manifest)
     person_id = manifest.get(kind)
     profile = profiles.get(person_id) if isinstance(person_id, str) else None
-    if (profile is None or manifest.get("template_version") not in CHILD_TEMPLATES
+    if (profile is None or manifest.get("template_version") not in PEOPLE[kind]["templates"]
             or manifest.get("render_version") not in RENDERS):
         return problems + [f"its {kind}, template_version or render_version is not one the tool knows"]
     expected = person_manifest(kind, person_id, manifest["template_version"], manifest["render_version"], profile)
@@ -1171,9 +1326,16 @@ def load_personal(name):
     return json.loads(path.read_text())
 
 
-def name_clash(story, profile):
+def name_clash(story, profile, friends):
     """Why this child can't be the hero of this story -- their name is a cast member's in it, a canon character's or
-    a friend's -- or []. The prompt would otherwise call two different characters by one name."""
+    a friend's -- or []. The prompt would otherwise call two different characters by one name. In a family story, also
+    why a page can't be drawn for this family: it says somebody's name where only their slot shows who they are. That is
+    read with its capitals, so a grown-up called Joy doesn't stop a child who jumps for joy."""
+    if is_family(story):
+        names = [profile["name"], *home_names(friends).values()]
+        return [f"page {number}'s {key} says {name} by name; it uses their slot, which is how the page knows whose "
+                f"picture to draw from" for number, page in enumerate(story["pages"], 1) for key in PAGE_TEXT
+                for name in names if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", page[key])]
     cast = {member.lower() for page in story["pages"] for member in page["cast"] if member != CHILD}
     if profile["name"].lower() in cast:
         return [f"the child is called {profile['name']}, as a character in the story is"]
@@ -1186,15 +1348,17 @@ def book_folder(story, child_id, kind):
 
 def book_references(page, child_id, friends):
     """[(kind, id)] for a book page's cast, in picture order: the child's sheet, a friend's (friends: id -> profile,
-    named in the cast by their name) or a canon character's."""
-    by_name = {profile["name"]: friend_id for friend_id, profile in friends.items()}
-    return [("child", child_id) if member == CHILD else ("friend", by_name[member]) if member in by_name
-            else ("character", member.lower()) for member in page["cast"]]
+    named in the cast by their name), a grown-up's (friends is then the child's family, named by their home) or a canon
+    character's."""
+    others = {(f"{{{profile['home']}}}" if "home" in profile else profile["name"]):
+              ("grownup" if "home" in profile else "friend", person_id) for person_id, profile in friends.items()}
+    return [("child", child_id) if member == CHILD else others.get(member, ("character", member.lower()))
+            for member in page["cast"]]
 
 
 def book_sheet_digests(references):
     """{(kind, id): the SHA-256 of that locked sheet now, or None}."""
-    folders = {"child": STORYBOOK / CHILD_LOCKED, "friend": STORYBOOK / FRIEND_LOCKED, "character": STORYBOOK / LOCKED}
+    folders = {kind: STORYBOOK / data[0] for kind, data in SHEET_KINDS.items()}
     return {(kind, ref): sha256(folders[kind] / f"{ref}.png") if (folders[kind] / f"{ref}.png").is_file() else None
             for kind, ref in references}
 
@@ -1202,9 +1366,9 @@ def book_sheet_digests(references):
 def book_page_manifest(name, child_id, number, template_version, render_version, story, profile, canon, sheets,
                        friends):
     """Everything a book page's recipe records about how it renders, built from its inputs alone: the personal story
-    and its page entry as written (unfilled), the child's whole profile, the whole profile of each friend in the
-    page's cast (friends: id -> profile), the canon, and the SHA-256 of each cast member's locked sheet (sheets, by
-    (kind, id)).
+    and its page entry as written (unfilled), the child's whole profile, the whole profile of each friend or grown-up in
+    the page's cast (friends: id -> profile, a family's for a family story), the canon, and the SHA-256 of each cast
+    member's locked sheet (sheets, by (kind, id)).
 
     `book-page` writes what this returns; `lock-book-page` and `selftest` rebuild it and compare every key, so editing
     a profile or the story, or re-locking the child, a friend or an animal, fails the page locks drawn from what was
@@ -1215,13 +1379,17 @@ def book_page_manifest(name, child_id, number, template_version, render_version,
     # A friend, like the child, is "the girl" or "the boy" in their picture.
     cast = [(profile["name"], profile["child"]) if kind == "child"
             else (friends[ref]["name"], friends[ref]["child"]) if kind == "friend"
+            else (friends[ref]["name"], friends[ref]["drawn_as"]) if kind == "grownup"
             else (member, character(canon, member)["appearance"]["species"])
             for (kind, ref), member in zip(references, page["cast"])]
-    filled = {**page, **{key: fill(page[key], profile, cast) for key, slotted in PAGE_TEXT.items() if slotted}}
+    homes, family = home_names(friends), is_family(story)
+    filled = {**page, **{key: fill(page[key], profile, cast, homes) for key, slotted in PAGE_TEXT.items() if slotted}}
     template = PAGE_TEMPLATES[template_version]
     manifest = {"kind": "book-page", "story": name, "child": child_id, "page": number,
-                "story_sha256": story["source"]["content_sha256"], "season": story["season"], "entry": page,
-                "profile": profile, "friends": {ref: friends[ref] for kind, ref in references if kind == "friend"},
+                "story_sha256": story["source"]["content_sha256"],
+                **({} if family else {"season": story["season"]}), "entry": page, "profile": profile,
+                "grownups" if family else "friends": {ref: friends[ref] for kind, ref in references
+                                                      if kind in ("friend", "grownup")},
                 "cast": [{"name": member, "drawn_as": drawn_as} for member, drawn_as in cast],
                 "template_version": template_version, "render_version": render_version, "template": template,
                 "prompt": page_prompt(template, story, filled, cast), "settings": PAGE_RENDERS[render_version],
@@ -1242,7 +1410,8 @@ def actor_scene_manifest(base, parts):
     """Bind explicitly authored actor fragments, without guessing names or pronoun antecedents."""
     if slots(base["entry"]["scene"], "", PICTURES)[0]:
         raise ValueError("this page's scene already points at the pictures, so book-page draws it")
-    scene = fill(base["entry"]["scene"], base["profile"])
+    homes = home_names(base.get("grownups", {}))
+    scene = fill(base["entry"]["scene"], base["profile"], homes=homes)
     cast = base["cast"]
     if not isinstance(parts, list) or not 1 <= len(parts) <= 2 * len(scene) + 1:
         raise ValueError("actors must be a bounded non-empty list of literals and picture/source objects")
@@ -1273,9 +1442,9 @@ def actor_scene_manifest(base, parts):
         rendered.append(SCENE_BINDINGS["v1"].format(prefix=prefix, drawn_as=member["drawn_as"], picture=picture))
     if "".join(source) != scene or named != set(range(1, len(cast) + 1)):
         raise ValueError("actor fragments must reconstruct the exact scene and bind every named cast member")
-    page = {**base["entry"], "place": fill(base["entry"]["place"], base["profile"]), "scene": "".join(rendered)}
+    page = {**base["entry"], "place": fill(base["entry"]["place"], base["profile"], homes=homes), "scene": "".join(rendered)}
     manifest = {**base, "kind": "book-page-scene-proof", "scene_binding": {"version": "v1", "parts": parts},
-                "prompt": page_prompt(base["template"], {"season": base["season"]}, page,
+                "prompt": page_prompt(base["template"], {"season": base.get("season")}, page,
                                       [(c["name"], c["drawn_as"]) for c in cast])}
     manifest["graph"] = page_graph(manifest, 0, base["graph"]["13"]["inputs"]["filename_prefix"])
     return manifest
@@ -1290,10 +1459,10 @@ def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, f
     story = stories.get(name) if isinstance(name, str) else None
     profile = profiles.get(child_id) if isinstance(child_id, str) else None
     if (story is None or profile is None or type(number) is not int or not 1 <= number <= len(story["pages"])
-            or manifest.get("template_version") not in PAGE_TEMPLATES
+            or not template_fits(manifest.get("template_version"), is_family(story))
             or manifest.get("render_version") not in PAGE_RENDERS):
         return problems + ["its story, child, page, template_version or render_version is not one the tool knows"]
-    problems += name_clash(story, profile)
+    problems += name_clash(story, profile, friends)
     references = book_references(story["pages"][number - 1], child_id, friends)
     sheets = book_sheet_digests(references)
     problems += [f"{ref} has no locked sheet, and this page is drawn from it" for kind, ref in references
@@ -1301,7 +1470,7 @@ def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, f
     expected = book_page_manifest(name, child_id, number, manifest["template_version"], manifest["render_version"],
                                   story, profile, canon, sheets, friends)
     return problems + rebuild_problems(png, manifest, expected, seed, page_graph,
-                                       "this page, its story, the child, the friends and the cast's locked sheets")
+                                       "this page, its story, the child, the friends or grown-ups and the cast's locked sheets")
 
 
 def book_identity(manifest, name, child_id, stem):
@@ -1502,7 +1671,7 @@ def kept_candidates(drafts, stem, manifest, runtime):
         references = earlier.get("references")
         if (not isinstance(references, list) or not 1 <= len(references) <= 3 or any(
                 not isinstance(ref, dict) or not isinstance(ref.get("name"), str) or not ref["name"]
-                or ref.get("kind") not in (("child", "friend", "character") if manifest["kind"] == "book-page" else (None,))
+                or ref.get("kind") not in (tuple(SHEET_KINDS) if manifest["kind"] == "book-page" else (None,))
                 for ref in references)):
             sys.exit("existing page format has incomplete reference identities; use an isolated comparison")
         previous_order = [(ref.get("kind"), ref["name"]) for ref in references]
@@ -1751,7 +1920,7 @@ def draw_person(server, kind, person_id, profile):
     """Render a child's or a friend's (kind) sheet: four seeds, into their drafts folder. A two-stage sheet's seed is
     a text render and its cleanup on the edit model, so ComfyUI must have the edit graph's models and nodes too."""
     drafts = PEOPLE[kind]["drafts"]
-    manifest = person_manifest(kind, person_id, CHILD_TEMPLATE, RENDER, profile)
+    manifest = person_manifest(kind, person_id, PEOPLE[kind]["template"], RENDER, profile)
     require_models(server, SHEET_ROLES)
     if "cleanup" in manifest:
         require_models(server, manifest_roles(manifest["cleanup"]))
@@ -1827,9 +1996,17 @@ def cmd_lock_friend(args):
     lock_person(args, "friend", args.friend, profile)
 
 
+def cmd_grownup(args):
+    draw_person(args.server, "grownup", args.grownup, load_person("grownup", args.grownup))
+
+
+def cmd_lock_grownup(args):
+    lock_person(args, "grownup", args.grownup, load_person("grownup", args.grownup))
+
+
 def book_inputs(args, whole=False):
-    """The canon, the personal story, the child's profile, the friends and the page number a book command draws on,
-    or exit when any of them can't be drawn from."""
+    """The canon, the personal story, the child's profile, the friends (a family story's are the child's family) and the
+    page number a book command draws on, or exit when any of them can't be drawn from."""
     canon = load_canon()
     friends = load_friends(canon)
     story = load_personal(args.story)
@@ -1837,7 +2014,9 @@ def book_inputs(args, whole=False):
     if problems:
         sys.exit(f"{PERSONAL}/{args.story}.json can't be drawn from: " + "; ".join(problems))
     profile = load_child(args.child)
-    clash = name_clash(story, profile)
+    if is_family(story):
+        friends = load_family(args.child, profile)
+    clash = name_clash(story, profile, friends)
     if clash:
         sys.exit(f"{args.child} can't be the hero of {args.story}: " + "; ".join(clash))
     return canon, story, profile, friends, None if whole else page_number(args.story, story, args.number)
@@ -1845,6 +2024,7 @@ def book_inputs(args, whole=False):
 
 # Where each kind of book-page reference is locked, and the commands that draw and lock it.
 SHEET_KINDS = {"child": (CHILD_LOCKED, "child", "lock-child"), "friend": (FRIEND_LOCKED, "friend", "lock-friend"),
+               "grownup": (GROWNUP_LOCKED, "grownup", "lock-grownup"),
                "character": (LOCKED, "character", "lock")}
 
 
@@ -1853,8 +2033,10 @@ def book_sheets(canon, child_id, profile, friends, references):
     references = list(dict.fromkeys(references))
     folders = {kind: STORYBOOK / data[0] for kind, data in SHEET_KINDS.items()}
     problems = {"character": locked_problems(canon),
-                "child": person_locked_problems("child", {child_id: profile}),
-                "friend": person_locked_problems("friend", friends)}
+                "child": person_locked_problems("child", {child_id: profile})}
+    for kind in {kind for kind, _ in references} & {"friend", "grownup"}:
+        problems[kind] = person_locked_problems(kind, {ref: {key: value for key, value in friends[ref].items()
+                                                             if key != "home"} for ref in friends})
     sheets, issues = {}, {}
     for kind, ref in references:
         folder = folders[kind]
@@ -1904,8 +2086,8 @@ def cmd_book_page(args):
         if issues:
             sys.exit("the cast's locked sheets fail their checks (run `selftest`): " + "; ".join(
                 f"{ref}: {why}" for (kind, ref), problems in issues.items() for why in problems))
-    manifest = book_page_manifest(args.story, args.child, number, PAGE_TEMPLATE, render_version, story, profile, canon,
-                                  {key: hashlib.sha256(data).hexdigest() for key, data in sheets.items()}, friends)
+    manifest = book_page_manifest(args.story, args.child, number, page_template(story), render_version, story, profile,
+                                  canon, {key: hashlib.sha256(data).hexdigest() for key, data in sheets.items()}, friends)
     require_nodes(args.server, manifest["graph"])
     require_models(args.server, manifest_roles(manifest))
     for reference in manifest["references"]:
@@ -1939,7 +2121,7 @@ def cmd_compare_book_page(args):
     """V1 against a selected alternative; never a lockable candidate set."""
     output = proof_output(args.output)
     canon, story, profile, friends, number, references, sheets, digests = book_proof_inputs(args)
-    recipes = {version: book_page_manifest(args.story, args.child, number, PAGE_TEMPLATE, version,
+    recipes = {version: book_page_manifest(args.story, args.child, number, page_template(story), version,
                                           story, profile, canon, digests, friends) for version in ("v1", args.against_render_version)}
     write_book_proof(args, output, recipes, references, sheets, profile, number)
 
@@ -1948,7 +2130,8 @@ def cmd_probe_book_scene(args):
     """One explicitly bound V1 scene; isolated evidence, not normal page art."""
     output = proof_output(args.output)
     canon, story, profile, friends, number, references, sheets, digests = book_proof_inputs(args)
-    base = book_page_manifest(args.story, args.child, number, PAGE_TEMPLATE, "v1", story, profile, canon, digests, friends)
+    base = book_page_manifest(args.story, args.child, number, page_template(story), "v1", story, profile, canon, digests,
+                              friends)
     try:
         recipe = actor_scene_manifest(base, json.loads(args.actors.read_text()))
     except (OSError, ValueError) as error:
@@ -2165,7 +2348,9 @@ def cmd_make_book(args):
             if hashlib.sha256(data).hexdigest() != recorded:
                 sys.exit(f"{stem}.png changed while the book was being made")
             pictures.append(data)
-    data = book_pdf(fill(story["title"], profile), paragraphs(fill(story["text"], profile)), pictures, args.cover)
+    homes = home_names(friends)
+    data = book_pdf(fill(story["title"], profile, homes=homes), paragraphs(fill(story["text"], profile, homes=homes)),
+                    pictures, args.cover)
     write_new(output, data)
     print(f"made {output}: a cover and {len(pictures)} pages")
 
@@ -2304,7 +2489,7 @@ def person_locked_problems(kind, profiles):
     def person_files(manifest, png):
         # Its sheet, a two-stage sheet's text render, by the template its recipe names, and a reshaped sheet's source.
         version = manifest.get("template_version")
-        two_stage = isinstance(version, str) and "cleanup" in CHILD_TEMPLATES.get(version, {})
+        two_stage = isinstance(version, str) and "cleanup" in PEOPLE[kind]["templates"].get(version, {})
         return ({png.name} | ({locked_render(png.stem)} if two_stage else set())
                 | ({locked_source(png.stem)} if png.stem in reshapes else set()))
     return problems + lock_folder_problems(STORYBOOK / PEOPLE[kind]["locked"], kind, person_lock, person_files)
@@ -2326,14 +2511,15 @@ def book_lock_problems(name, child_id, canon, stories, profiles, friends):
 
 
 def child_and_book_problems(canon):
-    """([(path, why)], counts) for every child and friend profile, personal story, child and friend lock, and book
-    page lock."""
+    """([(path, why)], counts) for every child, friend and grown-up profile, family, personal story, person's lock, and
+    book page lock."""
     problems, profiles = sound_files(STORYBOOK / CHILDREN, child_problems)
     friend_whys, friends = friend_roster(canon)
     story_whys, stories = sound_files(STORYBOOK / PERSONAL,
                                       lambda story: story_problems(story, canon, personal=True, friends=friends))
-    problems += (friend_whys + story_whys + person_locked_problems("child", profiles)
-                 + person_locked_problems("friend", friends))
+    family_whys, families, grownups = family_roster(profiles)
+    problems += (friend_whys + story_whys + family_whys + person_locked_problems("child", profiles)
+                 + person_locked_problems("friend", friends) + person_locked_problems("grownup", grownups))
     books = STORYBOOK / BOOKS
     for story_folder in sorted(books.iterdir()) if books.is_dir() else []:
         for child_folder in sorted(story_folder.iterdir()) if story_folder.is_dir() else []:
@@ -2343,14 +2529,24 @@ def child_and_book_problems(canon):
                     problems.append((locked, f"holds page locks for {name!r} drawn for {child_id!r}, and there is no "
                                              f"such personal story and child that pass their checks"))
                 continue
-            problems += book_lock_problems(name, child_id, canon, stories, profiles, friends)
+            family = is_family(stories[name])
+            if family and child_id not in families:
+                if os.path.lexists(locked):
+                    problems.append((locked, f"holds page locks of a family story, and {FAMILIES}/{child_id}.json "
+                                             f"doesn't say who {child_id}'s grown-ups are"))
+                continue
+            problems += book_lock_problems(name, child_id, canon, stories, profiles,
+                                           families[child_id] if family else friends)
     count = lambda folder, pattern: len(list(folder.glob(pattern))) if folder.is_dir() else 0
     return problems, {"children": count(STORYBOOK / CHILDREN, "*.json"),
                       "child locks": count(STORYBOOK / CHILD_LOCKED, "*.recipe.json"),
                       "friends": count(STORYBOOK / FRIENDS, "*.json"),
                       "friend locks": count(STORYBOOK / FRIEND_LOCKED, "*.recipe.json"),
                       "personal stories": count(STORYBOOK / PERSONAL, "*.json"),
-                      "book page locks": count(books, "*/*/locked/*.recipe.json")}
+                      "book page locks": count(books, "*/*/locked/*.recipe.json"),
+                      "grown-ups": count(STORYBOOK / GROWNUPS, "*.json"),
+                      "grown-up locks": count(STORYBOOK / GROWNUP_LOCKED, "*.recipe.json"),
+                      "families": count(STORYBOOK / FAMILIES, "*.json")}
 
 
 def cmd_selftest(args):
@@ -2400,6 +2596,11 @@ def main():
     lf.add_argument("friend")
     lf.add_argument("--seed", type=int, required=True)
     lf.add_argument("--force", action="store_true")
+    sub.add_parser("grownup", help="render four seeds of a grown-up's sheet").add_argument("grownup")
+    lg = sub.add_parser("lock-grownup")
+    lg.add_argument("grownup")
+    lg.add_argument("--seed", type=int, required=True)
+    lg.add_argument("--force", action="store_true")
     sub.add_parser("reshape-child", help="draw a child's reshaped sheet from their candidate").add_argument("child")
     sub.add_parser("reshape-friend", help="draw a friend's reshaped sheet from their candidate").add_argument("friend")
     for command in ("book-page", "lock-book-page"):
@@ -2443,6 +2644,7 @@ def main():
     try:
         {"character": cmd_character, "lock": cmd_lock, "page": cmd_page, "lock-page": cmd_lock_page,
          "child": cmd_child, "lock-child": cmd_lock_child, "friend": cmd_friend, "lock-friend": cmd_lock_friend,
+         "grownup": cmd_grownup, "lock-grownup": cmd_lock_grownup,
          "reshape-child": cmd_reshape_child, "reshape-friend": cmd_reshape_friend,
          "probe-book-scene": cmd_probe_book_scene, "book-page": cmd_book_page, "book-ready": cmd_book_ready, "compare-book-page": cmd_compare_book_page,
          "lock-book-page": cmd_lock_book_page, "make-book": cmd_make_book, "selftest": cmd_selftest}[args.cmd](args)

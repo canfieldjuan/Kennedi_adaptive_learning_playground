@@ -1,0 +1,8 @@
+# This repository is public. A family's people, pictures and pages live only in a private copy of the storybook
+# (storybook-family-books contract). The test suite also fails if anything in these folders is ever tracked.
+/grownups/
+/families/
+/design-source/shared/
+/design-source/children/
+/design-source/grownups/
+/design-source/books/
