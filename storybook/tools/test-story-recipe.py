@@ -34,6 +34,7 @@ PAGE_DRAFTS, PAGE_LOCKED = f"design-source/pages/{STORY}/drafts", f"design-sourc
 CHILD_DRAFTS, CHILD_LOCKED = "design-source/children/drafts", "design-source/children/locked"
 FRIEND_DRAFTS, FRIEND_LOCKED = "design-source/friends/drafts", "design-source/friends/locked"
 BOOK = "meeting-pippa"
+CHILD = "{child}"
 EDIT_MODEL = "qwen-image-edit-2511-Q4_K_S.gguf"
 LIGHTNING = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
 MODEL_FILES = {"UnetLoaderGGUF": ("unet_name", ["qwen-image-Q8_0.gguf", EDIT_MODEL]),
@@ -3155,6 +3156,13 @@ def poppler(command, *args):
     return subprocess.run([command, *map(str, args)], capture_output=True, check=True).stdout
 
 
+def same_words(texts, expected):
+    """Whether a book's pages, as pdftotext gave them, hold these words. The cover's title is compared by its letters: its
+    centred lines have no space between them in the file, and Poppler 26 joins them where 24 breaks the line."""
+    letters = lambda text: "".join(text.split())
+    return bool(texts) and letters(texts[0]) == letters(expected[0]) and texts[1:] == expected[1:]
+
+
 def near(one, other):
     return all(abs(a - b) <= 6 for a, b in zip(one, other))
 
@@ -3378,6 +3386,426 @@ def case_make_book_reads_under_the_lock(root):
               "page-03.png changed while" in (why or "") and sorted(p.name for p in Path(tmp).iterdir()) == ["one.pdf"], why)
 
 
+GROWNUP_DRAFTS, GROWNUP_LOCKED = "design-source/grownups/drafts", "design-source/grownups/locked"
+FAMILY_STORY, WOMAN, MAN = "two-front-doors", "ana", "ben"      # an invented family, only ever in a temporary folder
+HOME1, HOME2 = "{home1}", "{home2}"
+
+
+def grownup(name, drawn_as, **look):
+    return {"name": name, "drawn_as": drawn_as, "source": "invented for the test",
+            "appearance": {"skin": "tan skin", "hair": "short grey hair", "eyes": "green eyes",
+                           "outfit": "a plain green shirt and brown trousers", "glasses": False, **look}}
+
+
+def story_file(root, story, name=FAMILY_STORY):
+    """story in the storybook, with its text's hash as its record."""
+    story = {**story, "source": {"content_sha256": sha(story["text"].encode())}}
+    (root / "personal-stories" / f"{name}.json").write_text(json.dumps(story))
+    return story
+
+
+def family_story(pages=4):
+    """A family story of so many pages: the child alone, with each grown-up, and with both, over and over."""
+    kinds = [([CHILD], "a front step", "morning", "{name} waves from {possessive} front door", "{name} had two front doors."),
+             ([CHILD, HOME1], "a small kitchen", "day", "{name} stirs a bowl while {home1} holds it still",
+              "{home1} said, \"Stir, {name}, stir!\""),
+             ([CHILD, HOME2], "a green yard", "late-afternoon", "{picture1} calls across the yard to {picture2}",
+              "\"{HOME2}!\" {subject} called. \"{NAME}!\" called {home2}. It was {home2}'s-house loud."),
+             ([CHILD, HOME1, HOME2], "a hallway", "lamplight", "{picture1} stands between {picture2} and {picture3}",
+              "{Subject} had {home1}. {Subject} had {home2}.")]
+    plan = [kinds[n % 4] for n in range(pages)]
+    return {"kind": "family", "source": {}, "title": "{name} at {home1}'s and {home2}'s",
+            "text": "\n\n".join(words for *_, words in plan),
+            "pages": [{"cast": cast, "place": place, "time": time, "scene": scene}
+                      for cast, place, time, scene, _ in plan]}
+
+
+def family_in(root, child="kennedi", names=("Mama Ana", "Papa Ben")):
+    """An invented family for child, their grown-ups' profiles, and the four-page story."""
+    for folder in ("grownups", "families"):
+        (root / folder).mkdir(exist_ok=True)
+    for person, name, drawn_as in ((WOMAN, names[0], "woman"), (MAN, names[1], "man")):
+        (root / "grownups" / f"{person}.json").write_text(json.dumps(grownup(name, drawn_as)))
+    (root / "families" / f"{child}.json").write_text(json.dumps({"home1": WOMAN, "home2": MAN}))
+    return story_file(root, family_story())
+
+
+def commanded(root, *steps):
+    """Run each command against a ComfyUI of its own; every one must work. What it sent and was given."""
+    comfy = FakeComfy()
+    try:
+        for step in steps:
+            code, out = run(root, "--server", comfy.url, *step)
+            assert not code, out
+    finally:
+        comfy.close()
+    return comfy
+
+
+def grownups_drawn(root):
+    commanded(root, *(step for person in (WOMAN, MAN)
+                      for step in (("grownup", person), ("lock-grownup", person, "--seed", 72))))
+
+
+def family_pages(root, child, *numbers):
+    commanded(root, *(step for n in numbers for step in (
+        ("book-page", FAMILY_STORY, child, n), ("lock-book-page", FAMILY_STORY, child, n, "--seed", 83))))
+
+
+def family_folder(child, kind):
+    return f"design-source/books/{FAMILY_STORY}/{child}/{kind}"
+
+
+def refused_before_drawing(root, *args):
+    """What the tool said when it stopped args without asking ComfyUI (there is none at that address), or None."""
+    code, out = run(root, "--server", "http://127.0.0.1:9", *args)
+    return out if code and "unreachable" not in out else None
+
+
+def case_grownup_sheets(root):
+    """A grown-up's sheet renders from their profile with their own template, locks and checks out; a grown-up is never
+    a child, a friend or a canon character."""
+    family_in(root)
+    (root / "grownups/ben.json").write_text(json.dumps(grownup(
+        "Papa Ben", "man", hair="short black hair and a full black beard", glasses=True)))
+    comfy = commanded(root, ("grownup", "ben"), ("grownup", "ana"))
+    drafts = sorted(p.name for p in (root / GROWNUP_DRAFTS).glob("ben-*"))
+    check("grownup renders four candidates, a contact sheet and a recipe, with no cleanup pass",
+          drafts == sorted([*(f"ben-candidate-{seed}.png" for seed in (61, 72, 83, 94)), "ben-contact-sheet.png",
+                            "ben-recipe.json"]) and len(comfy.sent) == 8 and not comfy.uploads, drafts)
+    man, woman = (json.loads((root / GROWNUP_DRAFTS / f"{person}-recipe.json").read_text()) for person in ("ben", "ana"))
+    check("a man's sheet says so: grown-up proportions, his beard and his glasses",
+          "A single grown-up man, tall with adult proportions" in man["prompt"] and "He has tan skin, green eyes, and "
+          "short black hair and a full black beard. He is wearing a plain green shirt and brown trousers, and round "
+          "glasses." in man["prompt"], man["prompt"])
+    check("a woman's sheet says so, without glasses", "A single grown-up woman" in woman["prompt"]
+          and "She is wearing a plain green shirt and brown trousers. Plain" in woman["prompt"], woman["prompt"])
+    check("neither prompt says their name, an age or a child", not [word for recipe in (man, woman) for word in
+          ("Ana", "Ben", "years old", "child", "young") if word in recipe["prompt"]] and man["kind"] == "grownup-sheet")
+    code, out = run(root, "lock-grownup", "ben", "--seed", 72)
+    code2, out2 = run(root, "selftest")
+    locked = sorted(p.name for p in (root / GROWNUP_LOCKED).iterdir())
+    check("lock-grownup writes the sheet and its recipe, and selftest passes", not code and not code2
+          and locked == ["ben.png", "ben.recipe.json"]
+          and "2 grown-ups, 1 grown-up locks, 1 families; 0 problems" in out2, (out + out2).strip()[-200:])
+    for args, why in [(("grownup", "kennedi"), "is not a grownup"), (("grownup", "maya"), "is not a grownup"),
+                      (("child", "ben"), "is not a child"), (("friend", "ben"), "is not a friend"),
+                      (("character", "ben"), "is not a character"), (("grownup", "../children/leo"), "is not a grownup")]:
+        out = refused_before_drawing(root, *args)
+        check(f"{' '.join(args)} is refused: a grown-up is nobody else", out and why in out, out)
+    (root / "grownups/reshapes").mkdir()
+    shutil.copy(STORYBOOK / "children/reshapes/kennedi.json", root / "grownups/reshapes/ben.json")
+    code, out = run(root, "selftest")
+    code2, out2 = run(root, "lock-grownup", "ben", "--seed", 72, "--force")
+    check("a reshape file for a grown-up is refused, not ignored", code and code2
+          and all("a grown-up's sheet is never reshaped" in said for said in (out, out2)), (out + out2)[-200:])
+    shutil.rmtree(root / "grownups/reshapes")
+    (root / "grownups/ben.json").write_text(json.dumps(grownup("Papa Ben", "man", hair="no hair")))
+    code, out = run(root, "selftest")
+    check("editing a grown-up's profile fails their sheet's lock", code and "ben.recipe.json: its recorded profile" in out,
+          out.strip()[-200:])
+
+
+def case_family_files(root):
+    """Who can be a grown-up, and who can be whose: both sides of every rule."""
+    family_in(root)
+    module, good = tool(root), grownup("Papa Ben", "man")
+    kennedi = json.loads((root / "children/kennedi.json").read_text())
+    for name in ("Mommy", "Mamá", "Mama Jo", "O'Neil", "x" * 24):
+        check(f"a grown-up can be called {name}", not module.grownup_problems({**good, "name": name}))
+    bad = [(f"a grown-up called {name!r}", {**good, "name": name}, "its name") for name in
+           ("", " ", " Ben", "Ben ", "Papa  Ben", "Ben2", "{name}", "x" * 25, None, 3)]
+    bad += [("a grown-up drawn as a boy", {**good, "drawn_as": "boy"}, "drawn_as"),
+            ("a drawn_as that is a list", {**good, "drawn_as": ["man"]}, "drawn_as"),
+            ("glasses that are a word", {**good, "appearance": {**good["appearance"], "glasses": "yes"}}, "glasses"),
+            ("hair over two lines", {**good, "appearance": {**good["appearance"], "hair": "short\nhair"}}, "hair"),
+            ("no eyes", {**good, "appearance": {k: v for k, v in good["appearance"].items() if k != "eyes"}}, "appearance"),
+            ("an appearance that is a list", {**good, "appearance": []}, "appearance"),
+            ("a blank source", {**good, "source": " "}, "no source"), ("an age", {**good, "age": 40}, "not exactly"),
+            ("no source", {k: v for k, v in good.items() if k != "source"}, "not exactly"), ("a list", [], "not exactly")]
+    for label, profile, why in bad:
+        found = module.grownup_problems(profile)
+        check(f"{label} is refused, for one reason", len(found) == 1 and why in found[0], found)
+    same = "Please choose a different name for each grown-up so your child can easily follow the story."
+    people = {"ana": grownup("Mama", "woman"), "ben": good, "cat": grownup("MAMA", "woman"),
+              "dot": grownup("kennedi", "woman"), "eve": grownup("Papa Benny", "woman")}
+    ok = {"home1": "ana", "home2": "ben"}
+    for label, family, why in [
+            ("two different names", ok, None), ("the same two the other way round", {"home1": "ben", "home2": "ana"}, None),
+            ("two mothers with two names", {"home1": "ana", "home2": "eve"}, None),
+            ("a name inside a longer name", {"home1": "ben", "home2": "eve"}, None),
+            ("two names that differ only in capitals", {"home1": "ana", "home2": "cat"}, same),
+            ("one person for both homes", {"home1": "ana", "home2": "ana"}, "for both homes"),
+            ("a grown-up with the child's name", {"home1": "dot", "home2": "ben"}, "as the child is"),
+            ("a grown-up nobody has a profile for", {**ok, "home2": "zed"}, "'zed' is not a grown-up"),
+            ("an id that is a list", {**ok, "home2": ["ben"]}, "is not a grown-up"),
+            ("one home", {"home1": "ana"}, "not exactly"), ("three homes", {**ok, "home3": "eve"}, "not exactly"),
+            ("a list", ["home1", "home2"], "not exactly")]:
+        found = module.family_problems(family, kennedi, people)
+        check(f"a family of {label} is {'refused, for one reason' if why else 'fine'}",
+              len(found) == 1 and why in found[0] if why else not found, found)
+    path = root / "families/kennedi.json"
+    sound = path.read_text()
+    (root / "grownups/ana.json").write_text(json.dumps(grownup("papa ben", "woman")))
+    out, (code, said) = refused_before_drawing(root, "book-page", FAMILY_STORY, "kennedi", 1), run(root, "selftest")
+    check("the message about one name reaches whoever makes the book, and selftest", out and same in out and code
+          and same in said and not (root / "design-source").exists(), out)
+    (root / "grownups/ana.json").write_text(json.dumps(grownup("", "woman")))
+    out = refused_before_drawing(root, "book-page", FAMILY_STORY, "kennedi", 1)
+    check("a blank name stops the book and says which file", out and "grownups/ana.json: its name ''" in out, out)
+    (root / "grownups/ana.json").write_text(json.dumps(grownup("Mama Ana", "woman")))
+    path.unlink()
+    out = refused_before_drawing(root, "book-page", FAMILY_STORY, "kennedi", 1)
+    check("a child with no family file has no family book", out and "families/kennedi.json" in out and "no such file" in out,
+          out)
+    (root / "families/zoe.json").write_text(sound)
+    code, out = run(root, "selftest")
+    check("a family for a child who isn't there fails selftest", code and "there is no child 'zoe'" in out, out[-200:])
+
+
+def case_family_story_check(root):
+    """What a family story may hold, and that every other story keeps its own rules."""
+    module, friends = tool(root), {p.stem: json.loads(p.read_text()) for p in sorted((root / "friends").glob("*.json"))}
+    canon, story = module.load_canon(), family_in(root)
+
+    def problems(story):
+        story = {**story, "source": {"content_sha256": sha(story["text"].encode())}}
+        return module.story_problems(story, canon, personal=True, friends=friends)
+
+    def paged_as(number, **changes):
+        return {**story, "pages": [{**page, **(changes if n == number else {})} for n, page in enumerate(story["pages"], 1)]}
+
+    for pages, fine in ((3, False), (4, True), (24, True), (25, False)):
+        found = problems(family_story(pages))
+        check(f"a family story of {pages} pages is {'fine' if fine else 'refused'}",
+              not found if fine else found == [f"it has {pages} pages; a family story has 4 to 24"], found)
+    without = {key: value for key, value in story.items() if key != "title"}
+    for label, bad, why in [
+            ("another kind", {**story, "kind": "adventure"}, "its kind 'adventure'"),
+            ("a kind that is a list", {**story, "kind": ["family"]}, "its kind"),
+            ("a season", {**story, "season": "autumn"}, "it is not exactly"), ("no title", without, "it is not exactly"),
+            ("an extra field", {**story, "refrain": "Home!"}, "it is not exactly"),
+            ("nobody on a page", paged_as(1, cast=[]), "one to three different characters"),
+            ("somebody twice", paged_as(2, cast=[CHILD, CHILD, HOME1]), "one to three different characters"),
+            ("four in a cast", paged_as(4, cast=[CHILD, HOME1, HOME2, "Pippa"]), "one to three different characters"),
+            ("a friend in a cast", paged_as(1, cast=[CHILD, "Maya"], scene="{name} waves to Maya"), "who is not one of"),
+            ("an animal in a cast", paged_as(1, cast=[CHILD, "Pippa"], scene="{name} waves to Pippa"), "who is not one of"),
+            ("a friend named in a scene", paged_as(1, scene="{name} waves to Maya"), "names Maya, who is not in its cast"),
+            ("a grown-up in a scene but not the cast", paged_as(1, scene="{name} waves to {home2}"), "names {home2}, who"),
+            ("a grown-up shouted for but not cast", paged_as(1, scene="{name} yells {HOME1}"), "names {home1}, who"),
+            ("a grown-up in the place but not the cast", paged_as(1, place="{home1}'s step"), "names {home1}, who"),
+            ("a grown-up cast and left out", paged_as(2, scene="{name} stirs"), "cast has {home1} but its scene never"),
+            ("the other grown-up named", paged_as(2, scene="{name} stirs with {home2}"), "cast has {home1} but its scene"),
+            ("the child shouted for but not cast", paged_as(2, cast=[HOME1], scene="{home1} calls {NAME}"), "no {child}"),
+            ("the child cast and left out", paged_as(2, scene="{home1} stirs"), "fills in no slot for the child"),
+            ("pictures and names together", paged_as(3, scene="{picture1} calls {picture2}, {home2}"), "never both"),
+            ("a picture nobody is in", paged_as(3, scene="{picture1}, {picture2} and {picture3}"), "its cast has 2"),
+            ("the moon", paged_as(1, scene="{name} looks at the moon"), "says 'moon'"),
+            ("another story's light", paged_as(1, time="night"), "time 'night' is not one of"),
+            ("a season in the text", {**story, "title": "{season}"}, "which is not one of the slots"),
+            ("a slot that is nearly right", {**story, "title": "{Home1}"}, "which is not one of the slots"),
+            ("a [cue]", {**story, "text": story["text"] + " [softly]"}, "[cue]"),
+            ("no page with the child", {**story, "pages": [{**page, "cast": [HOME1], "scene": "{home1} hums"}
+                                                           for page in story["pages"]]}, "the child is the hero")]:
+        found = problems(bad)
+        check(f"a family story with {label} is refused", any(why in found_why for found_why in found), found)
+    check("only a family story's pages take the family template, and it takes no other", [
+        module.template_fits(version, family) for version in ("v1", "v2", "v3", "v4") for family in (False, True)]
+        == [True, False, True, False, False, True, False, False])
+    check("one grown-up without the child is fine", not problems(paged_as(2, cast=[HOME1], scene="{home1} hums")))
+    check("the child alone, by a shouted name, is fine", not problems(paged_as(1, scene="{NAME} hops")))
+    # Every other story keeps its rules: no grown-ups, no shouting slots, no room lights, 12 pages, a friend and an animal.
+    book = json.loads((root / "personal-stories" / f"{BOOK}.json").read_text())
+    check("the proof story still passes", not problems(book), problems(book))
+    for label, bad, why in [
+            ("{home1} in its text", {**book, "text": book["text"] + " {home1}"}, "{home1}, which is not one of"),
+            ("{HOME2} in its title", {**book, "title": "{HOME2}"}, "{HOME2}, which is not one of"),
+            ("{NAME} in its title", {**book, "title": "{NAME}"}, "{NAME}, which is not one of"),
+            ("a grown-up in a cast", {**book, "pages": [{**book["pages"][0], "cast": [CHILD, HOME1]}, *book["pages"][1:]]},
+             "who is not a character in"),
+            ("lamplight", {**book, "pages": [{**book["pages"][0], "time": "lamplight"}, *book["pages"][1:]]}, "is not one of"),
+            ("13 pages", {**book, "text": "\n\n".join(["x"] * 13), "pages": (book["pages"] * 4)[:13]},
+             "a personal story has 4 to 12")]:
+        found = problems(bad)
+        check(f"a story that isn't a family story, with {label}, is refused", any(why in w for w in found), found)
+    slots = "{name} {NAME} {home1} {HOME1} {home2} {HOME2} {subject} {Possessive}"
+    homes = {"home1": "Mamá Jo", "home2": "O'Neil"}
+    filled = module.fill(slots, json.loads((root / "children/leo.json").read_text()), homes=homes)
+    check("the names go in as they are, and shouted", filled == "Leo LEO Mamá Jo MAMÁ JO O'Neil O'NEIL he His", filled)
+
+
+def case_family_pages(root):
+    """A family page draws from the child's and the grown-ups' sheets, and its lock follows exactly those."""
+    family_in(root)
+    code, out = run(root, "book-ready", FAMILY_STORY, "kennedi")
+    report = json.loads(out)
+    check("book-ready lists each person once, with the pages they are on, and who has no sheet", code == 1 and [
+        (ref["kind"], ref["name"], ref["pages"]) for ref in report["references"]] == [
+            ("child", "kennedi", [1, 2, 3, 4]), ("grownup", "ana", [2, 4]), ("grownup", "ben", [3, 4])]
+          and "run `grownup ben`, then `lock-grownup ben`, first" in str(report["references"][2]["problems"]), out[:300])
+    child_drawn(root, "kennedi")
+    out = refused_before_drawing(root, "book-page", FAMILY_STORY, "kennedi", 2)
+    check("a page with a grown-up who has no locked picture is refused, and nothing is written",
+          out and "ana has no locked sheet" in out and not list(root.glob("design-source/books/**/*.png")), out)
+    grownups_drawn(root)
+    code, out = run(root, "book-ready", FAMILY_STORY, "kennedi")
+    check("with all three locked, the book is ready", not code and json.loads(out)["references_ready"], out[:200])
+    comfy = commanded(root, ("book-page", FAMILY_STORY, "kennedi", 4))
+    recipe = json.loads((root / family_folder("kennedi", "drafts") / "page-04-recipe.json").read_text())
+    check("the page's prompt gives each person their picture, the place and a light for a room, and no season", recipe[
+        "prompt"].endswith("Kennedi is the girl in picture 1, Mama Ana is the woman in picture 2 and Papa Ben is the man in "
+                           "picture 3, each drawn exactly as in their picture. girl from picture 1 stands between woman from "
+                           "picture 2 and man from picture 3. The setting is a hallway, warm lamplight. A full-page storybook "
+                           "illustration with no text.") and recipe["template_version"] == "v3", recipe["prompt"])
+    uploaded = {name: sha(data) for name, data in comfy.uploads.items()}
+    sheets = [sha((root / path).read_bytes()) for path in (f"{CHILD_LOCKED}/kennedi.png", f"{GROWNUP_LOCKED}/ana.png",
+                                                           f"{GROWNUP_LOCKED}/ben.png")]
+    check("it draws on the three locked sheets, in cast order", [ref["sha256"] for ref in recipe["references"]] == sheets
+          and set(uploaded.values()) == set(sheets), recipe["references"])
+    check("its recipe records both grown-ups and their homes, no season and no friends",
+          {ref: p["home"] for ref, p in recipe["grownups"].items()} == {"ana": "home1", "ben": "home2"}
+          and not {"season", "friends"} & set(recipe), sorted(recipe))
+    with tempfile.TemporaryDirectory(prefix="story-proof-") as tmp:
+        actors = Path(tmp) / "actors.json"
+        actors.write_text(json.dumps([{"picture": 1, "source": "Kennedi"}, " stirs a bowl while ",
+                                      {"picture": 2, "source": "Mama Ana"}, " holds it still"]))
+        shared = (FAMILY_STORY, "kennedi", 2, "--seed", 72, "--output")
+        commanded(root, ("compare-book-page", *shared, Path(tmp) / "pair"),
+                  ("probe-book-scene", *shared, Path(tmp) / "bound", "--actors", actors))
+        pair, bound = (json.loads((Path(tmp) / name / "comparison.json").read_text())["renders"] for name in ("pair", "bound"))
+        check("a comparison and an actor scene draw a family page on its own template too", {
+            render["recipe"]["template_version"] for render in (*pair.values(), *bound.values())} == {"v3"}
+            and "the girl from picture 1 stirs a bowl while the woman from picture 2 holds it still. The setting is a small "
+            "kitchen, gentle bright daylight." in bound["actor-v1"]["recipe"]["prompt"], bound["actor-v1"]["recipe"]["prompt"])
+    family_pages(root, "kennedi", 1, 2, 3, 4)
+    names = json.loads((root / family_folder("kennedi", "drafts") / "page-02-recipe.json").read_text())
+    check("a scene told by name says the grown-up's name", "Kennedi stirs a bowl while Mama Ana holds it still"
+          in names["prompt"] and list(names["grownups"]) == ["ana"], names["prompt"])
+    code, out = run(root, "selftest")
+    check("four locked family pages check out", not code and "4 book page locks" in out, out.strip()[-200:])
+
+    def undone():
+        code, out = run(root, "selftest")
+        return sorted(set(re.findall(r"locked/(page-\d+)\.recipe\.json", out))) if code else []
+
+    ben, families = root / "grownups/ben.json", root / "families/kennedi.json"
+    story_path = root / "personal-stories" / f"{FAMILY_STORY}.json"
+    saved = {path: path.read_text() for path in (ben, families, story_path)}
+    code, out = run(root, "lock-grownup", "ben", "--seed", 94, "--force")
+    check("re-locking one grown-up undoes the pages they are on and no others", undone() == ["page-03", "page-04"], undone())
+    run(root, "lock-grownup", "ben", "--seed", 72, "--force")
+    ben.write_text(json.dumps(grownup("Papa Ben", "man", outfit="a red coat")))
+    check("so does changing their profile", undone() == ["page-03", "page-04"], undone())
+    ben.write_text(saved[ben])
+    families.write_text(json.dumps({"home1": MAN, "home2": WOMAN}))
+    check("swapping whose home is whose undoes every page with a grown-up", undone() == ["page-02", "page-03", "page-04"],
+          undone())
+    families.unlink()
+    code, out = run(root, "selftest")
+    check("with no family file, selftest says the pages have nobody to be checked against",
+          code and "families/kennedi.json doesn't say who kennedi's grown-ups are" in out, out.strip()[-240:])
+    families.write_text(saved[families])
+    check("putting it all back makes every page check out again", not undone())
+    # The template is the story's: a family page's recipe can't claim another story's, nor the reverse.
+    lock = root / family_folder("kennedi", "locked") / "page-04.recipe.json"
+    kept = lock.read_text()
+    lock.write_text(json.dumps({**json.loads(kept), "template_version": "v2"}))
+    code, out = run(root, "selftest")
+    check("a family page's recipe on another story's template fails selftest", code and "is not one the tool knows" in out,
+          out.strip()[-200:])
+    lock.write_text(kept)
+    drawn(root, "pippa")
+    paged(root, 1)
+    daily = root / PAGE_LOCKED / "page-01.recipe.json"
+    kept = daily.read_text()
+    daily.write_text(json.dumps({**json.loads(kept), "template_version": "v3"}))
+    code, out = run(root, "selftest")
+    check("and a daily page's recipe can't claim the family template", code and "is not one the tool knows" in out
+          and "Traceback" not in out, out.strip()[-200:])
+    daily.write_text(kept)
+    for name, scene, fine in [("Papa Ben", "{name} waves to Papa Ben", False), ("Papa Ben", "Kennedi waves", False),
+                              ("Joy", "{name} jumps for joy", True), ("Joy", "{name} waves to Joy", False)]:
+        ben.write_text(json.dumps(grownup(name, "man")))
+        story_file(root, {**json.loads(saved[story_path]), "pages": [
+            {"cast": [CHILD], "place": "a hall", "time": "day", "scene": scene + ("" if "{name}" in scene else " as {name}")},
+            *json.loads(saved[story_path])["pages"][1:]]})
+        code, out = run(root, "--server", "http://127.0.0.1:9", "book-page", FAMILY_STORY, "kennedi", 1)
+        check(f"with a grown-up called {name}, a scene that says {scene!r} is {'fine' if fine else 'refused'}",
+              ("unreachable" in out) if fine else "by name; it uses their slot" in out, out.strip()[-200:])
+
+
+def case_family_book(root):
+    """A family story's locked pages make a book: a girl's and a boy's, each with their own grown-ups' names."""
+    story, module = family_in(root), tool(root)
+    (root / "families/leo.json").write_text(json.dumps({"home1": MAN, "home2": WOMAN}))
+    grownups_drawn(root)
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        for child, homes in (("kennedi", ("Mama Ana", "Papa Ben")), ("leo", ("Papa Ben", "Mama Ana"))):
+            child_drawn(root, child)
+            family_pages(root, child, 1, 2, 3)
+            profile, output = json.loads((root / f"children/{child}.json").read_text()), Path(tmp) / f"{child}.pdf"
+            command = ("make-book", FAMILY_STORY, child, "--cover", 4, "--output", output)
+            code, out = run(root, *command)
+            check(f"{child}'s book waits for its missing page", code and "missing locked pages 4" in out
+                  and not output.exists(), out)
+            family_pages(root, child, 4)
+            code, out = run(root, *command)
+            texts = [" ".join(page.split()) for page in poppler("pdftotext", "-raw", output, "-").decode().split("\f")[:-1]]
+            said, name = profile["child"] == "girl" and "She" or "He", profile["name"]
+            check(f"{child}'s book has a cover and four pages with the right names, shouted where they are shouted",
+                  not code and same_words(texts, [
+                      f"{name} at {homes[0]}'s and {homes[1]}'s", f"{name} had two front doors.",
+                      f'{homes[0]} said, "Stir, {name}, stir!"',
+                      f'"{homes[1].upper()}!" {said.lower()} called. "{name.upper()}!" called {homes[1]}. '
+                      f"It was {homes[1]}'s-house loud.", f"{said} had {homes[0]}. {said} had {homes[1]}."]), (out, texts))
+            images = [line.split() for line in poppler("pdfimages", "-list", output).decode().splitlines()[2:]]
+            check("each page has its one full-size picture", [(i[0], *i[3:5]) for i in images]
+                  == [(str(n), "1328", "1328") for n in range(1, 6)], images)
+        words = module.paragraphs(module.fill(family_story(24)["text"], profile, homes={"home1": "Mama", "home2": "Papa"}))
+        art = [(root / family_folder("leo", "locked") / f"page-0{n % 4 + 1}.png").read_bytes() for n in range(24)]
+        long = Path(tmp) / "long.pdf"
+        long.write_bytes(module.book_pdf("Leo", words, art, 24))
+        texts = [" ".join(page.split()) for page in poppler("pdftotext", "-raw", long, "-").decode().split("\f")[:-1]]
+        check("a 24-page book prints every page in story order, with its last page on the cover", texts == ["Leo", *(
+            " ".join(text.split()) for text in words)] and len(texts) == 25, texts)
+    code, out = run(root, "selftest")
+    check("two children's pages of one family story check out side by side", not code and "8 book page locks" in out, out)
+
+
+PRIVATE = ("grownups", "families", "design-source/shared", "design-source/children", "design-source/grownups",
+           "design-source/books")
+
+
+def tracked_family_files(storybook):
+    """Every file of a family's that git tracks in this storybook: anything in a private folder, and any family story."""
+    listed = subprocess.run(["git", "-C", str(storybook), "ls-files", "-z", "--", *PRIVATE, "personal-stories"],
+                            capture_output=True, check=True, text=True).stdout.split("\0")[:-1]
+    return [name for name in listed if not name.startswith("personal-stories/")
+            or json.loads((storybook / name).read_text()).get("kind") == "family"]
+
+
+def case_family_files_stay_out(root):
+    """This repository is public: git ignores a family's folders, and this fails if one of their files is tracked."""
+    check("no family's file is tracked in this repository", not tracked_family_files(STORYBOOK), tracked_family_files(STORYBOOK))
+    family_in(root)
+    shutil.copy(STORYBOOK / ".gitignore", root)
+    for folder in PRIVATE:
+        (root / folder).mkdir(parents=True, exist_ok=True)
+        (root / folder / "someone.png").write_bytes(b"art")
+    git = lambda *args: subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True, text=True).stdout
+    git("init", "-q")
+    git("add", "-A")
+    check("git add leaves out every private folder, and the check still finds a family story",
+          tracked_family_files(root) == [f"personal-stories/{FAMILY_STORY}.json"], tracked_family_files(root))
+    git("rm", "-q", "--cached", f"personal-stories/{FAMILY_STORY}.json")
+    check("without it, a storybook with the usual stories, friends and children is clean", not tracked_family_files(root)
+          and "children/kennedi.json" in git("ls-files") and "friends/maya.json" in git("ls-files"))
+    for folder in PRIVATE:
+        git("add", "-f", f"{folder}/someone.png")
+        check(f"a file forced into {folder}/ is caught", tracked_family_files(root) == [f"{folder}/someone.png"])
+        git("rm", "-q", "--cached", f"{folder}/someone.png")
+
+
 def main():
     cases = [case_fresh_storybook, case_character_lock_selftest, case_refusals, case_candidate_is_not_its_recipe, case_licence_allowlist,
              case_canon_change, case_lock_is_its_character, case_real_folders_only,
@@ -3393,7 +3821,8 @@ def main():
              case_runtime_record_and_resume, case_runtime_drift_and_validation, case_paired_proof, case_v1_step_comparison, case_actor_scene_proof, case_contact_sheet_reference_width, case_page_format_stability, case_page_format_boundaries,
              case_reshaped_sheets, case_reshape_refusals, case_reshape_lock_checks, case_reshape_file_check, case_reshape_circles,
              case_reshape_step, case_make_book, case_make_book_refusals, case_make_book_words,
-             case_make_book_reads_under_the_lock]
+             case_make_book_reads_under_the_lock, case_grownup_sheets, case_family_files, case_family_story_check,
+             case_family_pages, case_family_book, case_family_files_stay_out]
     for case in cases:
         print(f"\n== {case.__name__}: {case.__doc__}")
         with tempfile.TemporaryDirectory(prefix="story-test-") as tmp:

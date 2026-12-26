@@ -1,0 +1,215 @@
+# Storybook: Family Books, With Grown-ups and Pages Without People
+
+**Status: ACCEPTED by the operator, 2026-12-26 ("yes, I accept the plan, start building").**
+Branch `storybook/family-books`.
+
+## Before Code
+
+### Root Cause
+
+The book tool was made for a child's adventure with animals. A book about a
+child's own family breaks five of its rules (`storybook/tools/story-recipe.py`):
+
+| What a family book needs | What the tool does today |
+|---|---|
+| up to 24 pages | refuses more than 12 (`PERSONAL_PAGES`, `:197`) |
+| no invented friend and no animal | requires one of each (`story_problems`, `:546`) |
+| the child's grown-ups | knows only children, friends and animals (`PEOPLE`, `:817`) |
+| pages with nobody in them, painted once and used again | every page needs a cast of one to three (`:504`), and every locked page must be redrawable from its recipe |
+| rooms, yards and cars | every page prompt names a season, and one of its lights shines "through the trees" (`PAGE_TEMPLATES`, `:139`) |
+
+### Evidence So Far
+
+- Private test pages of a child with one and two grown-ups were drawn with
+  throwaway code that wrote its own prompt, because the tool can't. They came
+  from the same models, settings and three-picture limit as today's pages.
+- Five people-free pictures exist, each 1328 by 1328 pixels, the size of a drawn
+  page. Two were painted another way, so no recipe can redraw them.
+- A finished four-page book is about 2.5 MB. By that measure 24 pages come to
+  about 15 MB. The first real book settles it.
+
+### Correct Fix Must Touch
+
+- `storybook/tools/story-recipe.py` and `storybook/tools/test-story-recipe.py`.
+- `.gitignore` (new): the folders that hold a family's files.
+- This contract.
+
+### Must Not Change
+
+- Every story, profile, sheet, lock, prompt and book made so far. A story that
+  isn't marked as a family story is checked, drawn and printed as it is today,
+  including the friend-and-animal rule and the 4 to 12 pages.
+- The models, steps and picture size.
+- This repository is public. No family's names, words, faces, pages or people-free
+  pictures go into it, and no family story does either.
+
+## Behaviour
+
+### A Family Story
+
+A file in `personal-stories/` with `"kind": "family"`. A file without `kind` is
+today's personal story. Any other value is refused.
+
+- It holds exactly `kind`, `source`, `title`, `text` and `pages`. It has no
+  season, because its pages don't use one.
+- It has 4 to 24 pages, one per paragraph.
+- Each page is one of two things, never both and never neither:
+  - **painted:** `cast`, `place`, `time` and `scene`, as today. The cast is one
+    to three of `{child}`, `{home1}` and `{home2}`.
+  - **shared:** `shared` and nothing else, the name of a people-free picture.
+- At least one page is painted with the child in it.
+- The words may use today's slots and also `{home1}` and `{home2}`, the two
+  grown-ups' names. `{NAME}`, `{HOME1}` and `{HOME2}` are the same names in
+  capitals, for shouting.
+- Today's rules for a painted page still hold: a scene names everyone in its cast
+  and nobody else, and it never says "moon".
+
+### The Grown-ups
+
+- A profile in `grownups/<id>.json`: `name` (what the child calls them), `drawn_as`
+  (`man` or `woman`, the word the picture model gets), `appearance` with the same
+  five fields a child has, and `source`. A beard goes in the `hair` phrase.
+- `grownup <id>` draws four choices for their picture and
+  `lock-grownup <id> --seed <n>` locks the operator's pick, the same way as a
+  friend's.
+- `families/<child id>.json` says who is who: exactly `home1` and `home2`, each a
+  grown-up's id.
+- The two names must differ from each other and from the child's name. Capitals
+  and spaces at either end don't count as a difference, and a blank name is
+  refused. Two grown-ups with one name get this message: "Please choose a
+  different name for each grown-up so your child can easily follow the story."
+
+### People-free Pictures
+
+- `lock-shared <name> <picture> --note "<where it came from, who approved it, and
+  their words>"` copies a finished picture into `design-source/shared/` with a
+  record of its SHA-256 and the note. It must be a 1328 by 1328 PNG. A different
+  picture under a name already taken needs `--force`.
+- The tool can't tell whether a picture has a person in it, or whether an approval
+  is real. The operator's eye settles both, and the note says so in words.
+
+### Drawing, Checking and Printing
+
+- `book-page`, `lock-book-page`, `book-ready` and `make-book` keep their names and
+  arguments.
+- Family pages use a new page template, `v3`: today's drawing style, the place
+  and the light, with no season. Its lights are `morning`, `day`,
+  `late-afternoon`, `evening` and `lamplight`, and none mentions trees or the
+  moon. Other stories stay on `v2`.
+- A page's recipe records the whole profile of each grown-up in its cast, so
+  changing one grown-up undoes only the pages they are on.
+- `book-page` on a shared page draws nothing and says which picture it uses.
+- `book-ready` also lists missing or changed people-free pictures.
+- `make-book` prints painted and shared pages in story order. Any page can be the
+  cover. Everything else about the PDF is as it is now.
+
+## Failure Cases
+
+Each stops with a plain reason, names the page or file, and writes nothing:
+
+- a family story with a season, a friend, an animal or an unknown field;
+- a page that is both painted and shared, or neither; 3 pages or 25;
+- no family file for the child, a grown-up id that doesn't exist, or one person
+  given as both;
+- two names that match, or a blank one;
+- a grown-up who is on the page but has no locked picture;
+- a people-free picture that is missing, is another size, or no longer matches
+  its record;
+- a `{home1}` or `{home2}` in a story that isn't a family story.
+
+**Concurrency:** the same single lock that drawing and locking use today. A
+people-free picture is read once under that lock, and the bytes checked are the
+bytes printed.
+
+**Privacy:** under `storybook/`, `.gitignore` covers `grownups/`, `families/`,
+`design-source/shared/`, `design-source/children/`, `design-source/grownups/` and
+`design-source/books/`. Because `git add -f` gets past that, the test suite also
+fails if any of those folders, or a family story, is tracked here. Tests use
+invented people in temporary folders.
+
+## Two Slices
+
+Each is its own pull request of about 1,000 lines or less, tests included.
+
+1. **Grown-ups and family stories:** the story kind, profiles, family file, page
+   template, and drawing and locking a painted page.
+2. **People-free pictures:** `lock-shared`, shared pages in `book-ready`, and
+   `make-book` for a whole family book.
+
+## Decisions Made Here (change any)
+
+- **Exactly two grown-ups**, one for each home. A third needs a design for a page
+  that would hold four people, and the picture model takes three pictures.
+- **People-free pictures are recorded, not redrawable.** Requiring a recipe would
+  throw out two good pictures for no gain to the reader. The SHA-256 still catches
+  any change.
+- **Grown-ups get no blush cleanup step.** That step was added for one child's
+  sheet. If theirs show it too, it comes back as a new template version.
+- **The code doesn't wait for the graphics card.** The tests use a stand-in for
+  ComfyUI, as they do now. The pictures do wait.
+
+## Settling Evidence
+
+- Fail-first: the new cases fail on the tool as it is.
+- Both sides of every limit: 3, 4, 24 and 25 pages; casts of 0, 1, 3 and 4; names
+  that differ only by capitals or spaces; a picture of 1327, 1328 and 1329 pixels.
+- A whole invented family book, 24 pages with painted and shared ones mixed, for
+  a girl and for a boy, read back page by page with Poppler.
+- Changing one grown-up undoes their pages and no others. Changing one byte of a
+  shared picture stops the book.
+- Every existing story, lock and prompt is identical before and after.
+- Mutation: each new check removed in turn is caught.
+- Full suite, `selftest` and the contract check.
+- **By eye, when the card is safe to use:** one page with each grown-up and one
+  with both, judged by the operator before any other page is drawn.
+
+## Out of Scope
+
+- **Order choices** such as playtime, shoes and voices, and choosing the matching
+  words and scenes. This slice prints a finished story.
+- **How a page's prompt describes the child's skin and hair.** That wording is
+  still being tested. The answer comes as an amendment before the real pages.
+- Any story's words, or who may approve a page. Friends, relatives and pets in a
+  family book. Paper printing, a website, orders and payment.
+- Stretching a grown-up's proportions, as `reshape-child` does for a child.
+
+## Cold Diff Audit, Slice 1
+
+Read against `origin/main` (3b89e52) on 2026-12-26, at the code in this pull
+request.
+
+### Gaps
+
+- change without contract trace: none.
+- contract requirement not delivered in this slice: none. People-free pictures
+  (`lock-shared`, `shared` pages) are slice 2, so a page without a cast is still
+  refused.
+- protected surface touched: none. 307 recipes, prompts and filled texts for every
+  sheet, story and child in the repository are byte for byte the same from the old
+  tool and the new one, and a private book made earlier still passes `selftest`.
+- Noted: `selftest`'s summary line gains three counts at its end.
+- Noted: a scene that says a family member's name instead of using their slot is
+  caught by matching whole words with their capitals. It is there for a slip by
+  whoever writes the story. It misses a name in small letters, and that is
+  deliberate: a grown-up called Joy must not stop a child who jumps for joy. Who is
+  drawn is decided by the cast and its slots, not by this match.
+- Noted: changing which grown-up has which home after a page with both was drawn
+  asks for that page's old drafts to be moved first, as reordering any cast does.
+
+### Where Each Part Is (`storybook/tools/story-recipe.py`)
+
+- `PAGE_TEMPLATES["v3"]`, `page_template`, `template_fits`: the family template,
+  and the rule that only a family story uses it. `selftest` applies it to recipes.
+- `FAMILY_SLOTS`, `HOME_SLOTS`, `fill`: the two grown-ups' names, and shouted names.
+- `story_problems`, `page_cast_problems`: what a family story and its pages may say.
+- `grownup_problems`, `family_problems`, `family_roster`, `load_family`: who can be
+  a grown-up, and whose they are. A family takes the place the friends have in every
+  later step, so drawing, locking and printing each kept one path.
+- `PEOPLE`, `SHEET_KINDS`: a grown-up's folders, template and commands.
+  `kept_candidates` now reads `SHEET_KINDS` instead of its own list of kinds.
+- `storybook/.gitignore`, and `case_family_files_stay_out` in the tests.
+
+### Evidence
+
+- Full suite: 66 cases, 1,044 checks, all passing. It was 912 checks before.
+- Mutation: 67 single changes, each weakening one new rule, all caught.
