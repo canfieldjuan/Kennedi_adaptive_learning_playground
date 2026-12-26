@@ -1,6 +1,6 @@
 # Storybook: Family Books, With Grown-ups and Pages Without People
 
-**Status: PROPOSED 2026-12-26. Not accepted. No code before the operator accepts it.**
+**Status: ACCEPTED by the operator, 2026-12-26 ("yes, I accept the plan, start building").**
 Branch `storybook/family-books`.
 
 ## Before Code
