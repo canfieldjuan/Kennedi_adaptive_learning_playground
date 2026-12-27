@@ -426,3 +426,58 @@ sentence, `child_look` fills it, `family_problems` checks `page_skin`, and
 
 Evidence: 71 cases, 1,164 checks, all passing. The new cases fail on the old tool.
 34 single changes to the new code, all caught.
+
+## Amendment 3: Grown-ups Get the Blush Cleanup (2026-12-26)
+
+**Status: ACCEPTED in the plan itself.** "Decisions Made Here" says of the cleanup
+step: "If theirs show it too, it comes back as a new template version." It does.
+The operator, on the first pictures of a grown-up: "the rosy cheeks and nose" "are a
+bit much".
+
+### Root Cause
+
+The sheet style paints a red blush. A child's sheet has a second drawing that takes
+it off (`CHILD_TEMPLATES["v2"]`), because no wording did. A grown-up's sheet has only
+the first drawing, and a page copies the cheeks of the sheet it is drawn from.
+
+### Behavior
+
+- **Grown-up template `v2`** is `v1` plus the child's cleanup: the same render, and
+  the same sentence with "man" or "woman" and "his" or "her" in it. `grownup` draws
+  with it from now on.
+- Each seed is then two drawings, as a child's is: the text render, kept as
+  `<id>-render-<seed>.png`, and its cleanup, which is the candidate. `lock-grownup`
+  keeps both, and `selftest` checks both.
+- **`v1` stays.** A `v1` draft can still be locked, and a `v1` lock still checks out.
+  A grown-up whose `v1` picture shows no blush doesn't have to be drawn again.
+
+### Must Not Change
+
+- Every child, friend, character and page recipe.
+- `v1` recipes for grown-ups.
+- No reshape for grown-ups.
+
+### Failure Cases
+
+| Case | What happens |
+|---|---|
+| the server has no edit model, or lacks a node the cleanup needs | `grownup` refuses before drawing, as `child` does |
+| the server goes away between the two drawings | finished seeds are kept and that seed keeps nothing; the next run draws it again, as for a child |
+| the locked text render is missing or changed | `selftest` fails |
+| a `v1` lock with a stray `-render.png` beside it | `selftest` fails: no recipe owns it |
+
+### Settling Evidence
+
+- Fail-first: the new checks fail on the tool as it is.
+- A man and a woman, drawn, locked and checked in `v2`; the sentence is the child's
+  but for those words. A `v1` draft locked and checked with the new tool.
+- Every other recipe is the same before and after.
+- Mutation: each new line, changed, is caught.
+- Full suite, `selftest` and the contract check.
+- **By eye, before this merges:** a grown-up drawn both ways at the same seed. The
+  blush is gone or faint, and the face, beard, glasses and skin tone hold. If the
+  sentence doesn't do that on an adult, it changes here first.
+
+### Out of Scope
+
+Skin tone, likeness and framing. Those are the profile's words.
