@@ -618,3 +618,25 @@ people.
   before any code: the first version listed it with `selftest` and `make-book`.)
 - A front cover with its own picture. `make-book` takes an inside page's number
   today; that change needs its own contract.
+
+### Cold Diff Audit, Amendment 4
+
+Read against `origin/main` (ee4c7b0) on 2026-12-27, at the code in this pull request.
+
+- change without contract trace: none. Reading the two options and finding the drawing
+  beside a picture moved into functions of their own, so that a grown-up and a page
+  use the same ones.
+- contract requirement not delivered: the two approved pages are locked in the private
+  folder after this is merged. A trial on a throwaway copy of that folder is below.
+- protected surface touched: none. Every function that builds a recipe, a prompt or a
+  book is the same code in the old tool and the new one.
+- Noted: the contract first said `book-ready` refuses a changed page too. It reads no
+  locked page at all, so the contract was corrected before any code.
+
+Where it is, in `storybook/tools/story-recipe.py`: `touched_input` reads the picture and
+the note, `commit_lock` keeps them with the drawing, `locked_drawing` and
+`touched_problems` check them, and `book_lock_problems` says which files a page owns.
+
+Evidence: 74 cases, 1,299 checks, all passing. The new cases fail on the old tool.
+18 single changes to the new code, all caught. A trial lock of the two real pages kept
+the approved bytes and passed `selftest`, beside every page and sheet locked before.
