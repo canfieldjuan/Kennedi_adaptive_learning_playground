@@ -1,6 +1,6 @@
 # Storybook: Two Houses, Used in Every Book
 
-**Status: PROPOSED 2026-12-27, waiting for the operator.** No code is written.
+**Status: ACCEPTED by the operator, 2026-12-27 ("I accept").**
 Branch `storybook/houses`.
 
 ## Before Code
