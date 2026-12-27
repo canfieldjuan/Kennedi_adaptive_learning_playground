@@ -2,6 +2,9 @@
 # (storybook-family-books contract). The test suite also fails if anything in these folders is ever tracked.
 /grownups/
 /families/
+# The made-up houses hold nothing about a family, but they are part of what is sold (storybook-houses contract).
+/houses/
+/design-source/houses/
 /design-source/shared/
 /design-source/children/
 /design-source/grownups/

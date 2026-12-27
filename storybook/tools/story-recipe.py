@@ -28,6 +28,9 @@ stack.
       The same for a child's grown-up, from storybook/grownups/<id>.json. With --touched <picture.png> --note "<what
       changed, who approved it>", lock-grownup locks that finished picture instead, one touched up from the pick, with
       the pick beside it (<id>-source.png).
+  python3 storybook/tools/story-recipe.py room home1 bedroom      (then lock-room home1 bedroom --seed 72 [--force])
+      The same for an empty room of a made-up house, from storybook/houses/home1.json (or home2.json). lock-room takes
+      --touched and --note too.
   python3 storybook/tools/story-recipe.py lock-shared <name> <picture.png> --note "<where from, who approved it>" [--force]
       Keep a finished picture with nobody in it in design-source/shared/, for a family story's shared pages.
   python3 storybook/tools/story-recipe.py reshape-child kennedi     (or reshape-friend maya)
@@ -47,13 +50,13 @@ stack.
       with its paragraph under it. Needs ReportLab. No ComfyUI needed.
   python3 storybook/tools/story-recipe.py selftest
       Check every story's page plan, every child and friend profile and personal story, that no two characters
-      share a name, and that every lock rebuilds from its recipe, the current canon, story, profiles and locked
-      sheets, that its files match their digests, that every file in a locked folder has one owner, and that every
+      share a name, and that every lock rebuilds from its recipe, the current canon, story, profiles, houses and
+      locked sheets, that its files match their digests, that every file in a locked folder has one owner, and that every
       model it names is on the licence allowlist. No ComfyUI needed.
 
-`character`, `child`, `friend`, `page` and `book-page` write their four seeds one at a time: a ComfyUI lost mid-set keeps the
-seeds that finished, and running the same command again renders only the missing ones (for the same recipe and
-ComfyUI version).
+`character`, `child`, `friend`, `grownup`, `room`, `page` and `book-page` write their four seeds one at a time: a
+ComfyUI lost mid-set keeps the seeds that finished, and running the same command again renders only the missing ones
+(for the same recipe and ComfyUI version).
 
 The canon is storybook/canon/moon-berry-forest.json, a snapshot of bedtime_broadcast's WORLD_BIBLE; the stories
 in storybook/stories/ are snapshots of its published stories, each with a page plan. A child (storybook/children/)
@@ -286,13 +289,28 @@ GROWNUP_TEMPLATES = {"v1": {
 }}
 GROWNUP_TEMPLATE = "v1"
 
+# The two made-up houses every family's book can use (storybook-houses contract), one for each home a family story has.
+# A house is a look that its rooms share, and its rooms, all in words; a yard or a front step is a room too. A room's
+# picture is drawn from both, as a grown-up's is from their profile, with nobody in it.
+HOUSES = "houses"
+ROOM_DRAFTS, ROOM_LOCKED = "design-source/houses/drafts", "design-source/houses/locked"
+HOUSE_KEYS = {"look", "rooms"}
+ROOM_TEMPLATES = {"v1": {
+    "style": SHEET_TEMPLATES["v2"]["style"],
+    "text": ("{style}. The setting is {words}, in gentle bright daylight. It belongs to a house with {look}. A wide view "
+             "of the whole place, with everything in it clearly painted and with nobody in it. A full-page storybook "
+             "illustration with no text."),
+}}
+ROOM_TEMPLATE = "v1"
+
 # A reshape file changes a person's proportions, which no wording of the prompt did: <folder>/reshapes/<id>.json holds
 # the numbers that stretch their picked candidate, in its pixels. The file's existence is what makes their sheet a
 # reshaped one.
 RESHAPES = "reshapes"
+NEVER_RESHAPED = {"grownup": "a grown-up's sheet is never reshaped", "room": "a room's picture is never reshaped"}
 # What a recipe records of a touched-up picture, under "touched"; the picture's and drawing's SHA-256 are in files. Only
 # these kinds of lock may be one.
-TOUCHED_KEYS, TOUCHED_KINDS = {"note", "note_sha256"}, {"grownup", "book-page"}
+TOUCHED_KEYS, TOUCHED_KINDS = {"note", "note_sha256"}, {"grownup", "room", "book-page"}
 RESHAPE_KEYS, BAND_KEYS = {"seed", "centre", "blend", "bands", "round", "clear"}, {"to", "tall", "wide"}
 RESHAPE_SCALES, RESHAPE_BLENDS = range(500, 5001), range(1, 101)      # thousandths; rows either side of a band's edge
 
@@ -952,13 +970,17 @@ def grownup_problems(profile):
 
 
 # The people the tool draws: the hero and the friends, both from the child template, and a family's grown-ups. Each kind
-# has its own profiles, folders and commands, and a command of one kind never takes another's id.
+# has its own profiles, folders and commands, and a command of one kind never takes another's id. A house's rooms are
+# drawn and locked on the same path: a room's id is its home and its name (room_id), and its profile its house's look and
+# its own words, which house_roster reads and checks.
 PEOPLE = {"child": {"folder": CHILDREN, "drafts": CHILD_DRAFTS, "locked": CHILD_LOCKED, "check": child_problems,
                     "templates": CHILD_TEMPLATES, "template": CHILD_TEMPLATE},
           "friend": {"folder": FRIENDS, "drafts": FRIEND_DRAFTS, "locked": FRIEND_LOCKED, "check": friend_problems,
                      "templates": CHILD_TEMPLATES, "template": CHILD_TEMPLATE},
           "grownup": {"folder": GROWNUPS, "drafts": GROWNUP_DRAFTS, "locked": GROWNUP_LOCKED, "check": grownup_problems,
-                      "templates": GROWNUP_TEMPLATES, "template": GROWNUP_TEMPLATE}}
+                      "templates": GROWNUP_TEMPLATES, "template": GROWNUP_TEMPLATE},
+          "room": {"folder": HOUSES, "drafts": ROOM_DRAFTS, "locked": ROOM_LOCKED,
+                   "templates": ROOM_TEMPLATES, "template": ROOM_TEMPLATE}}
 
 
 def load_person(kind, person_id):
@@ -1062,6 +1084,59 @@ def load_family(child_id, profile):
     return families[child_id]
 
 
+def house_problems(house):
+    """Why a houses/ file can't be drawn from; an empty list when it can. The same house is for every family, so its
+    words fill in nothing."""
+    if not isinstance(house, dict) or set(house) != HOUSE_KEYS:
+        return [f"it is not exactly {sorted(HOUSE_KEYS)}"]
+    if not isinstance(house["rooms"], dict):
+        return ["its rooms are not names, each with its words"]
+    problems = [f"its room {room!r} is not a name the tool takes (lowercase words joined by hyphens)"
+                for room in house["rooms"] if not STORY_NAME.fullmatch(room)]
+    for what, words in [("look", house["look"]), *((f"room {room}", words) for room, words in house["rooms"].items())]:
+        if not isinstance(words, str) or not words.strip():
+            problems.append(f"its {what} has no words")
+        elif slots(words, what, set())[1]:
+            problems.append(f"its {what} has a brace, and a house is for every family, so its words fill in nothing")
+        elif "moon" in words.lower():
+            problems.append(f"its {what} says 'moon', which makes the picture model draw a moon")
+    return problems
+
+
+def room_id(home, room):
+    return f"{home}-{room}"
+
+
+def house_roster():
+    """([(path, why)], {room id: its profile}) for the houses: each home's file must pass its check, and houses/ holds
+    nothing else. A house that fails has no rooms in the roster."""
+    folder, files = STORYBOOK / HOUSES, [f"{home}.json" for home in HOMES]
+    others = [(entry, f"is not a house; {HOUSES}/ holds only {' and '.join(files)}")
+              for entry in (sorted(folder.iterdir()) if folder.is_dir() else []) if entry.name not in files]
+    problems, houses = sound_files(folder, house_problems)
+    return (others + problems,
+            {room_id(home, room): {"look": houses[home]["look"], "words": words}
+             for home in HOMES if home in houses for room, words in houses[home]["rooms"].items()})
+
+
+def load_room(home, room):
+    """(this room's id, its profile), or exit: nothing is drawn from a house that fails its check."""
+    file, (problems, rooms) = f"{HOUSES}/{home}.json", house_roster()
+    if not (STORYBOOK / file).is_file():
+        sys.exit(f"there is no {file}; it says what {home} looks like and which rooms it has")
+    whys = [why for path, why in problems if path == STORYBOOK / file]
+    if whys:
+        sys.exit(f"{file} can't be drawn from: " + "; ".join(whys))
+    if room_id(home, room) not in rooms:
+        known = sorted(name.removeprefix(room_id(home, "")) for name in rooms if name.startswith(room_id(home, "")))
+        sys.exit(f"{room!r} is not a room in {file}: {', '.join(known) or 'none yet'}")
+    return room_id(home, room), rooms[room_id(home, room)]
+
+
+def room_prompt(template, profile):
+    return template["text"].format(style=template["style"], words=profile["words"], look=profile["look"])
+
+
 def grownup_prompt(template, profile):
     look = profile["appearance"]
     return template["text"].format(style=template["style"], drawn_as=profile["drawn_as"],
@@ -1079,12 +1154,12 @@ def child_prompt(template, profile):
 
 
 def person_manifest(kind, person_id, template_version, render_version, profile):
-    """Everything a child's or a friend's (kind) sheet recipe records about how it renders, built from its inputs
+    """Everything a person's or a room's (kind) sheet recipe records about how it renders, built from its inputs
     alone (draft_manifest's pattern): editing the profile fails the sheet's lock. A template with a cleanup (v2 on)
     makes a two-stage sheet, and its recipe records the cleanup too: the prompt, settings and models of the edit job
     that takes each text render to its candidate."""
     template = PEOPLE[kind]["templates"][template_version]
-    prompt = grownup_prompt if kind == "grownup" else child_prompt
+    prompt = {"grownup": grownup_prompt, "room": room_prompt}.get(kind, child_prompt)
     manifest = {"kind": f"{kind}-sheet", kind: person_id, "template_version": template_version,
                 "render_version": render_version, "profile": profile, "template": template,
                 "prompt": prompt(template, profile), "settings": RENDERS[render_version],
@@ -1145,9 +1220,9 @@ def reshape_files(kind):
     folder = STORYBOOK / PEOPLE[kind]["folder"]
     problems, reshapes = sound_files(folder / RESHAPES, reshape_problems)
     for person_id in sorted(reshapes):
-        if kind == "grownup" or not (folder / f"{person_id}.json").is_file():
-            why = "a grown-up's sheet is never reshaped" if kind == "grownup" else f"there is no {kind} {person_id!r} to reshape"
-            problems.append((folder / RESHAPES / f"{person_id}.json", why))
+        if kind in NEVER_RESHAPED or not (folder / f"{person_id}.json").is_file():
+            problems.append((folder / RESHAPES / f"{person_id}.json",
+                             NEVER_RESHAPED.get(kind, f"there is no {kind} {person_id!r} to reshape")))
             del reshapes[person_id]
     return problems, reshapes
 
@@ -2058,6 +2133,11 @@ def cmd_lock_page(args):
                     staged, manifest, args.seed, canon, {args.story: story}))
 
 
+def typed(kind, person_id):
+    """What the commands of this kind take for this id: a room's home and name are two words there."""
+    return person_id.replace("-", " ", 1) if kind == "room" else person_id
+
+
 def draw_person(server, kind, person_id, profile):
     """Render a child's or a friend's (kind) sheet: four seeds, into their drafts folder. A two-stage sheet's seed is
     a text render and its cleanup on the edit model, so ComfyUI must have the edit graph's models and nodes too."""
@@ -2070,7 +2150,7 @@ def draw_person(server, kind, person_id, profile):
     real_folder(drafts)
     render_set(server, drafts, person_id, manifest, recipe_graph, f"storybook/{PEOPLE[kind]['folder']}/{person_id}")
     print(f"wrote {person_id}'s candidates, contact sheet and recipe to {drafts} -- pick a seed, then "
-          f"`lock-{kind} {person_id}`")
+          f"`lock-{kind} {typed(kind, person_id)}`")
 
 
 def lock_person(args, kind, person_id, profile, touched=None):
@@ -2078,7 +2158,7 @@ def lock_person(args, kind, person_id, profile, touched=None):
     if reshape and args.seed != reshape["seed"]:
         sys.exit(f"{person_id}'s reshape file is for seed {reshape['seed']}, not {args.seed}")
     commit_lock(PEOPLE[kind]["drafts"], PEOPLE[kind]["locked"], person_id, args.seed, args.force,
-                f"{kind} {person_id}",
+                f"{kind} {typed(kind, person_id)}",
                 lambda staged, manifest: person_embedded_problems(kind, staged, manifest, args.seed,
                                                                   {person_id: profile}, reshape), reshape, touched)
 
@@ -2159,6 +2239,14 @@ def touched_input(args):
 def cmd_lock_grownup(args):
     profile = load_person("grownup", args.grownup)
     lock_person(args, "grownup", args.grownup, profile, touched_input(args))
+
+
+def cmd_room(args):
+    draw_person(args.server, "room", *load_room(args.home, args.room))
+
+
+def cmd_lock_room(args):
+    lock_person(args, "room", *load_room(args.home, args.room), touched_input(args))
 
 
 def book_inputs(args, whole=False):
@@ -2775,15 +2863,17 @@ def book_lock_problems(name, child_id, canon, stories, profiles, friends, page_s
 
 
 def child_and_book_problems(canon):
-    """([(path, why)], counts) for every child, friend and grown-up profile, family, personal story, person's lock, and
-    book page lock."""
+    """([(path, why)], counts) for every child, friend and grown-up profile, family, house, personal story, person's and
+    room's lock, and book page lock."""
     problems, profiles = sound_files(STORYBOOK / CHILDREN, child_problems)
     friend_whys, friends = friend_roster(canon)
     story_whys, stories = sound_files(STORYBOOK / PERSONAL,
                                       lambda story: story_problems(story, canon, personal=True, friends=friends))
     family_whys, families, grownups = family_roster(profiles)
+    house_whys, rooms = house_roster()
     problems += (friend_whys + story_whys + family_whys + shared_problems() + person_locked_problems("child", profiles)
-                 + person_locked_problems("friend", friends) + person_locked_problems("grownup", grownups))
+                 + person_locked_problems("friend", friends) + person_locked_problems("grownup", grownups)
+                 + house_whys + person_locked_problems("room", rooms))
     books = STORYBOOK / BOOKS
     for story_folder in sorted(books.iterdir()) if books.is_dir() else []:
         for child_folder in sorted(story_folder.iterdir()) if story_folder.is_dir() else []:
@@ -2808,6 +2898,8 @@ def child_and_book_problems(canon):
                       "friend locks": count(STORYBOOK / FRIEND_LOCKED, "*.recipe.json"),
                       "personal stories": count(STORYBOOK / PERSONAL, "*.json"),
                       "book page locks": count(books, "*/*/locked/*.recipe.json"),
+                      "houses": count(STORYBOOK / HOUSES, "*.json"),
+                      "room locks": count(STORYBOOK / ROOM_LOCKED, "*.recipe.json"),
                       "grown-ups": count(STORYBOOK / GROWNUPS, "*.json"),
                       "grown-up locks": count(STORYBOOK / GROWNUP_LOCKED, "*.recipe.json"),
                       "families": count(STORYBOOK / FAMILIES, "*.json"),
@@ -2873,6 +2965,14 @@ def main():
     lg.add_argument("--seed", type=int, required=True)
     lg.add_argument("--force", action="store_true")
     touchable(lg)
+    for command in ("room", "lock-room"):
+        rm = sub.add_parser(command, help="render four seeds of a house's empty room" if command == "room" else None)
+        rm.add_argument("home", choices=HOMES)
+        rm.add_argument("room")
+        if command == "lock-room":
+            rm.add_argument("--seed", type=int, required=True)
+            rm.add_argument("--force", action="store_true")
+            touchable(rm)
     ls = sub.add_parser("lock-shared", help="keep a finished picture with nobody in it, for family stories")
     ls.add_argument("name")
     ls.add_argument("picture", type=Path)
@@ -2922,7 +3022,7 @@ def main():
     try:
         {"character": cmd_character, "lock": cmd_lock, "page": cmd_page, "lock-page": cmd_lock_page,
          "child": cmd_child, "lock-child": cmd_lock_child, "friend": cmd_friend, "lock-friend": cmd_lock_friend,
-         "grownup": cmd_grownup, "lock-grownup": cmd_lock_grownup,
+         "grownup": cmd_grownup, "lock-grownup": cmd_lock_grownup, "room": cmd_room, "lock-room": cmd_lock_room,
          "lock-shared": cmd_lock_shared,
          "reshape-child": cmd_reshape_child, "reshape-friend": cmd_reshape_friend,
          "probe-book-scene": cmd_probe_book_scene, "book-page": cmd_book_page, "book-ready": cmd_book_ready, "compare-book-page": cmd_compare_book_page,
