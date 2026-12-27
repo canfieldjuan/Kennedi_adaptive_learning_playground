@@ -6,11 +6,14 @@ art. ComfyUI is the external boundary and the only thing faked: no GPU, no model
 
   python3 storybook/tools/test-story-recipe.py
 """
+import concurrent.futures
+import contextlib
 import hashlib
 import http.server
 import importlib.util
 import io
 import json
+import multiprocessing
 import os
 import re
 import shutil
@@ -18,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import traceback
 from itertools import combinations
 from pathlib import Path
 from types import SimpleNamespace
@@ -4237,6 +4241,20 @@ def case_family_files_stay_out(root):
         git("rm", "-q", "--cached", f"{folder}/someone.png")
 
 
+def run_case(case):
+    """One case on its own copy, in a worker: (what it printed, its results). A case that raises is one more failure."""
+    results.clear()
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed), tempfile.TemporaryDirectory(prefix="story-test-") as tmp:
+        print(f"\n== {case.__name__}: {case.__doc__}")
+        try:
+            case(storybook_copy(Path(tmp) / "storybook"))
+        except (Exception, SystemExit):
+            check(f"{case.__name__} ran to its end", False, traceback.format_exc()[-180:])
+            print(traceback.format_exc())
+    return printed.getvalue(), list(results)
+
+
 def main():
     cases = [case_fresh_storybook, case_character_lock_selftest, case_refusals, case_candidate_is_not_its_recipe, case_licence_allowlist,
              case_canon_change, case_lock_is_its_character, case_real_folders_only,
@@ -4255,10 +4273,11 @@ def main():
              case_make_book_reads_under_the_lock, case_grownup_sheets, case_family_files, case_family_story_check,
              case_family_pages, case_family_book, case_shared_pictures, case_shared_pages, case_shared_book,
              case_family_relative, case_page_looks, case_family_files_stay_out]
-    for case in cases:
-        print(f"\n== {case.__name__}: {case.__doc__}")
-        with tempfile.TemporaryDirectory(prefix="story-test-") as tmp:
-            case(storybook_copy(Path(tmp) / "storybook"))
+    # Each case has its own copy and its own fake ComfyUI, so they run side by side; printed in this order.
+    with concurrent.futures.ProcessPoolExecutor(min(8, os.cpu_count() or 1), multiprocessing.get_context("fork")) as pool:
+        for printed, passed in pool.map(run_case, cases):
+            print(printed, end="", flush=True)
+            results.extend(passed)
     print(f"\n{sum(results)} of {len(results)} checks passed")
     sys.exit(0 if all(results) else 1)
 
