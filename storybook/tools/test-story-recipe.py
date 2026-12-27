@@ -4763,6 +4763,199 @@ def case_page_looks(root):
     check("and can't claim words it didn't use", undone() == pages[:1], undone())
 
 
+def beside(root, output, story=FAMILY_STORY, child="kennedi"):
+    return run(root, "side-by-side", story, child, "--output", output)
+
+
+def case_side_by_side(root):
+    """side-by-side shows each person's approved picture and then their locked pages, at any point while a book is made."""
+    family_in(root)
+    module, story = tool(root), shared_story(root, (5, "shoes"), (7, "tent"), pages=8)
+    (root / "families/leo.json").write_text(json.dumps({"home1": MAN, "home2": WOMAN}))
+    child_drawn(root, "kennedi")
+    commanded(root, ("grownup", WOMAN), ("lock-grownup", WOMAN, "--seed", 72))
+    sheet = lambda folder, name: (root / folder / f"{name}.png").read_bytes()
+    approved = lambda folder, name: ("approved picture", sheet(folder, name))
+    page = lambda n: (f"page {n}", sheet(family_folder("kennedi", "locked"), f"page-{n:02}"))
+    state = lambda: {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    absent = ("no approved picture yet", None)
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        def shows(label, name, rows, *said, child="kennedi", tale=FAMILY_STORY):
+            before, output = state(), Path(tmp) / f"{name}.png"
+            code, out = beside(root, output, tale, child)
+            made = Image.open(output) if output.is_file() else None
+            check(label, not code and made and made.format == "PNG" and output.read_bytes() == module.side_by_side(rows)
+                  and all(line in out.splitlines() for line in (f"wrote {output}", *said)), out)
+            check("  and nothing in the storybook changed", state() == before)
+            return output, out
+
+        ana = approved(GROWNUP_LOCKED, WOMAN)
+        shows("before any page is locked, it shows who is approved, and says who isn't", "none", [
+            ("Kennedi", approved(CHILD_LOCKED, "kennedi"), []), ("Mama Ana", ana, []), ("Papa Ben", absent, [])],
+            "no approved picture yet: Papa Ben", "not locked yet: pages 1, 2, 3, 4, 5, 6, 7, 8")
+        commanded(root, ("grownup", MAN), ("lock-grownup", MAN, "--seed", 72))
+        family_pages(root, "kennedi", 1, 2, 4, 6, 8)
+        lock_shared(root, "shoes", painting("red"))
+        ben, shoes = approved(GROWNUP_LOCKED, MAN), ("page 5", sheet("design-source/shared", "shoes"))
+        people = lambda *extra: [
+            ("Kennedi", approved(CHILD_LOCKED, "kennedi"), [page(n) for n in sorted((1, 2, 4, 6, 8, *extra))]),
+            ("Mama Ana", ana, [page(n) for n in (2, 4, 6, 8)]), ("Papa Ben", ben, [page(n) for n in sorted((4, 8, *extra))])]
+        _, out = shows("half made, each person has the locked pages they are on, in order, and nobody's page comes last",
+                       "half", [*people(), ("Nobody in the picture", None, [shoes])], "not locked yet: pages 3, 7")
+        check("  and nobody is said to be missing", "no approved picture" not in out, out)
+        family_pages(root, "kennedi", 3)
+        book = Path(tmp) / "book.pdf"
+        code, out = run(root, "make-book", FAMILY_STORY, "kennedi", "--cover", 1, "--output", book)
+        check("a book is not made without a people-free picture it needs", code and "page 7's people-free picture" in out
+              and "lock-shared tent" in out and not book.exists(), out)
+        lock_shared(root, "tent", painting("green"))
+        whole = [*people(3), ("Nobody in the picture", None, [shoes, ("page 7", sheet("design-source/shared", "tent"))])]
+        output, out = shows("finished, it has every page", "whole", whole, "every page is locked")
+        again, _ = shows("made again, it is the same bytes", "again", whole)
+        held = output.read_bytes()
+        check("it holds no prompt, recipe or folder name", again.read_bytes() == held and not Image.open(output).info
+              and not [word for word in (b"KSampler", b"prompt", b"watercolor", str(root).encode()) if word in held])
+        shows("another child has their own picture's place and their own grown-ups, first home first", "leo", [
+            ("Leo", absent, []), ("Papa Ben", ben, []), ("Mama Ana", ana, []),
+            ("Nobody in the picture", None, whole[-1][2])], "no approved picture yet: Leo", "not locked yet: pages 1, 2, 3, 4, 6, 8",
+            child="leo")
+        story_file(root, {**story, "pages": [{**entry, "shared": "shoes"} if "shared" in entry else entry for entry in story["pages"]]})
+        shows("a picture used on two pages is shown for both", "twice", [*people(3), ("Nobody in the picture", None, [
+            shoes, ("page 7", shoes[1])])], "every page is locked")
+    code, out = run(root, "selftest")
+    check("selftest still passes", not code, out)
+
+
+def case_side_by_side_friends(root):
+    """In a story with a friend and an animal, they have rows of their own too."""
+    book_locked(root, "kennedi")
+    module, locked = tool(root), root / book_folder("kennedi", "locked")
+    casts = [page["cast"] for page in json.loads((root / "personal-stories" / f"{BOOK}.json").read_text())["pages"]]
+    who = {CHILD: ("Kennedi", CHILD_LOCKED, "kennedi"), "Pippa": ("Pippa", LOCKED, "pippa"), "Maya": ("Maya", FRIEND_LOCKED, "maya")}
+    rows = [(name, ("approved picture", (root / folder / f"{ref}.png").read_bytes()),
+             [(f"page {n}", (locked / f"page-0{n}.png").read_bytes()) for n, cast in enumerate(casts, 1) if member in cast])
+            for member in dict.fromkeys(member for cast in casts for member in cast) for name, folder, ref in [who[member]]]
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        output = Path(tmp) / "sheet.png"
+        code, out = beside(root, output, BOOK)
+        check("the child, the friend and the animal each have their picture and their pages", not code and len(rows) == 3
+              and output.read_bytes() == module.side_by_side(rows) and "every page is locked" in out, out)
+        (root / LOCKED / "pippa.png").write_bytes(b"x")
+        code, out = beside(root, Path(tmp) / "no.png", BOOK)
+        check("an animal's changed picture stops it", code and "Traceback" not in out and not (Path(tmp) / "no.png").exists(), out)
+
+
+def case_side_by_side_layout(root):
+    """The sheet has room for every picture: each is whole, in its own place, and long rows go on to a new line."""
+    module, picture = tool(root), lambda n: png_bytes(Image.new("RGB", (1328, 1328), (n * 9, 255 - n * 9, 60)))
+    tile, across, label, name = module.SIDE_TILE, module.SIDE_ACROSS, module.SIDE_LABEL, module.SIDE_NAME
+    for count in (0, 1, across - 1, across, across + 1, 2 * across, 24):
+        rows = [("One", ("approved picture", picture(25)), [(f"page {n}", picture(n)) for n in range(count)]),
+                ("Two", None, [("page 9", picture(26))])]
+        made = Image.open(io.BytesIO(module.side_by_side(rows))).convert("RGB")
+        lines, colour = max(1, -(-count // across)), lambda n: (n * 9, 255 - n * 9, 60)
+        places = {(0, name + label): 25, (tile, 2 * name + lines * (label + tile) + label): 26, **{
+            ((1 + n % across) * tile, name + label + n // across * (label + tile)): n for n in range(count)}}
+        check(f"{count} pages take {lines} lines", made.size == ((1 + across) * tile, 2 * name + (lines + 1) * (label + tile)), made.size)
+        check("  every picture is whole and in its place", all(near(made.getpixel((x + dx, y + dy)), colour(n))
+              for (x, y), n in places.items() for dx in (1, tile - 2) for dy in (1, tile - 2)))
+        blank = [(0, name + label + line * (label + tile)) for line in range(1, lines)]
+        check("  the approved picture's column stays empty under it, and a row with none leaves it empty",
+              all(made.getpixel((x + tile // 2, y + tile // 2)) == (255, 255, 255) for x, y in
+                  [*blank, (0, 2 * name + lines * (label + tile) + label)]))
+    corner = Image.new("RGB", (1328, 1328), "red")
+    corner.paste("blue", (664, 664, 1328, 1328))
+    made = Image.open(io.BytesIO(module.side_by_side([("One", ("approved picture", png_bytes(corner)), [])])))
+    check("a picture is made smaller, not cut", [made.getpixel((tile * at // 100, name + label + tile * at // 100))
+                                                 for at in (2, 45, 55, 98)] == [(255, 0, 0)] * 2 + [(0, 0, 255)] * 2)
+    words = [Image.open(io.BytesIO(module.side_by_side([(who, (what, None), [])]))) for who, what in
+             (("One", "approved picture"), ("Two", "approved picture"), ("One", "no approved picture yet"))]
+    check("a row's name and a picture's words are written on it", len({image.tobytes() for image in words}) == 3
+          and all(image.convert("L").getextrema()[0] < 60 for image in words))
+
+
+def case_side_by_side_refusals(root):
+    """side-by-side shows nothing that fails its check, and writes only a new file outside the repository."""
+    story = family_in(root)
+    shared_story(root, (1, "shoes"))
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    family_pages(root, "kennedi", 2)
+    lock_shared(root, "shoes", painting("red"))
+    locked, sheets, shared = (root / folder for folder in (family_folder("kennedi", "locked"), GROWNUP_LOCKED, "design-source/shared"))
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp, tempfile.TemporaryDirectory(prefix="story-keep-") as keep:
+        out_dir = Path(tmp)
+
+        def refused(label, *words, output=out_dir / "sheet.png", args=(FAMILY_STORY, "kennedi")):
+            before = {path.name: os.readlink(path) if path.is_symlink() else path.read_bytes() for path in out_dir.iterdir()}
+            code, out = beside(root, output, *args)
+            check(f"refused: {label}", code and all(word in out for word in words) and "Traceback" not in out and before == {
+                path.name: os.readlink(path) if path.is_symlink() else path.read_bytes() for path in out_dir.iterdir()}, out)
+
+        def without(path, label, *words):
+            shutil.move(path, Path(keep) / path.name)
+            refused(label, *words)
+            shutil.move(Path(keep) / path.name, path)
+
+        def changed(path, data, label, *words):
+            kept = path.read_bytes()
+            path.write_bytes(data(kept) if callable(data) else data)
+            refused(label, *words)
+            path.write_bytes(kept)
+
+        extra = lambda kept: kept + b"x"
+        changed(locked / "page-02.png", extra, "a locked page changed", "page-02.png has changed since it was locked")
+        without(locked / "page-02.png", "a page's record without its picture", "page-02.png is not on disk")
+        without(locked / "page-02.recipe.json", "a page's picture without its record", "page-02.png: no recipe owns it")
+        # Papa Ben is on no locked page, so only his own check can catch these.
+        changed(sheets / "ben.png", extra, "an approved picture changed", "Papa Ben's approved picture", "ben.png has changed since it was locked")
+        without(sheets / "ben.png", "an approved picture's record without it", "Papa Ben's approved picture", "ben.png is not on disk")
+        without(sheets / "ben.recipe.json", "an approved picture without its record", "Papa Ben's approved picture", "ben has no lock recipe")
+        changed(shared / "shoes.png", extra, "a people-free picture changed", "page 1's people-free picture", "sha256 differs")
+        without(shared / "shoes.png", "a people-free picture's record without it", "page 1's people-free picture")
+        without(shared / "shoes.json", "a people-free picture without its record", "page 1's people-free picture")
+        path = root / "personal-stories" / f"{FAMILY_STORY}.json"
+        told = json.loads(path.read_text())
+        told["pages"][1]["place"] = "a large kitchen"
+        changed(path, json.dumps(told).encode(), "the story changed since a page was locked", "page-02.recipe.json")
+        without(root / "families/kennedi.json", "a child with no family", "families/kennedi.json")
+        refused("no such story", "is not a", args=("nothing", "kennedi"))
+        refused("no such child", "is not a child", args=(FAMILY_STORY, "zed"))
+        (out_dir / "mine.png").write_bytes(b"mine")
+        refused("a file is there already", "exists already", output=out_dir / "mine.png")
+        (out_dir / "dangling.png").symlink_to(out_dir / "nowhere.png")
+        refused("a dangling link is there already", "exists already", output=out_dir / "dangling.png")
+        refused("the folder doesn't exist", "there is no folder", output=out_dir / "none" / "sheet.png")
+        (Path(keep) / "link").symlink_to(root / "canon")
+        for label, folder in (("inside the storybook", root), ("beside it, in the repository", root.parent),
+                              ("inside it, through a link", Path(keep) / "link")):
+            refused(label, "which is public", output=folder / "sheet.png")
+        check("and nothing was written in the repository", not list(root.parent.rglob("sheet.png")))
+        code, out = beside(root, out_dir / "sheet.png")
+        check("with everything put back, it is made", not code and (out_dir / "sheet.png").is_file(), out)
+
+        module, events = tool(root), []
+        module.STORYBOOK = root.resolve()
+        lock, pages, people = module.art_lock, module.book_lock_problems, module.book_sheets
+
+        @module.contextlib.contextmanager
+        def art_lock():
+            with lock():
+                events.append("locked")
+                yield
+                events.append("released")
+
+        def noted(event, real):
+            def call(*args):
+                events.append(event)
+                return real(*args)
+            return call
+        module.art_lock, module.book_lock_problems, module.book_sheets = art_lock, noted("pages", pages), noted("people", people)
+        module.cmd_side_by_side(SimpleNamespace(story=FAMILY_STORY, child="kennedi", output=out_dir / "held.png"))
+        check("the pages and the people are checked in one hold of the lock", events[0] == "locked" and events[-1] == "released"
+              and sorted(events[1:-1]) == ["pages", "people"], events)
+
+
 PRIVATE = ("grownups", "families", "houses", "design-source/shared", "design-source/children", "design-source/grownups",
            "design-source/houses", "design-source/books")
 
@@ -4830,6 +5023,7 @@ def main():
              case_family_pages, case_family_book, case_shared_pictures, case_shared_pages, case_shared_book,
              case_touched_grownups, case_touched_pages, case_touched_book_pages,
              case_family_relative, case_page_looks, case_room_pictures, case_touched_rooms, case_house_files, case_house_changes,
+             case_side_by_side, case_side_by_side_friends, case_side_by_side_layout, case_side_by_side_refusals,
              case_family_files_stay_out]
     # Each case has its own copy and its own fake ComfyUI, so they run side by side; printed in this order.
     with concurrent.futures.ProcessPoolExecutor(min(8, os.cpu_count() or 1), multiprocessing.get_context("fork")) as pool:
