@@ -269,18 +269,22 @@ FRIENDS = "friends"
 FRIEND_DRAFTS, FRIEND_LOCKED = "design-source/friends/drafts", "design-source/friends/locked"
 FRIEND_KEYS, ROLES = CHILD_KEYS | {"personality", "role"}, ("friend", "met")
 
-# A child's grown-ups, for family stories only. Drawn as a friend is, from their own template: one render, with none of
-# a child sheet's blush cleanup.
+# A child's grown-ups, for family stories only. Drawn as a friend is, from their own template.
 GROWNUPS, FAMILIES = "grownups", "families"
 GROWNUP_DRAFTS, GROWNUP_LOCKED = "design-source/grownups/drafts", "design-source/grownups/locked"
 GROWNUP_KEYS, DRAWN_AS = {"name", "drawn_as", "appearance", "source"}, {"man": "He", "woman": "She"}
+GROWNUP_POSSESSIVE = {"man": "his", "woman": "her"}
 GROWNUP_TEMPLATES = {"v1": {
     "style": SHEET_TEMPLATES["v2"]["style"],
     "text": ("{style}. A single grown-up {drawn_as}, tall with adult proportions, standing in a relaxed three-quarter "
              "view. {Subject} has {skin}, {eyes}, and {hair}. {Subject} is wearing {outfit}{glasses}. Plain soft cream "
              "background, full body, centered, no text"),
 }}
-GROWNUP_TEMPLATE = "v1"
+# v2 (Amendment 3 of storybook-family-books.md, 2026-12-26): the style blushes a grown-up too, so v2 adds the child
+# sheet's cleanup, in its words.
+GROWNUP_TEMPLATES["v2"] = {**GROWNUP_TEMPLATES["v1"], "cleanup_render": CHILD_TEMPLATES["v2"]["cleanup_render"],
+                           "cleanup": CHILD_TEMPLATES["v2"]["cleanup"].replace("{child}", "{drawn_as}")}
+GROWNUP_TEMPLATE = "v2"
 
 # A reshape file changes a person's proportions, which no wording of the prompt did: <folder>/reshapes/<id>.json holds
 # the numbers that stretch their picked candidate, in its pixels. The file's existence is what makes their sheet a
@@ -1083,9 +1087,11 @@ def person_manifest(kind, person_id, template_version, render_version, profile):
                 "prompt": prompt(template, profile), "settings": RENDERS[render_version],
                 "models": [{"role": role, **MODELS[role]} for role in SHEET_ROLES], "seeds": list(SEEDS)}
     if "cleanup" in template:
+        words = ({"drawn_as": profile["drawn_as"], "possessive": GROWNUP_POSSESSIVE[profile["drawn_as"]]}
+                 if kind == "grownup" else
+                 {"child": profile["child"], "possessive": PRONOUNS[profile["child"]]["possessive"]})
         manifest["cleanup"] = {
-            "prompt": template["cleanup"].format(child=profile["child"],
-                                                 possessive=PRONOUNS[profile["child"]]["possessive"]),
+            "prompt": template["cleanup"].format(**words),
             "render_version": template["cleanup_render"], "settings": PAGE_RENDERS[template["cleanup_render"]],
             "models": [{"role": role, **MODELS[role]} for role in page_roles(template["cleanup_render"])]}
     manifest["graph"] = recipe_graph(manifest, 0, f"storybook/{PEOPLE[kind]['folder']}/{person_id}")

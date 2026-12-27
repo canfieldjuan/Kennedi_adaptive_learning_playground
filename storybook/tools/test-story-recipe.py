@@ -3483,9 +3483,10 @@ def case_grownup_sheets(root):
         "Papa Ben", "man", hair="short black hair and a full black beard", glasses=True)))
     comfy = commanded(root, ("grownup", "ben"), ("grownup", "ana"))
     drafts = sorted(p.name for p in (root / GROWNUP_DRAFTS).glob("ben-*"))
-    check("grownup renders four candidates, a contact sheet and a recipe, with no cleanup pass",
-          drafts == sorted([*(f"ben-candidate-{seed}.png" for seed in (61, 72, 83, 94)), "ben-contact-sheet.png",
-                            "ben-recipe.json"]) and len(comfy.sent) == 8 and not comfy.uploads, drafts)
+    check("grownup renders four text renders and their cleanups, a contact sheet and a recipe",
+          drafts == sorted([*(f"ben-{part}-{seed}.png" for part in ("candidate", "render") for seed in (61, 72, 83, 94)),
+                            "ben-contact-sheet.png", "ben-recipe.json"])
+          and len(comfy.sent) == 16 and len(comfy.uploads) == 8, drafts)
     man, woman = (json.loads((root / GROWNUP_DRAFTS / f"{person}-recipe.json").read_text()) for person in ("ben", "ana"))
     check("a man's sheet says so: grown-up proportions, his beard and his glasses",
           "A single grown-up man, tall with adult proportions" in man["prompt"] and "He has tan skin, green eyes, and "
@@ -3495,11 +3496,27 @@ def case_grownup_sheets(root):
           and "She is wearing a plain green shirt and brown trousers. Plain" in woman["prompt"], woman["prompt"])
     check("neither prompt says their name, an age or a child", not [word for recipe in (man, woman) for word in
           ("Ana", "Ben", "years old", "child", "young") if word in recipe["prompt"]] and man["kind"] == "grownup-sheet")
+    child = tool(root).CHILD_TEMPLATES["v2"]["cleanup"]
+    check("the cleanup is the child's sentence, about a man and his nose or a woman and her nose",
+          [recipe["cleanup"]["prompt"] for recipe in (man, woman)]
+          == [child.format(child=who, possessive=whose) for who, whose in (("man", "his"), ("woman", "her"))]
+          and man["cleanup"]["prompt"].startswith("Take away the pink blush on the man's cheeks and the pink on his nose. "
+                                                  "Keep his skin exactly the colour it is"), man["cleanup"]["prompt"])
+    kid = tool(root).person_manifest("child", "kennedi", "v2", "v1", json.loads(
+        (root / "children/kennedi.json").read_text()))["cleanup"]
+    check("and it is drawn with the child's cleanup settings and models", all(
+        {k: v for k, v in recipe["cleanup"].items() if k != "prompt"} == {k: v for k, v in kid.items() if k != "prompt"}
+        for recipe in (man, woman)), man["cleanup"]["render_version"])
+    renders_sent = [graph for graph in comfy.sent if "blush" in json.dumps(graph)]
+    check("each cleanup is sent to the edit model with its own text render as picture 1", len(renders_sent) == 8
+          and all(EDIT_MODEL in json.dumps(graph) for graph in renders_sent)
+          and {sha((root / GROWNUP_DRAFTS / f"{person}-render-{seed}.png").read_bytes()) for person in ("ana", "ben")
+               for seed in (61, 72, 83, 94)} == {sha(data) for data in comfy.uploads.values()}, len(renders_sent))
     code, out = run(root, "lock-grownup", "ben", "--seed", 72)
     code2, out2 = run(root, "selftest")
     locked = sorted(p.name for p in (root / GROWNUP_LOCKED).iterdir())
-    check("lock-grownup writes the sheet and its recipe, and selftest passes", not code and not code2
-          and locked == ["ben.png", "ben.recipe.json"]
+    check("lock-grownup writes the sheet, its text render and its recipe, and selftest passes", not code and not code2
+          and locked == ["ben-render.png", "ben.png", "ben.recipe.json"]
           and "2 grown-ups, 1 grown-up locks, 1 families, 0 people-free pictures; 0 problems" in out2,
           (out + out2).strip()[-200:])
     for args, why in [(("grownup", "kennedi"), "is not a grownup"), (("grownup", "maya"), "is not a grownup"),
@@ -3518,6 +3535,55 @@ def case_grownup_sheets(root):
     code, out = run(root, "selftest")
     check("editing a grown-up's profile fails their sheet's lock", code and "ben.recipe.json: its recorded profile" in out,
           out.strip()[-200:])
+
+
+def case_grownup_v1_sheets(root):
+    """A grown-up drawn before the cleanup (v1) can still be locked, and their lock still checks out; a server that can't
+    do the cleanup is refused before drawing, and one lost between a seed's two renders keeps nothing of that seed."""
+    family_in(root)
+    source, drafts, locked = root / "tools/story-recipe.py", root / GROWNUP_DRAFTS, root / GROWNUP_LOCKED
+    current = source.read_text()
+    assert current.count('GROWNUP_TEMPLATE = "v2"') == 1
+    source.write_text(current.replace('GROWNUP_TEMPLATE = "v2"', 'GROWNUP_TEMPLATE = "v1"'))    # the tool before v2
+    comfy = commanded(root, ("grownup", "ben"))
+    source.write_text(current)
+    check("v1 is one render a seed", len(comfy.sent) == 4 and not comfy.uploads and not list(drafts.glob("*-render-*")))
+    code, out = run(root, "lock-grownup", "ben", "--seed", 72)
+    code2, out2 = run(root, "selftest")
+    check("a v1 draft locks with the v2 tool, and checks out", not code and not code2 and "1 grown-up locks" in out2
+          and sorted(p.name for p in locked.iterdir()) == ["ben.png", "ben.recipe.json"], (out + out2).strip()[-200:])
+    shutil.copy(locked / "ben.png", locked / "ben-render.png")
+    code, out = run(root, "selftest")
+    check("a text render beside a v1 lock fails selftest", code and "ben-render.png: no recipe owns it" in out,
+          out.strip()[-200:])
+    (locked / "ben-render.png").unlink()
+    no_edit_model = {**MODEL_FILES, "UnetLoaderGGUF": ("unet_name", ["qwen-image-Q8_0.gguf"])}
+    for label, options, why in [("the edit model", {"models": no_edit_model}, f"ComfyUI can't see {EDIT_MODEL}"),
+                                ("the cleanup's nodes", {"nodes": NODES - {"TextEncodeQwenImageEditPlus"}},
+                                 "ComfyUI has no TextEncodeQwenImageEditPlus node")]:
+        comfy = FakeComfy(**options)
+        try:
+            code, out = run(root, "--server", comfy.url, "grownup", "ana")
+        finally:
+            comfy.close()
+        check(f"a server without {label} is refused before drawing a grown-up", code and why in out and not renders(comfy)
+              and not list(drafts.glob("ana-*")), out.strip()[-200:])
+    comfy = FakeComfy(die_after=3)
+    try:
+        code, out = run(root, "--server", comfy.url, "grownup", "ana")
+    finally:
+        comfy.close()
+    kept = sorted(p.name for p in drafts.glob("ana-*"))
+    check("a server lost during seed 72's cleanup keeps seed 61 and nothing of 72", code and kept
+          == ["ana-candidate-61.png", "ana-recipe.json", "ana-render-61.png"], kept)
+    comfy = commanded(root, ("grownup", "ana"), ("lock-grownup", "ana", "--seed", 61))
+    check("and the next run draws only the other three", len(comfy.sent) == 6)
+    (locked / "ana-render.png").write_bytes((drafts / "ana-render-72.png").read_bytes())
+    code, out = run(root, "selftest")
+    check("a changed text render fails selftest", code and "ana-render.png has changed" in out, out.strip()[-200:])
+    (locked / "ana-render.png").unlink()
+    code, out = run(root, "selftest")
+    check("a missing text render fails selftest", code and "ana-render.png" in out, out.strip()[-200:])
 
 
 def case_family_files(root):
@@ -4270,7 +4336,7 @@ def main():
              case_runtime_record_and_resume, case_runtime_drift_and_validation, case_paired_proof, case_v1_step_comparison, case_actor_scene_proof, case_contact_sheet_reference_width, case_page_format_stability, case_page_format_boundaries,
              case_reshaped_sheets, case_reshape_refusals, case_reshape_lock_checks, case_reshape_file_check, case_reshape_circles,
              case_reshape_step, case_make_book, case_make_book_refusals, case_make_book_words,
-             case_make_book_reads_under_the_lock, case_grownup_sheets, case_family_files, case_family_story_check,
+             case_make_book_reads_under_the_lock, case_grownup_sheets, case_grownup_v1_sheets, case_family_files, case_family_story_check,
              case_family_pages, case_family_book, case_shared_pictures, case_shared_pages, case_shared_book,
              case_family_relative, case_page_looks, case_family_files_stay_out]
     # Each case has its own copy and its own fake ComfyUI, so they run side by side; printed in this order.
