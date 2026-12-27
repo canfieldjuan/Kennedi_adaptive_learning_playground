@@ -327,3 +327,102 @@ with `name_clash` which stories need a family with a relative.
 
 Evidence: 70 cases, 1,131 checks, all passing. 20 single changes, each weakening one
 new rule, all caught.
+
+## Amendment 2: How a Page Describes the Child (accepted 2026-12-26)
+
+Accepted by the operator on 2026-12-26: "yes, I accept the rule change, build it".
+
+"Out of Scope" above left this wording for an amendment before the real pages.
+
+### Root Cause
+
+A page's prompt says who is in the picture and nothing about how they look. The
+child's skin, eyes and hair come from the sheet alone, and pages drift from it.
+
+### Evidence So Far
+
+Private test pages of one child whose sheet was drawn from "brown skin":
+
+| Words added to the page | Pages | What came out |
+|---|---|---|
+| none | 10 | skin too light on 8; the 2 that matched were the same scene |
+| her skin, eyes and hair as her profile says them | 4 | skin too dark on all 4; eyes and hair ties closer on 3; on the car page her hair came out wrong; the bedtime page turned murky |
+| the same, with "warm light-brown skin" | 1 | closest to her sheet; the operator approved the tone |
+
+So the words help, and the skin words that make a right sheet are not always the
+ones that make a right page. The last row is one page, one seed, in daylight. It
+does not prove lamplight, late afternoon or any other child, and the car and
+bedtime faults have not been tried again with the lighter words.
+
+### Behavior
+
+- A painted page with the child on it says one more thing, right after its scene:
+  "The girl from picture 1 has <skin>, <eyes>, and <hair>, exactly as in picture 1."
+  It says "boy" for a boy, and the child's own picture number.
+- Eyes and hair are the child's profile, word for word. So is skin, unless the
+  family gives its own words for pages.
+- `families/<child id>.json` may have `page_skin`: the skin words for that child's
+  pages, by the same rule as a profile's phrase (one line, not blank, 240 characters
+  at most). It changes pages only, never the child's profile or sheet.
+- This is a new page template, `v4`, and the one new family pages use. `v3` stays,
+  so a page drawn with it can still be checked. Other stories stay on `v2`.
+- A page's recipe records the skin words it used.
+- Clothes are not described, because a scene may change them (pajamas, no shoes).
+- The grown-ups and the relative are not described. Nothing has shown they need it.
+- A page without the child, and a people-free page, are as they were.
+
+### Must Not Change
+
+Every story, profile, sheet, lock, recipe, prompt and book made so far, and what
+`v2` and `v3` say.
+
+### Failure Cases
+
+Each stops with a plain reason, names the file, and writes nothing:
+
+- a `page_skin` that is blank, too long, more than one line, or not text;
+- any other extra field in a family file, as today;
+- a locked page whose family's `page_skin` has changed since it was drawn.
+
+**Concurrency and privacy:** as in the contract above. Family files are ignored by
+git already, and tests use invented people.
+
+### Settling Evidence
+
+- Fail-first, then both sides of each rule above: 240 and 241 characters, a girl
+  and a boy, the child as picture 1, 2 and 3, with and without `page_skin`.
+- The tool's sentence matches the approved test page's byte for byte.
+- Changing `page_skin` undoes that child's `v4` pages and nothing else: not the
+  sheet, not a page without the child, not another kind of book.
+- Every existing recipe and prompt is identical before and after, `v3` included.
+- Mutation of each new check, the full suite, `selftest` and the contract check.
+- **By eye:** the first page drawn in each light the story uses, and the car page,
+  compared with the child's sheet by the operator before the rest are drawn.
+
+### Out of Scope
+
+A `page_skin` chosen by the tool, different words for different lights, and any
+description of the grown-ups. Each needs its own evidence.
+
+### Cold Diff Audit, Amendment 2
+
+Read against `origin/main` (2e9564b) on 2026-12-26, at the code in this pull request.
+
+- change without contract trace: none.
+- contract requirement not delivered: none in code. The pages judged by eye wait for
+  the grown-ups' sheets.
+- protected surface touched: none. Every page, book page and sheet recipe the old tool
+  builds is the same from the new one: 134 for what the repository has, and 156 for a
+  private copy with a family story, `v3` pages included, with and without `page_skin`.
+- The sentence is the approved test page's byte for byte, on the real page 10.
+- Noted: the recipe records the words the page used, not where they came from. So
+  writing the profile's own words out as `page_skin` undoes nothing.
+- Noted: a family file with `page_skin` is refused by the tool before this change, as
+  any extra field was. Add it after updating.
+
+Where it is, in `storybook/tools/story-recipe.py`: `PAGE_TEMPLATES["v4"]` holds the
+sentence, `child_look` fills it, `family_problems` checks `page_skin`, and
+`book_page_manifest` picks the words and records them.
+
+Evidence: 71 cases, 1,164 checks, all passing. The new cases fail on the old tool.
+34 single changes to the new code, all caught.
