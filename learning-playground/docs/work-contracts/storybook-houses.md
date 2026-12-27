@@ -275,3 +275,50 @@ sale adds 3, because either home can have the scenes set in those rooms.
 - Order choices, choosing the matching scenes, and any story's words.
 - Redrawing a page that is already finished.
 - A backup of the private storybook folder.
+
+## Cold Diff Audit, Slice 1
+
+Read against `origin/main` (a98c44e) on 2026-12-27, at the code in this pull
+request.
+
+### Gaps
+
+- change without contract trace: none.
+- contract requirement not delivered in this slice: none in code. The rooms aren't
+  drawn yet, so how well the wording draws an empty room, and whether one house's
+  rooms look alike, are still unproven. The operator's eye settles both before
+  anything is locked. The rows of "What a Change Undoes" that name pages are slice 3.
+- protected surface touched: none. 149 recipes, prompts and filled texts in this
+  repository, and 192 in a private storybook made earlier, are identical from the old
+  tool and the new one. That private storybook still passes `selftest`.
+- Noted: `selftest`'s summary line gains two counts, houses and room locks.
+- Noted: the prompt reads "a house with" and then the house's `look`, so the look has
+  to be words that follow that, such as "cream walls and honey-colored wood".
+- Noted: a house file that names the same room twice keeps the second one, as JSON
+  does, and nothing says so. Whoever writes the file sees the wrong room when it is
+  drawn.
+- Noted: a folder called `home1.json` stops the tool with a crash report instead of a
+  plain reason. Nothing is written. Every kind of profile has done this since before
+  this slice.
+
+### Where Each Part Is (`storybook/tools/story-recipe.py`)
+
+- `house_problems`: what a house file may hold.
+- `house_roster`: the one reader of `houses/`. It gives each room its house's look and
+  its own words only, which is why a new or changed room undoes no other.
+- `load_room`: stops a command for a room that can't be drawn, and says why.
+- `ROOM_TEMPLATES`, `room_prompt`: the words an empty room is drawn from.
+- `PEOPLE["room"]`: a room's folders and template. Drawing, locking, touching up and
+  `selftest` are the same code a grown-up's sheet uses.
+- `NEVER_RESHAPED`: a reshape file for a room is refused, as a grown-up's is.
+- `storybook/.gitignore`, and `case_family_files_stay_out` in the tests.
+
+### Evidence
+
+- Fail-first: the four new cases, and the private-files case, failed on the old tool.
+- Full suite: 1,374 checks, all passing. It was 1,299 before.
+- Mutation: 37 single changes, each weakening one new rule, all caught. An earlier
+  round found one line that did nothing, now removed, and one guard with no test, now
+  tested: a stray `home1-attic.json` can't add rooms to the first house.
+- Boundary probe: 28 house files, each rule from both sides; 4 kinds of stray file;
+  and 7 odd ones, such as a file that isn't text and a `houses/` that is a link.
