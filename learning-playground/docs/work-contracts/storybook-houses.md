@@ -113,6 +113,19 @@ picture, then every locked page that uses it, with page numbers. The people-free
 pages come last. It prints which pages aren't locked yet. It is written outside the
 repository, under the same rules as a made book.
 
+Added on 2026-12-27, before the code, because a book is checked while it is being
+made:
+
+- A page that isn't locked yet is left out of the picture and printed. That goes for
+  a people-free page too.
+- A person with no approved picture yet keeps their row, with an empty space where
+  the picture will go, and their name is printed. Stopping there would mean that no
+  page could be checked until every person was approved.
+- An approved picture that is there but fails its check stops the sheet, as a locked
+  page does. So does a people-free picture.
+- It works for every personal story, so an animal or a friend gets a row as well.
+- No page can name a room before slice 3, so the rows for rooms start then.
+
 ## The Drawing Test (before any page is drawn in a room)
 
 Two ways to use a room's picture, both without pasting anyone in:
@@ -155,8 +168,8 @@ Each stops with a plain reason, names the page or file, and writes nothing:
 - `home` and `room` in a story that isn't a family story;
 - drawing, locking or printing a page whose room is missing from the house, has no
   locked picture, or has changed since;
-- `side-by-side` when a locked page fails its check, or when its output file exists
-  or is inside the repository.
+- `side-by-side` when a locked page, an approved picture or a people-free picture
+  fails its check, or when its output file exists or is inside the repository.
 
 **Concurrency:** the same single lock that drawing and locking use today. A room's
 picture is read once under that lock, and the bytes checked are the bytes used.
