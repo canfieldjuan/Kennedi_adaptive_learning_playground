@@ -328,9 +328,9 @@ with `name_clash` which stories need a family with a relative.
 Evidence: 70 cases, 1,131 checks, all passing. 20 single changes, each weakening one
 new rule, all caught.
 
-## Amendment 2: How a Page Describes the Child (proposed 2026-12-26)
+## Amendment 2: How a Page Describes the Child (accepted 2026-12-26)
 
-**Status: PROPOSED. No code until the operator accepts it.**
+Accepted by the operator on 2026-12-26: "yes, I accept the rule change, build it".
 
 "Out of Scope" above left this wording for an amendment before the real pages.
 
