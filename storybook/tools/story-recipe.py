@@ -45,6 +45,9 @@ stack.
       Lock the pick as design-source/books/<story>/<child>/locked/page-02.png, with its recipe. With --touched
       <picture.png> --note "<what changed, who approved it>", lock that finished picture instead, one touched up from
       the pick, with the pick beside it (page-02-source.png), as lock-grownup does.
+  python3 storybook/tools/story-recipe.py side-by-side meeting-pippa kennedi --output <new file>.png
+      Show each person's approved picture beside the locked pages they are on, as one picture for checking the book by
+      eye while it is being made, and print which pages aren't locked yet. No ComfyUI needed.
   python3 storybook/tools/story-recipe.py make-book meeting-pippa kennedi --cover 2 --output <new file>.pdf
       Put the story's locked pages together as one PDF: the title over page 2's picture, then each page's picture
       with its paragraph under it. Needs ReportLab. No ComfyUI needed.
@@ -94,7 +97,7 @@ from itertools import combinations
 from math import isqrt
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 STORYBOOK = Path(__file__).resolve().parents[1]
 CANON = "canon/moon-berry-forest.json"
@@ -252,6 +255,9 @@ BOOK_PAPER, BOOK_INK = (0.992, 0.965, 0.906), (0.24, 0.17, 0.13)
 TITLE_TYPE = {"font": "Baloo2-Bold", "sizes": range(44, 12, -1), "leading": 1.1}
 WORDS_TYPE = {"font": "Nunito-SemiBold", "sizes": range(18, 12, -1), "leading": 1.4}
 FONTS = Path(__file__).resolve().parents[1] / "fonts"    # the tool's own, whichever storybook it works on
+# The side-by-side sheet, in pixels: how wide a picture is shown, how many pages go beside an approved picture before the
+# row goes on to another line, and the heights of the words over a picture and of a row's name.
+SIDE_TILE, SIDE_ACROSS, SIDE_LABEL, SIDE_NAME = 400, 6, 34, 64
 # One book, one style: the v2 sheet style. Like every template, a version is never edited.
 CHILD_TEMPLATES = {"v1": {
     "style": SHEET_TEMPLATES["v2"]["style"],
@@ -2642,8 +2648,8 @@ def book_pdf(title, words, pictures, cover):
 
 
 def book_output(path):
-    """Where make-book may write, or exit: in a folder that exists, in no copy of this repository. The repository is
-    public, and a book is one child's name and pictures."""
+    """Where a book or its side-by-side sheet may be written, or exit: in a folder that exists, in no copy of this
+    repository. The repository is public, and a book is one child's name and pictures."""
     output = path.parent.resolve() / path.name
     if not output.parent.is_dir():
         sys.exit(f"there is no folder {output.parent}")
@@ -2657,9 +2663,9 @@ def write_new(output, data):
     try:
         output.open("xb").close()    # takes the name; a file that got there first stays as it is
     except FileExistsError:
-        sys.exit(f"{output} exists already; make-book only writes a new file")
+        sys.exit(f"{output} exists already; only a new file is written")
     try:
-        with tempfile.TemporaryDirectory(dir=output.parent, prefix=".make-book-") as tmp:
+        with tempfile.TemporaryDirectory(dir=output.parent, prefix=".story-recipe-") as tmp:
             staged = Path(tmp) / output.name
             staged.write_bytes(data)
             os.replace(staged, output)
@@ -2668,40 +2674,105 @@ def write_new(output, data):
         raise
 
 
+def book_pictures(args, canon, story, profile, friends, page_skin, unfinished=False):
+    """{page number: its picture} for a child's book: every locked page and people-free picture, each passing its checks,
+    or exit. An unfinished book's are the ones there are so far. Caller holds art_lock."""
+    problems = book_lock_problems(args.story, args.child, canon, {args.story: story}, {args.child: profile}, friends,
+                                  page_skin)
+    if problems:
+        sys.exit("the locked pages fail their checks (run `selftest`): "
+                 + "; ".join(f"{path.name}: {why}" for path, why in problems))
+    locked, pictures = STORYBOOK / book_folder(args.story, args.child, "locked"), {}
+    for number, page in enumerate(story["pages"], 1):
+        stem = page_stem(number)
+        folder, kept_as = (STORYBOOK / SHARED, page["shared"]) if is_shared(page) else (locked, stem)
+        if unfinished and not any(folder.glob(f"{kept_as}.*")):
+            continue
+        if is_shared(page):
+            data, whys = shared_picture(page["shared"])
+            if whys:
+                sys.exit(f"page {number}'s people-free picture can't be used: " + "; ".join(whys))
+        else:
+            data = (locked / f"{stem}.png").read_bytes()
+            recorded = json.loads((locked / f"{stem}.recipe.json").read_text())["files"][f"{stem}.png"]
+            if hashlib.sha256(data).hexdigest() != recorded:
+                sys.exit(f"{stem}.png changed while it was being read")
+        pictures[number] = data
+    return pictures
+
+
 def cmd_make_book(args):
     canon, story, profile, friends, page_skin, _ = book_inputs(args, whole=True)
     page_number(args.story, story, args.cover)
     output = book_output(args.output)
-    locked, pictures = STORYBOOK / book_folder(args.story, args.child, "locked"), []
+    locked = STORYBOOK / book_folder(args.story, args.child, "locked")
     with art_lock():
         missing = [n for n, page in enumerate(story["pages"], 1)
                    if not is_shared(page) and not (locked / f"{page_stem(n)}.png").is_file()]
         if missing:
             sys.exit(f"{args.story} for {args.child} is missing locked pages {', '.join(map(str, missing))}; draw each "
                      f"with `book-page` and lock your pick with `lock-book-page`")
-        problems = book_lock_problems(args.story, args.child, canon, {args.story: story}, {args.child: profile}, friends,
-                                      page_skin)
-        if problems:
-            sys.exit("the locked pages fail their checks (run `selftest`): "
-                     + "; ".join(f"{path.name}: {why}" for path, why in problems))
-        for number, page in enumerate(story["pages"], 1):
-            stem = page_stem(number)
-            if is_shared(page):
-                data, whys = shared_picture(page["shared"])
-                if whys:
-                    sys.exit(f"page {number}'s people-free picture can't be used: " + "; ".join(whys))
-                pictures.append(data)
-                continue
-            data = (locked / f"{stem}.png").read_bytes()
-            recorded = json.loads((locked / f"{stem}.recipe.json").read_text())["files"][f"{stem}.png"]
-            if hashlib.sha256(data).hexdigest() != recorded:
-                sys.exit(f"{stem}.png changed while the book was being made")
-            pictures.append(data)
+        pictures = list(book_pictures(args, canon, story, profile, friends, page_skin).values())
     homes = home_names(friends)
     data = book_pdf(fill(story["title"], profile, homes=homes), paragraphs(fill(story["text"], profile, homes=homes)),
                     pictures, args.cover)
     write_new(output, data)
     print(f"made {output}: a cover and {len(pictures)} pages")
+
+
+def side_by_side(rows):
+    """A PNG's bytes with these rows, [(name, approved, pages)]: the name, then the approved picture with the pages beside
+    it, each picture under its words. approved and each of pages are (words, PNG bytes, or None for an empty space);
+    approved is None for a row that has no such picture."""
+    lines = [max(1, -(-len(pages) // SIDE_ACROSS)) for _, _, pages in rows]
+    sheet = Image.new("RGB", ((1 + SIDE_ACROSS) * SIDE_TILE,
+                              sum(SIDE_NAME + count * (SIDE_LABEL + SIDE_TILE) for count in lines)), "white")
+    draw, top = ImageDraw.Draw(sheet), 0
+    heading, small = (ImageFont.truetype(FONTS / f"{style['font']}.ttf", size)
+                      for style, size in ((TITLE_TYPE, 40), (WORDS_TYPE, 22)))
+    for (name, approved, pages), count in zip(rows, lines):
+        draw.text((8, top + SIDE_NAME // 2), name, "black", heading, "lm")
+        top += SIDE_NAME
+        places = [(0, 0, approved)] if approved else []
+        places += [(1 + n % SIDE_ACROSS, n // SIDE_ACROSS, page) for n, page in enumerate(pages)]
+        for column, line, (words, data) in places:
+            left, up = column * SIDE_TILE, top + line * (SIDE_LABEL + SIDE_TILE)
+            draw.text((left + 8, up + SIDE_LABEL // 2), words, "black", small, "lm")
+            if data is not None:
+                with Image.open(io.BytesIO(data)) as picture:
+                    sheet.paste(picture.convert("RGB").resize((SIDE_TILE, SIDE_TILE)), (left, up + SIDE_LABEL))
+        top += count * (SIDE_LABEL + SIDE_TILE)
+    out = io.BytesIO()
+    sheet.save(out, "PNG")
+    return out.getvalue()
+
+
+def cmd_side_by_side(args):
+    canon, story, profile, friends, page_skin, _ = book_inputs(args, whole=True)
+    output = book_output(args.output)
+    people = {}    # (kind, id) -> (their name, the numbers of the pages they are on), in story order
+    for number, page in enumerate(story["pages"], 1):
+        for member, (kind, ref) in zip(page.get("cast", ()), book_references(page, args.child, friends)):
+            name = {"child": profile, "character": {"name": member}}.get(kind) or friends[ref]
+            people.setdefault((kind, ref), (name["name"], []))[1].append(number)
+    with art_lock():
+        pictures = book_pictures(args, canon, story, profile, friends, page_skin, unfinished=True)
+        approved = [(kind, ref) for kind, ref in people if any((STORYBOOK / SHEET_KINDS[kind][0]).glob(f"{ref}.*"))]
+        sheets, issues = book_sheets(canon, args.child, profile, friends, approved)
+    if issues:
+        sys.exit("; ".join(f"{people[reference][0]}'s approved picture fails its check: {'; '.join(whys)}"
+                           for reference, whys in issues.items()))
+    shown = lambda numbers: [(f"page {number}", pictures[number]) for number in numbers if number in pictures]
+    rows = [(name, ("approved picture", sheets[reference]) if reference in sheets else ("no approved picture yet", None),
+             shown(numbers)) for reference, (name, numbers) in people.items()]
+    nobody = shown(number for number, page in enumerate(story["pages"], 1) if is_shared(page))
+    write_new(output, side_by_side(rows + ([("Nobody in the picture", None, nobody)] if nobody else [])))
+    print(f"wrote {output}")
+    waiting = [name for reference, (name, _) in people.items() if reference not in sheets]
+    if waiting:
+        print(f"no approved picture yet: {', '.join(waiting)}")
+    missing = [str(number) for number in range(1, len(story["pages"]) + 1) if number not in pictures]
+    print(f"not locked yet: pages {', '.join(missing)}" if missing else "every page is locked")
 
 
 def lock_folder_problems(folder, kind, recipe_problems, owns=lambda manifest, png: {png.name}):
@@ -3015,6 +3086,11 @@ def main():
     book.add_argument("child")
     book.add_argument("--cover", type=int, required=True, help="the page whose picture goes on the cover")
     book.add_argument("--output", type=Path, required=True, help="the PDF to write; it must not exist yet")
+    beside = sub.add_parser("side-by-side", help="show each person's approved picture beside the locked pages they are on, "
+                                                 "as one picture outside the repository")
+    beside.add_argument("story")
+    beside.add_argument("child")
+    beside.add_argument("--output", type=Path, required=True, help="the PNG to write; it must not exist yet")
     sub.add_parser("selftest")
     args = ap.parse_args()
     STORYBOOK = args.storybook.resolve()
@@ -3026,7 +3102,8 @@ def main():
          "lock-shared": cmd_lock_shared,
          "reshape-child": cmd_reshape_child, "reshape-friend": cmd_reshape_friend,
          "probe-book-scene": cmd_probe_book_scene, "book-page": cmd_book_page, "book-ready": cmd_book_ready, "compare-book-page": cmd_compare_book_page,
-         "lock-book-page": cmd_lock_book_page, "make-book": cmd_make_book, "selftest": cmd_selftest}[args.cmd](args)
+         "lock-book-page": cmd_lock_book_page, "make-book": cmd_make_book,
+         "side-by-side": cmd_side_by_side, "selftest": cmd_selftest}[args.cmd](args)
     except LOST_COMFY as error:
         sys.exit(f"ComfyUI at {args.server} is unreachable or answered badly "
                  f"({getattr(error, 'reason', error)}); nothing was written")
