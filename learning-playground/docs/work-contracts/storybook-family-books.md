@@ -427,9 +427,9 @@ sentence, `child_look` fills it, `family_problems` checks `page_skin`, and
 Evidence: 71 cases, 1,164 checks, all passing. The new cases fail on the old tool.
 34 single changes to the new code, all caught.
 
-## Amendment 3: A Grown-up's Picture, Touched Up by Hand (proposed 2026-12-26)
+## Amendment 3: A Grown-up's Picture, Touched Up by Hand (accepted 2026-12-26)
 
-**Status: PROPOSED.** No code until the operator accepts it.
+Accepted by the operator on 2026-12-26: "yes, I accept the rule, build it".
 
 ### Root Cause
 
