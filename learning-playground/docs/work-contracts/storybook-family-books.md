@@ -526,3 +526,117 @@ them, at the lock and in `selftest`.
 Evidence: 73 cases, 1,230 checks, all passing. The new cases fail on the old tool.
 25 single changes to the new code, all caught. A trial lock of the real touched-up
 sheet, on a throwaway private copy, passed `selftest`.
+
+## Amendment 4: A Book Page, Touched Up by Hand (accepted 2026-12-27)
+
+Accepted by the operator on 2026-12-27: "yes, I accept the rule, build it".
+
+### Root Cause
+
+Amendment 3 keeps a touched-up picture of a grown-up. A book page has the same need
+and no way to meet it: `lock-book-page` accepts only a drawing exactly as the model
+made it. A page the operator has approved after a small repair can't go in the book.
+
+### Evidence So Far
+
+Two pages of one family's book, 2026-12-27, two drawings of each.
+
+| Way | What came out |
+|---|---|
+| as drawn, four pictures | none right: the child drawn twice, a cap in the wrong colour, hair that isn't there |
+| the better drawing of each, repaired on this computer | both approved by the operator; 3.16% and 11.56% of the page changed |
+
+Drawing again costs money, changes everything that was right, and may repeat the
+fault: both drawings of the first page had the child twice, though the words asked
+for an empty seat.
+
+### Behavior
+
+- `lock-book-page <story> <child> <number> --seed <n> --touched <picture.png> --note
+  "<what changed, who approved it, their words>" [--force]` locks the touched-up
+  picture as that page.
+- Kept together, as for a grown-up: the picture (`page-NN.png`), the drawing it was
+  made from (`page-NN-source.png`), and the recipe, with the note and the SHA-256 of
+  both.
+- The drawing is checked as strictly as any other page. The picture is recorded, not
+  redrawable: the tool knows it is the one the operator approved.
+- The command says how much of the page differs from the drawing. There is no limit,
+  because the operator approves the picture itself.
+- `make-book` prints the touched-up picture, never the source.
+- Without `--touched`, `lock-book-page` does what it does today. Used with `--force`
+  over a touched-up page, it puts the plain drawing back and removes the source.
+- One owner: the check, the note's record and the staged write are Amendment 3's own
+  functions, used for a second kind of picture. There is no second copy of the rule.
+
+### Must Not Change
+
+Every sheet, page, lock, recipe, prompt and book made so far, and how a touched-up
+grown-up is locked and checked.
+
+### Failure Cases
+
+Each stops with a plain reason and writes nothing:
+
+- `--touched` without a note, a blank note, or a note without `--touched`;
+- a picture that can't be read, isn't a PNG of the drawn size, or is see-through;
+- a picture whose pixels are the drawing's;
+- a drawing that is missing, or is not the one its recipe describes;
+- a page that is already locked, without `--force`.
+
+`selftest` and `make-book` refuse the page when the picture, the source or the note is
+missing or changed. As today, they also refuse it when the story's
+page, the child's profile or a person's locked picture has changed since it was
+drawn. A recipe that claims a touch-up for a child, a friend or a public story's page
+(`lock-page`) is still refused.
+
+**Concurrency and privacy:** as in Amendment 3. The lock is written under `art_lock`
+from staged copies, and the picture is read once. Books' folders are ignored by git,
+the private `--storybook` folder stays outside the repository, and tests use invented
+people.
+
+### Settling Evidence
+
+- Fail-first, then both sides of each rule above: a picture that differs by one pixel
+  and by none; 1327, 1328 and 1329 pixels; see-through and opaque.
+- A book made with one touched-up page and one plain page: the PDF holds the
+  touched-up picture's pixels and not the source's.
+- One byte changed in the picture, the source or the note is caught by `selftest` and
+  `make-book`.
+- A person's locked picture changed afterwards undoes the touched-up page, as it does
+  a plain one.
+- Every existing recipe is identical before and after.
+- Mutation of each new check, the full suite, `selftest` and the contract check.
+- The two approved pages locked in the private folder, with the bytes the operator
+  approved.
+
+### Out of Scope
+
+- Making the touch-up. The tool only keeps it.
+- Judging it. The operator approves each picture by eye.
+- `book-ready`. It says whether the people and the shared pictures are ready to draw
+  from, and reads no locked page, touched up or not. (Corrected after acceptance and
+  before any code: the first version listed it with `selftest` and `make-book`.)
+- A front cover with its own picture. `make-book` takes an inside page's number
+  today; that change needs its own contract.
+
+### Cold Diff Audit, Amendment 4
+
+Read against `origin/main` (ee4c7b0) on 2026-12-27, at the code in this pull request.
+
+- change without contract trace: none. Reading the two options and finding the drawing
+  beside a picture moved into functions of their own, so that a grown-up and a page
+  use the same ones.
+- contract requirement not delivered: the two approved pages are locked in the private
+  folder after this is merged. A trial on a throwaway copy of that folder is below.
+- protected surface touched: none. Every function that builds a recipe, a prompt or a
+  book is the same code in the old tool and the new one.
+- Noted: the contract first said `book-ready` refuses a changed page too. It reads no
+  locked page at all, so the contract was corrected before any code.
+
+Where it is, in `storybook/tools/story-recipe.py`: `touched_input` reads the picture and
+the note, `commit_lock` keeps them with the drawing, `locked_drawing` and
+`touched_problems` check them, and `book_lock_problems` says which files a page owns.
+
+Evidence: 74 cases, 1,299 checks, all passing. The new cases fail on the old tool.
+18 single changes to the new code, all caught. A trial lock of the two real pages kept
+the approved bytes and passed `selftest`, beside every page and sheet locked before.

@@ -39,7 +39,9 @@ stack.
       in, and the child's, the friends' and the animals' locked sheets as references, into
       design-source/books/<story>/<child>/drafts/.
   python3 storybook/tools/story-recipe.py lock-book-page meeting-pippa kennedi 2 --seed 83 [--force]
-      Lock the pick as design-source/books/<story>/<child>/locked/page-02.png, with its recipe.
+      Lock the pick as design-source/books/<story>/<child>/locked/page-02.png, with its recipe. With --touched
+      <picture.png> --note "<what changed, who approved it>", lock that finished picture instead, one touched up from
+      the pick, with the pick beside it (page-02-source.png), as lock-grownup does.
   python3 storybook/tools/story-recipe.py make-book meeting-pippa kennedi --cover 2 --output <new file>.pdf
       Put the story's locked pages together as one PDF: the title over page 2's picture, then each page's picture
       with its paragraph under it. Needs ReportLab. No ComfyUI needed.
@@ -288,8 +290,9 @@ GROWNUP_TEMPLATE = "v1"
 # the numbers that stretch their picked candidate, in its pixels. The file's existence is what makes their sheet a
 # reshaped one.
 RESHAPES = "reshapes"
-# What a grown-up's recipe records of a touched-up sheet, under "touched"; its picture's and drawing's SHA-256 are in files.
-TOUCHED_KEYS = {"note", "note_sha256"}
+# What a recipe records of a touched-up picture, under "touched"; the picture's and drawing's SHA-256 are in files. Only
+# these kinds of lock may be one.
+TOUCHED_KEYS, TOUCHED_KINDS = {"note", "note_sha256"}, {"grownup", "book-page"}
 RESHAPE_KEYS, BAND_KEYS = {"seed", "centre", "blend", "bands", "round", "clear"}, {"to", "tall", "wide"}
 RESHAPE_SCALES, RESHAPE_BLENDS = range(500, 5001), range(1, 101)      # thousandths; rows either side of a band's edge
 
@@ -1295,7 +1298,7 @@ def redraw_problems(png, source, reshape):
 
 
 def touched_record(note):
-    """What a recipe records of a touched-up sheet: the note, and its SHA-256 so a later change to it shows."""
+    """What a recipe records of a touched-up picture: the note, and its SHA-256 so a later change to it shows."""
     return {"note": note, "note_sha256": hashlib.sha256(note.encode("utf-8", "surrogatepass")).hexdigest()}
 
 
@@ -1328,8 +1331,19 @@ def draft_reshaped(stem, seed):
 
 
 def locked_source(stem):
-    """The candidate a reshaped or touched-up sheet was made from, in its lock beside <stem>.png."""
+    """The candidate a reshaped or touched-up picture was made from, in its lock beside <stem>.png."""
     return f"{stem}-source.png"
+
+
+def locked_drawing(png, manifest, candidate, seed):
+    """(the drawing locked beside a reshaped or touched-up picture (png), or None when it isn't on disk, why it isn't the
+    candidate of that name that png's recipe records for this seed)."""
+    drawing = png.with_name(locked_source(png.stem))
+    if not drawing.is_file():
+        return None, [f"{drawing.name} is not on disk, and {png.name} is drawn from it"]
+    candidates = manifest.get("candidates") if isinstance(manifest.get("candidates"), dict) else {}
+    return drawing, ([] if candidates.get(candidate) == sha256(drawing)
+                     else [f"{drawing.name} is not the candidate its recipe records for seed {seed}"])
 
 
 def draft_render(stem, seed):
@@ -1355,8 +1369,8 @@ def child_manifest(child_id, template_version, render_version, profile):
 
 
 def is_touched(kind, manifest):
-    """Whether this recipe says its sheet was touched up by hand, which only a grown-up's may be."""
-    return kind == "grownup" and "touched" in manifest
+    """Whether this recipe says its picture was touched up by hand, which only some kinds of lock may be."""
+    return kind in TOUCHED_KINDS and "touched" in manifest
 
 
 def person_embedded_problems(kind, png, manifest, seed, profiles, reshape=None):
@@ -1375,7 +1389,6 @@ def person_embedded_problems(kind, png, manifest, seed, profiles, reshape=None):
     stem = png.stem
     touched = is_touched(kind, manifest)
     if reshape is not None or touched:
-        sheet, png = png, png.with_name(locked_source(stem))
         if touched:
             expected["touched"] = manifest["touched"]       # touched_problems says whether it is a sound record
         else:
@@ -1383,11 +1396,10 @@ def person_embedded_problems(kind, png, manifest, seed, profiles, reshape=None):
             what += " and reshape file"
             if reshape["seed"] != seed:
                 problems.append(f"its reshape file is for seed {reshape['seed']}, not {seed}")
-        if not png.is_file():
-            return problems + [f"{png.name} is not on disk, and {sheet.name} is drawn from it"]
-        candidates = manifest.get("candidates") if isinstance(manifest.get("candidates"), dict) else {}
-        if candidates.get(f"{person_id}-candidate-{seed}.png") != sha256(png):
-            problems.append(f"{png.name} is not the candidate its recipe records for seed {seed}")
+        sheet, (png, whys) = png, locked_drawing(png, manifest, f"{person_id}-candidate-{seed}.png", seed)
+        problems += whys
+        if png is None:
+            return problems
         problems += (touched_problems(sheet, png, manifest["touched"]) if touched
                      else redraw_problems(sheet, png, reshape))
     if "cleanup" not in expected:
@@ -1561,7 +1573,8 @@ def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, f
     """Why png is not the book page its recipe describes at this seed, from the personal story (stories: name -> a
     story that passes its check), the child's profile (profiles: id -> a profile that passes its check), the friends
     (id -> profile, the roster, or the child's family with its page_skin, or None) and the cast's current locked sheets;
-    an empty list when it is."""
+    an empty list when it is. A touched-up page's drawing is checked just as a plain page is, and the page must be a
+    finished picture that differs from it."""
     problems = allowlist_problems(manifest)
     name, child_id, number = manifest.get("story"), manifest.get("child"), manifest.get("page")
     story = stories.get(name) if isinstance(name, str) else None
@@ -1581,6 +1594,13 @@ def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, f
                  if sheets[(kind, ref)] is None]
     expected = book_page_manifest(name, child_id, number, manifest["template_version"], manifest["render_version"],
                                   story, profile, canon, sheets, friends, page_skin)
+    if is_touched("book-page", manifest):
+        expected["touched"] = manifest["touched"]           # touched_problems says whether it is a sound record
+        page, (png, whys) = png, locked_drawing(png, manifest, f"{page_stem(number)}-candidate-{seed}.png", seed)
+        problems += whys
+        if png is None:
+            return problems
+        problems += touched_problems(page, png, manifest["touched"])
     return problems + rebuild_problems(png, manifest, expected, seed, page_graph,
                                        "this page, its story, the child, the friends or grown-ups and the cast's locked sheets")
 
@@ -2122,18 +2142,23 @@ def cmd_grownup(args):
     draw_person(args.server, "grownup", args.grownup, load_person("grownup", args.grownup))
 
 
-def cmd_lock_grownup(args):
-    profile, touched = load_person("grownup", args.grownup), None
+def touched_input(args):
+    """(the finished picture's bytes, its note) from a lock command's --touched and --note, None without them, or exit."""
     if (args.touched is None) != (args.note is None):
         sys.exit("--touched and --note go together: the finished picture, and what was changed and who approved it")
-    if args.touched is not None:
-        if not args.note.strip():
-            sys.exit("the note is blank; it says what was changed, who approved it, and their words")
-        try:
-            touched = args.touched.read_bytes(), args.note
-        except OSError as error:
-            sys.exit(f"{args.touched} can't be read ({error})")
-    lock_person(args, "grownup", args.grownup, profile, touched)
+    if args.touched is None:
+        return None
+    if not args.note.strip():
+        sys.exit("the note is blank; it says what was changed, who approved it, and their words")
+    try:
+        return args.touched.read_bytes(), args.note
+    except OSError as error:
+        sys.exit(f"{args.touched} can't be read ({error})")
+
+
+def cmd_lock_grownup(args):
+    profile = load_person("grownup", args.grownup)
+    lock_person(args, "grownup", args.grownup, profile, touched_input(args))
 
 
 def book_inputs(args, whole=False):
@@ -2429,7 +2454,7 @@ def cmd_lock_book_page(args):
                 args.seed, args.force, f"book-page {args.story} {args.child} {number}",
                 lambda staged, manifest: book_identity(manifest, args.story, args.child, stem)
                 + book_page_embedded_problems(staged, manifest, args.seed, canon, {args.story: story},
-                                              {args.child: profile}, friends, page_skin))
+                                              {args.child: profile}, friends, page_skin), touched=touched_input(args))
 
 
 def reportlab():
@@ -2744,7 +2769,9 @@ def book_lock_problems(name, child_id, canon, stories, profiles, friends, page_s
             if manifest.get("source") != drafted:
                 whys.append("its recorded source is not the draft lock copies for it")
         return whys
-    return lock_folder_problems(STORYBOOK / book_folder(name, child_id, "locked"), "book page", book_lock)
+    return lock_folder_problems(STORYBOOK / book_folder(name, child_id, "locked"), "book page", book_lock,
+                                lambda manifest, png: {png.name} | (
+                                    {locked_source(png.stem)} if is_touched("book-page", manifest) else set()))
 
 
 def child_and_book_problems(canon):
@@ -2803,6 +2830,12 @@ def cmd_selftest(args):
     sys.exit(1 if problems else 0)
 
 
+def touchable(command):
+    """Let a lock command take a touched-up picture (touched_input reads it)."""
+    command.add_argument("--touched", type=Path, help="lock this finished picture, touched up from the seed's drawing")
+    command.add_argument("--note", help="with --touched: what was changed, who approved it, and their words")
+
+
 def main():
     global STORYBOOK
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -2839,8 +2872,7 @@ def main():
     lg.add_argument("grownup")
     lg.add_argument("--seed", type=int, required=True)
     lg.add_argument("--force", action="store_true")
-    lg.add_argument("--touched", type=Path, help="lock this finished picture, touched up from the seed's drawing")
-    lg.add_argument("--note", help="with --touched: what was changed, who approved it, and their words")
+    touchable(lg)
     ls = sub.add_parser("lock-shared", help="keep a finished picture with nobody in it, for family stories")
     ls.add_argument("name")
     ls.add_argument("picture", type=Path)
@@ -2859,6 +2891,7 @@ def main():
         if command == "lock-book-page":
             bp.add_argument("--seed", type=int, required=True)
             bp.add_argument("--force", action="store_true")
+            touchable(bp)
     compare = sub.add_parser("compare-book-page", help="write V1 and an alternative as a matched draft pair outside the storybook")
     compare.add_argument("story")
     compare.add_argument("child")

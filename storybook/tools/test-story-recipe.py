@@ -3945,11 +3945,15 @@ def dotted(path, *dots):
 TOUCH_NOTE = "Took the blush off; the operator said \u201cyes, that one\u201d"
 
 
-def lock_touched(root, person, data, *options, seed=72, note=TOUCH_NOTE):
+def touched_up(root, command, data, *options, seed=72, note=TOUCH_NOTE):
+    """Run a lock command with data as its touched-up picture."""
     with tempfile.TemporaryDirectory(prefix="story-touch-") as tmp:
         (Path(tmp) / "touched.png").write_bytes(data)
-        return run(root, "lock-grownup", person, "--seed", seed, "--touched", Path(tmp) / "touched.png", "--note", note,
-                   *options)
+        return run(root, *command, "--seed", seed, "--touched", Path(tmp) / "touched.png", "--note", note, *options)
+
+
+def lock_touched(root, person, data, *options, **how):
+    return touched_up(root, ("lock-grownup", person), data, *options, **how)
 
 
 def case_touched_grownups(root):
@@ -4115,6 +4119,166 @@ def case_touched_pages(root):
         code, out = run(root, "selftest")
         check("going back to the plain drawing undoes the pages he is on and no others", code and sorted(set(
             re.findall(r"locked/(page-\d+)\.recipe\.json", out))) == ["page-03", "page-04"], out[-300:])
+
+
+def case_touched_book_pages(root):
+    """lock-book-page --touched keeps a touched-up picture as a book's page, with the drawing it came from and what was
+    changed; the book prints it, and anything else is refused."""
+    family_in(root)
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    family_pages(root, "kennedi", 1, 2, 3, 4)
+    drafts, folder = root / family_folder("kennedi", "drafts"), root / family_folder("kennedi", "locked")
+    command = ("lock-book-page", FAMILY_STORY, "kennedi", 2)
+    lock = lambda data, *options, **how: touched_up(root, command, data, *options, **how)
+    drawing, plain = drafts / "page-02-candidate-72.png", folder_state(folder)
+    with Image.open(drawing) as image:
+        art = image.convert("RGB")
+    art.paste((10, 200, 30), (300, 300, 500, 500))
+    art, dot = png_bytes(art), lambda size: png_bytes(Image.new("RGB", size, "red"))
+    clear = Image.open(io.BytesIO(art)).convert("RGBA")
+    clear.putpixel((700, 3), (1, 2, 3, 254))
+
+    def refusals(when):
+        before = folder_state(folder)
+        for label, data, note, why in [
+                ("a blank note", art, "  ", "the note is blank"), ("an empty note", art, "", "the note is blank"),
+                ("one pixel too small", dot((1327, 1327)), TOUCH_NOTE, "1327 by 1327 PNG"),
+                ("one pixel too big", dot((1329, 1329)), TOUCH_NOTE, "1329 by 1329 PNG"),
+                ("a JPEG", painting("red", form="JPEG"), TOUCH_NOTE, "1328 by 1328 JPEG"),
+                ("cut off", art[:len(art) // 2], TOUCH_NOTE, "not a picture that opens"),
+                ("see-through in one spot", png_bytes(clear), TOUCH_NOTE, "see-through"),
+                ("the drawing's own bytes", drawing.read_bytes(), TOUCH_NOTE, "nothing in it is touched up"),
+                ("the drawing saved again", dotted(drawing), TOUCH_NOTE, "nothing in it is touched up")]:
+            code, out = lock(data, "--force", note=note)
+            check(f"a page refused {when}, with nothing written: {label}", code and why in out and "Traceback" not in out
+                  and folder_state(folder) == before, out[-200:])
+        touched = root / "touched.png"
+        touched.write_bytes(art)
+        for label, args, why in [("a picture without a note", ("--touched", touched), "go together"),
+                                 ("a note without a picture", ("--note", "x"), "go together"),
+                                 ("an empty note without a picture", ("--note", ""), "go together"),
+                                 ("no such picture", ("--touched", root / "nowhere.png", "--note", "x"), "can't be read")]:
+            code, out = run(root, *command, "--seed", 72, "--force", *args)
+            check(f"a page refused {when}, with nothing written: {label}", code and why in out and "Traceback" not in out
+                  and folder_state(folder) == before, out[-200:])
+        touched.unlink()
+
+    refusals("over a plain lock")
+    code, out = lock(art)
+    check("a page already locked is refused without --force", code and "already locked" in out
+          and folder_state(folder) == plain, out)
+    code, out = lock(art, "--force")
+    held = folder_state(folder)
+    recipe = json.loads(held["page-02.recipe.json"])
+    check("the touched-up page, the drawing and the recipe are kept together, byte for byte", not code
+          and set(held) == {*plain, "page-02-source.png"} and held["page-02.png"] == art
+          and held.get("page-02-source.png") == drawing.read_bytes(), out)
+    check("the other pages are as they were", all(held[name] == data for name, data in plain.items() if "page-02" not in name))
+    check("the page's recipe records the note and the SHA-256 of both", recipe.get("touched", {}).get("note") == TOUCH_NOTE
+          and recipe["files"] == {"page-02.png": sha(art), "page-02-source.png": sha(drawing.read_bytes())}, recipe.get("files"))
+    check("it says how much of the page is changed", "40,000 of 1,763,584 pixels" in out, out)
+    code, out = run(root, "selftest")
+    check("selftest passes with a touched-up page beside plain ones", not code and "4 book page locks" in out
+          and "; 0 problems" in out, out[-200:])
+    refusals("over a touched-up lock")
+
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        def book(name, cover=1):
+            return (*run(root, "make-book", FAMILY_STORY, "kennedi", "--cover", cover, "--output", Path(tmp) / name),
+                    Path(tmp) / name)
+
+        code, out, output = book("book.pdf", cover=2)
+        poppler("pdftoppm", "-r", 72, "-png", output, Path(tmp) / "shown")
+        shown = [Image.open(path).convert("RGB") for path in sorted(Path(tmp).glob("shown-*.png"))]
+        with Image.open(folder / "page-01.png") as one, Image.open(drawing) as source:
+            other, before = one.convert("RGB").getpixel((400, 400)), source.convert("RGB").getpixel((400, 400))
+        check("the book prints the touched-up picture on its page and on the cover, and the plain page beside it",
+              not code and len(shown) == 5 and near(shown[0].getpixel((130, 310)), (10, 200, 30))
+              and near(shown[2].getpixel((130, 130)), (10, 200, 30)) and near(shown[1].getpixel((130, 130)), other)
+              and not near(before, (10, 200, 30)), out)
+
+        def restored():
+            for path in folder.iterdir():
+                path.unlink()
+            for name, data in held.items():
+                (folder / name).write_bytes(data)
+
+        def caught(label, why):
+            code, out = run(root, "selftest")
+            check(f"selftest catches a page with {label}", code and why in out and "Traceback" not in out, out[-300:])
+            code, out, output = book("refused.pdf")
+            check(f"make-book refuses a page with {label}", code and "Traceback" not in out and not output.exists()
+                  and ("the locked pages fail their checks" in out or "is missing locked pages 2;" in out), out[-300:])
+            restored()
+
+        for name in ("page-02.png", "page-02-source.png"):
+            (folder / name).write_bytes(held[name][:-1] + bytes([held[name][-1] ^ 1]))
+            caught(f"one byte changed in {name}", f"{name} has changed since it was locked")
+            (folder / name).unlink()
+            caught(f"{name} missing", f"{name} is not on disk")
+
+        def recorded(label, why, **changes):
+            changed = {key: value for key, value in {**recipe, **changes}.items() if value is not None}
+            (folder / "page-02.recipe.json").write_text(json.dumps(changed))
+            caught(label, why)
+        touch, files = recipe["touched"], recipe["files"]
+        recorded("one letter changed in its note", "its note has changed", touched={**touch, "note": TOUCH_NOTE[:-1] + "!"})
+        recorded("its note missing", "not exactly", touched={key: touch[key] for key in touch if key != "note"})
+        recorded("a blank note in its recipe", "not exactly", touched={**touch, "note": " "})
+        recorded("a record that is only 'yes'", "not exactly", touched="yes")
+        recorded("no record of its touch-up", "a book page lock owns page-02.png", touched=None)
+        # With its digests rewritten to match, each file must still be what the recipe says it is.
+        other = (drafts / "page-02-candidate-83.png").read_bytes()
+        (folder / "page-02-source.png").write_bytes(other)
+        recorded("another seed's drawing as its source", "is not the candidate its recipe records for seed 72",
+                 files={**files, "page-02-source.png": sha(other)})
+        (folder / "page-02.png").write_bytes(drawing.read_bytes())
+        recorded("the plain drawing as its touched-up picture", "nothing in it is touched up",
+                 files={**files, "page-02.png": files["page-02-source.png"]})
+        (folder / "page-02.png").write_bytes(dot((1329, 1329)))
+        recorded("a picture of another size", "1329 by 1329 PNG", files={**files, "page-02.png": sha(dot((1329, 1329)))})
+        recorded("another seed in its recipe", "is not the candidate its recipe records for seed 83", chosen_seed=83)
+
+        code, out = lock_touched(root, "ana", dotted(root / GROWNUP_DRAFTS / "ana-candidate-72.png", (5, 5)), "--force")
+        assert not code, out
+        code, out = run(root, "selftest")
+        check("a grown-up's sheet changed since undoes the touched-up page as it does a plain one", code and sorted(set(
+            re.findall(r"locked/(page-\d+)\.recipe\.json", out))) == ["page-02", "page-04"], out[-300:])
+        code, out, output = book("refused.pdf")
+        check("and no book is made from it", code and not output.exists(), out[-200:])
+        code, out = lock(art, "--force")
+        check("nor can it be locked again until the page is drawn again", code and folder_state(folder) == held, out[-200:])
+        code, out = run(root, "lock-grownup", "ana", "--seed", 72, "--force")
+        assert not code, out
+
+    code, out = lock(dotted(drawing, (9, 9)), "--force")
+    check("one pixel is a touch-up of a page", not code and "1 of 1,763,584 pixels" in out
+          and not run(root, "selftest")[0], out[-200:])
+    code, out = lock(art, "--force")
+    check("the same page, drawing and note make the same lock again", not code and folder_state(folder) == held, out)
+    drawing.write_bytes(dotted(drawing))
+    code, out = lock(art, "--force")
+    check("a page's drawing edited since it was drawn is refused", code and "is not the bytes" in out
+          and folder_state(folder) == held, out)
+    drawing.unlink()
+    code, out = lock(art, "--force")
+    check("so is a page's missing drawing", code and "is missing" in out and folder_state(folder) == held, out)
+    drawing.write_bytes(held["page-02-source.png"])
+    code, out = run(root, *command, "--seed", 83, "--force")
+    check("locking a page without --touched puts the plain drawing back and removes the source", not code
+          and folder_state(folder) == plain and not run(root, "selftest")[0], out)
+
+    drawn(root, "pippa")
+    drawn(root, "bramble", seed=61)
+    commanded(root, ("page", STORY, 4))
+    code, out = run(root, "lock-page", STORY, 4, "--seed", 72, "--touched", drawing, "--note", "x")
+    check("lock-page has no --touched", code and "unrecognized arguments" in out and not (root / PAGE_LOCKED).is_dir(), out)
+    code, out = run(root, "lock-page", STORY, 4, "--seed", 72)
+    path = root / PAGE_LOCKED / "page-04.recipe.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "touched": touch}))
+    code, out = run(root, "selftest")
+    check("a public story's page can't claim a touch-up", code and "it records touched, which the tool does not" in out, out[-200:])
 
 
 def case_shared_pages(root):
@@ -4462,7 +4626,7 @@ def main():
              case_reshape_step, case_make_book, case_make_book_refusals, case_make_book_words,
              case_make_book_reads_under_the_lock, case_grownup_sheets, case_family_files, case_family_story_check,
              case_family_pages, case_family_book, case_shared_pictures, case_shared_pages, case_shared_book,
-             case_touched_grownups, case_touched_pages,
+             case_touched_grownups, case_touched_pages, case_touched_book_pages,
              case_family_relative, case_page_looks, case_family_files_stay_out]
     # Each case has its own copy and its own fake ComfyUI, so they run side by side; printed in this order.
     with concurrent.futures.ProcessPoolExecutor(min(8, os.cpu_count() or 1), multiprocessing.get_context("fork")) as pool:
