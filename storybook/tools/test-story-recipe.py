@@ -4094,6 +4094,208 @@ def case_touched_grownups(root):
         path.write_text(plain)
 
 
+ROOM_DRAFTS, ROOM_LOCKED = "design-source/houses/drafts", "design-source/houses/locked"
+WARM, COOL = "cream walls and honey-colored wood", "pale blue walls and dark brown wood"     # two invented looks
+
+
+def houses_in(root, **changes):
+    """Two invented houses with a bedroom each, and a yard and a front hall that only one of them has. changes replaces
+    a house ({home: house})."""
+    houses = {"home1": {"look": WARM, "rooms": {"bedroom": "a sunny bedroom with a brass bed",
+                                                "front-hall": "a narrow front hall with a coat rack"}},
+              "home2": {"look": COOL, "rooms": {"bedroom": "a small bedroom with a bunk bed", "yard": "a wide green yard"}}}
+    (root / "houses").mkdir(exist_ok=True)
+    for home, house in {**houses, **changes}.items():
+        (root / "houses" / f"{home}.json").write_text(json.dumps(house))
+    return {**houses, **changes}
+
+
+def case_room_pictures(root):
+    """A room's picture is drawn from its house's look and its own words, locks, and checks out."""
+    houses_in(root)
+    comfy = FakeComfy()
+    try:
+        code, out = run(root, "--server", comfy.url, "room", "home1", "front-hall")
+        drafts = sorted(p.name for p in (root / ROOM_DRAFTS).iterdir())
+        check("room draws four candidates, a contact sheet and a recipe, and sends no picture", not code and drafts == sorted(
+            [*(f"home1-front-hall-candidate-{seed}.png" for seed in (61, 72, 83, 94)), "home1-front-hall-contact-sheet.png",
+             "home1-front-hall-recipe.json"]) and len(comfy.sent) == 4 and not comfy.uploads, f"{out[-150:]} {drafts}")
+        check("it says what to type next, word for word", "`lock-room home1 front-hall`" in out, out[-150:])
+        code, out = run(root, "--server", comfy.url, "room", "home1", "front-hall")
+        check("drawn again unchanged, it draws nothing new", not code and len(comfy.sent) == 4 and "nothing to render" in out, out)
+        code, out = run(root, "--server", comfy.url, "room", "home2", "bedroom")
+        assert not code, out
+    finally:
+        comfy.close()
+    hall, bedroom = (json.loads((root / ROOM_DRAFTS / f"{room}-recipe.json").read_text())
+                     for room in ("home1-front-hall", "home2-bedroom"))
+    check("the prompt has the room's words and its house's look, once each", hall["prompt"].count(
+        "a narrow front hall with a coat rack") == 1 and hall["prompt"].count(WARM) == 1 and "with nobody in it" in
+          hall["prompt"], hall["prompt"])
+    check("and nothing of the house's other rooms, or of the other house", not [words for words in (
+        "bed", "bunk", "yard", COOL, "home1", "front-hall") if words in hall["prompt"].replace("bedtime", "")], hall["prompt"])
+    check("the other house's bedroom has its own look", COOL in bedroom["prompt"] and "bunk bed" in bedroom["prompt"]
+          and WARM not in bedroom["prompt"], bedroom["prompt"])
+    check("the recipe records the look, the words, a full-size picture and the usual models",
+          hall["kind"] == "room-sheet" and hall["room"] == "home1-front-hall" and hall["profile"] == {
+              "look": WARM, "words": "a narrow front hall with a coat rack"} and hall["settings"]["size"] == 1328
+          and [m["file"] for m in hall["models"]] == ["qwen-image-Q8_0.gguf", "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+                                                      "qwen_image_vae.safetensors"], hall)
+    code, out = run(root, "lock-room", "home1", "front-hall", "--seed", 72)
+    code2, out2 = run(root, "selftest")
+    check("lock-room keeps the pick and its recipe, and selftest counts them", not code and not code2
+          and set(folder_state(root / ROOM_LOCKED)) == {"home1-front-hall.png", "home1-front-hall.recipe.json"}
+          and (root / ROOM_LOCKED / "home1-front-hall.png").read_bytes()
+          == (root / ROOM_DRAFTS / "home1-front-hall-candidate-72.png").read_bytes()
+          and "2 houses, 1 room locks" in out2 and "; 0 problems" in out2, (out + out2)[-300:])
+    held = folder_state(root / ROOM_LOCKED)
+    for label, args, why in [("another pick without --force", ("home1", "front-hall", "--seed", 83), "already locked"),
+                             ("a seed that wasn't drawn", ("home1", "front-hall", "--seed", 50, "--force"), "not one of the rendered"),
+                             ("a room that isn't drawn yet", ("home2", "yard", "--seed", 72), "run `room home2 yard` first")]:
+        code, out = run(root, "lock-room", *args)
+        check(f"{label} is refused, and nothing changes", code and why in out and folder_state(root / ROOM_LOCKED) == held, out)
+    code, out = run(root, "lock-room", "home1", "front-hall", "--seed", 83, "--force")
+    check("with --force the pick is replaced", not code and not run(root, "selftest")[0]
+          and folder_state(root / ROOM_LOCKED) != held, out)
+    # One room's picture under another room's name: the files agree with each other, and the recipe says whose it is.
+    folder = root / ROOM_LOCKED
+    for name in ("home1-front-hall.png", "home1-front-hall.recipe.json"):
+        (folder / name).rename(folder / name.replace("front-hall", "bedroom"))
+    recipe = json.loads((folder / "home1-bedroom.recipe.json").read_text())
+    recipe["files"] = {"home1-bedroom.png": recipe["files"]["home1-front-hall.png"]}
+    (folder / "home1-bedroom.recipe.json").write_text(json.dumps(recipe))
+    code, out = run(root, "selftest")
+    check("one room's picture under another's name fails selftest", code and "'home1-front-hall's recipe under another room's name"
+          in out.replace("''", "'"), out[-300:])
+
+
+def case_touched_rooms(root):
+    """lock-room --touched keeps a room finished by hand, with the drawing it came from, as lock-grownup does."""
+    houses_in(root)
+    commanded(root, ("room", "home2", "yard"))
+    folder, drawing, touched = root / ROOM_LOCKED, root / ROOM_DRAFTS / "home2-yard-candidate-72.png", root / "touched.png"
+    lock = lambda *extra: run(root, "lock-room", "home2", "yard", "--seed", 72, *extra)
+    touched.write_bytes(dotted(drawing, (700, 3)))
+    for label, extra, why in [("a picture without a note", ("--touched", touched), "go together"),
+                              ("a blank note", ("--touched", touched, "--note", " "), "the note is blank"),
+                              ("the drawing itself", ("--touched", drawing, "--note", "x"), "nothing in it is touched up")]:
+        code, out = lock(*extra)
+        check(f"{label} is refused, with nothing written", code and why in out and not folder_state(folder), out)
+    code, out = lock("--touched", touched, "--note", TOUCH_NOTE)
+    held = folder_state(folder)
+    check("the finished picture, the drawing and the note are kept together", not code
+          and set(held) == {"home2-yard.png", "home2-yard-source.png", "home2-yard.recipe.json"}
+          and held["home2-yard.png"] == touched.read_bytes() and held["home2-yard-source.png"] == drawing.read_bytes()
+          and json.loads(held["home2-yard.recipe.json"])["touched"]["note"] == TOUCH_NOTE, out)
+    code, out = run(root, "selftest")
+    check("and selftest passes", not code and "1 room locks" in out, out[-200:])
+    (folder / "home2-yard.png").write_bytes(held["home2-yard.png"] + b"x")
+    code, out = run(root, "selftest")
+    check("a finished picture changed since fails selftest", code and "home2-yard.png has changed since it was locked" in out, out[-200:])
+
+
+def case_house_files(root):
+    """What a house can be: both sides of every rule, and which file or room a refusal names."""
+    houses, module = houses_in(root), tool(root)
+    good = houses["home1"]
+    rooms = lambda **named: {**good, "rooms": {name.replace("_", "-"): words for name, words in named.items()}}
+    for label, house, why in [
+            ("two rooms", good, None), ("no rooms yet", {**good, "rooms": {}}, None),
+            ("a room with a number in its name", rooms(bedroom_2="a small bedroom"), None),
+            ("a room of 400 letters", rooms(yard="x" * 400), None), ("a bracket in its words", rooms(yard="a yard (green)"), None),
+            ("no look", {"rooms": good["rooms"]}, "not exactly"), ("no list of rooms", {"look": WARM}, "not exactly"),
+            ("a name of its own", {**good, "name": "Maple House"}, "not exactly"), ("a list", [], "not exactly"),
+            ("nothing", None, "not exactly"), ("a blank look", {**good, "look": " "}, "its look has no words"),
+            ("a look that is a list", {**good, "look": [WARM]}, "its look has no words"),
+            ("an empty room", rooms(yard=""), "its room yard has no words"), ("a blank room", rooms(yard=" "), "its room yard has no words"),
+            ("a null room", rooms(yard=None), "its room yard has no words"),
+            ("a room that is more than words", rooms(yard={"words": "a yard"}), "its room yard has no words"),
+            ("a list of rooms", {**good, "rooms": ["yard"]}, "its rooms are not"), ("null rooms", {**good, "rooms": None}, "its rooms are not"),
+            ("a room name in capitals", rooms(Yard="a yard"), "its room 'Yard' is not a name"),
+            ("a room with no name", {**good, "rooms": {"": "a yard"}}, "its room '' is not a name"),
+            ("a room name with a space", {**good, "rooms": {"front hall": "a hall"}}, "its room 'front hall' is not a name"),
+            ("a room name that is a path", {**good, "rooms": {"../yard": "a yard"}}, "its room '../yard' is not a name"),
+            ("the child's name in a room", rooms(yard="{name}'s yard"), "its room yard has a brace"),
+            ("a grown-up's name in the look", {**good, "look": "{home1}'s walls"}, "its look has a brace"),
+            ("a stray brace", rooms(yard="a yard }"), "its room yard has a brace"),
+            ("an escaped brace", rooms(yard="a {{yard"), "its room yard has a brace"),
+            ("a moon in a room", rooms(yard="a yard under the Moon"), "its room yard says 'moon'"),
+            ("moonlight in the look", {**good, "look": "moonlit walls"}, "its look says 'moon'")]:
+        found = module.house_problems(house)
+        check(f"a house with {label} is {'refused, for one reason' if why else 'fine'}",
+              len(found) == 1 and why in found[0] if why else not found, found)
+    for label, args, why in [("a third home", ("home3", "bedroom"), "invalid choice: 'home3'"),
+                             ("a relative's home", ("relative", "bedroom"), "invalid choice: 'relative'"),
+                             ("a room the house doesn't have", ("home1", "yard"), "'yard' is not a room in houses/home1.json: bedroom, front-hall"),
+                             ("a room that is a path", ("home1", "../home2"), "is not a room in houses/home1.json")]:
+        for command, more in (("room", ()), ("lock-room", ("--seed", 72))):
+            out = refused_before_drawing(root, command, *args, *more)
+            check(f"{command} refuses {label}, naming it", out and why in out and not (root / "design-source").exists(), out)
+    (root / "houses/home2.json").write_text(json.dumps({**houses["home2"], "look": ""}))
+    out, (code, said) = refused_before_drawing(root, "room", "home2", "yard"), run(root, "selftest")
+    check("a house that fails its check stops its rooms, and selftest", out and "houses/home2.json can't be drawn from: its look has no words"
+          in out and code and "FAIL houses/home2.json: its look has no words" in said, out)
+    comfy = commanded(root, ("room", "home1", "bedroom"))
+    check("but not the other house's", len(comfy.sent) == 4)
+    (root / "houses/home2.json").unlink()
+    out, (code, said) = refused_before_drawing(root, "room", "home2", "yard"), run(root, "selftest")
+    check("a home with no house yet has no rooms to draw, and selftest doesn't mind", out and "there is no houses/home2.json" in out
+          and not code and "1 houses" in said, out)
+    (root / "houses/home1.json").write_text("{")
+    out = refused_before_drawing(root, "room", "home1", "bedroom")
+    check("a house file that isn't JSON says so", out and "houses/home1.json can't be drawn from: is not JSON" in out, out)
+    houses_in(root)
+    for name in ("home3.json", "relative.json", "notes.txt", "home1.json.bak"):
+        (root / "houses" / name).write_text(json.dumps(good))
+        code, out = run(root, "selftest")
+        check(f"{name} in houses/ fails selftest", code and f"FAIL houses/{name}: is not a house" in out and "1 problems" in out, out[-200:])
+        (root / "houses" / name).unlink()
+    (root / "houses/home1-attic.json").write_text(json.dumps(good))
+    out = refused_before_drawing(root, "room", "home1", "attic-bedroom")
+    check("such a file adds no room to a house", out and "'attic-bedroom' is not a room in houses/home1.json" in out, out)
+    (root / "houses/home1-attic.json").unlink()
+    (root / "houses/reshapes").mkdir()
+    shutil.copy(STORYBOOK / "children/reshapes/kennedi.json", root / "houses/reshapes/home1-bedroom.json")
+    code, out = run(root, "selftest")
+    code2, out2 = run(root, "lock-room", "home1", "bedroom", "--seed", 72)
+    check("a reshape file for a room is refused, not ignored", code and code2
+          and all("a room's picture is never reshaped" in said for said in (out, out2)), (out + out2)[-300:])
+
+
+def case_house_changes(root):
+    """What a change to a house undoes, and what it doesn't."""
+    houses = houses_in(root)
+    every = [("home1", "bedroom"), ("home1", "front-hall"), ("home2", "bedroom"), ("home2", "yard")]
+    commanded(root, *(step for home, room in every for step in (
+        ("room", home, room), ("lock-room", home, room, "--seed", 72))))
+
+    def undone():
+        code, out = run(root, "selftest")
+        fails = [line for line in out.splitlines() if line.startswith("FAIL")]
+        found = {re.match(r"FAIL design-source/houses/locked/(.+?)\.recipe\.json: its recorded profile", line) for line in fails}
+        named = sorted(match.group(1) for match in found if match)
+        assert all(any(f"/{room}.recipe.json: " in line for room in named) for line in fails), out
+        return named
+
+    check("four rooms in two houses check out", undone() == [])
+    one, two = houses["home1"], houses["home2"]
+    for label, changed, wanted in [
+            ("a room's words", {"home1": {**one, "rooms": {**one["rooms"], "bedroom": "a sunny bedroom with a wooden bed"}}}, ["home1-bedroom"]),
+            ("a house's look", {"home1": {**one, "look": "green walls"}}, ["home1-bedroom", "home1-front-hall"]),
+            ("the other house's look", {"home2": {**two, "look": "green walls"}}, ["home2-bedroom", "home2-yard"]),
+            ("a new room", {"home1": {**one, "rooms": {"attic": "a dusty attic", **one["rooms"]}}}, []),
+            ("the order of the rooms", {"home1": {**one, "rooms": dict(reversed(one["rooms"].items()))}}, [])]:
+        houses_in(root, **changed)
+        found = undone()
+        check(f"changing {label} undoes {', '.join(wanted) or 'nothing'}", found == wanted, found)
+    houses_in(root, home1={**one, "rooms": {"bedroom": one["rooms"]["bedroom"]}})
+    code, out = run(root, "selftest")
+    check("a locked room that is no longer in its house is reported, and no other", code and "home1-front-hall.recipe.json: its room" in out
+          and "1 problems" in out, out[-300:])
+    houses_in(root)
+    check("with everything put back, all four check out again", undone() == [])
+
+
 def case_touched_pages(root):
     """A page and a book are made with the touched-up grown-up, never the drawing it came from."""
     family_in(root)
@@ -4561,12 +4763,12 @@ def case_page_looks(root):
     check("and can't claim words it didn't use", undone() == pages[:1], undone())
 
 
-PRIVATE = ("grownups", "families", "design-source/shared", "design-source/children", "design-source/grownups",
-           "design-source/books")
+PRIVATE = ("grownups", "families", "houses", "design-source/shared", "design-source/children", "design-source/grownups",
+           "design-source/houses", "design-source/books")
 
 
 def tracked_family_files(storybook):
-    """Every file of a family's that git tracks in this storybook: anything in a private folder, and any family story."""
+    """Every private file that git tracks in this storybook: anything in a private folder, and any family story."""
     listed = subprocess.run(["git", "-C", str(storybook), "ls-files", "-z", "--", *PRIVATE, "personal-stories"],
                             capture_output=True, check=True, text=True).stdout.split("\0")[:-1]
     return [name for name in listed if not name.startswith("personal-stories/")
@@ -4627,7 +4829,8 @@ def main():
              case_make_book_reads_under_the_lock, case_grownup_sheets, case_family_files, case_family_story_check,
              case_family_pages, case_family_book, case_shared_pictures, case_shared_pages, case_shared_book,
              case_touched_grownups, case_touched_pages, case_touched_book_pages,
-             case_family_relative, case_page_looks, case_family_files_stay_out]
+             case_family_relative, case_page_looks, case_room_pictures, case_touched_rooms, case_house_files, case_house_changes,
+             case_family_files_stay_out]
     # Each case has its own copy and its own fake ComfyUI, so they run side by side; printed in this order.
     with concurrent.futures.ProcessPoolExecutor(min(8, os.cpu_count() or 1), multiprocessing.get_context("fork")) as pool:
         for printed, passed in pool.map(run_case, cases):
