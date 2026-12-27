@@ -426,3 +426,103 @@ sentence, `child_look` fills it, `family_problems` checks `page_skin`, and
 
 Evidence: 71 cases, 1,164 checks, all passing. The new cases fail on the old tool.
 34 single changes to the new code, all caught.
+
+## Amendment 3: A Grown-up's Picture, Touched Up by Hand (accepted 2026-12-26)
+
+Accepted by the operator on 2026-12-26: "yes, I accept the rule, build it".
+
+### Root Cause
+
+The operator picks a drawing that is right but for a few details. The tool can only
+lock a drawing exactly as the model made it, so the one way to change a detail is to
+draw the person again, and that changes everything else too.
+
+### Evidence So Far
+
+One grown-up's sheet, 2026-12-26. The operator liked the drawing but not its blush.
+
+| Way | What came out |
+|---|---|
+| the edit model, asked for six changes, two seeds | skin and blush better; beard, mustache, nose and smile redrawn; both rejected: "there were many extra changes" |
+| the pixels edited on this computer, four small steps | only what was asked for changed, 0.36% of the picture; approved |
+
+### Behavior
+
+- `lock-grownup <id> --seed <n> --touched <picture.png> --note "<what changed, who
+  approved it, their words>" [--force]` locks the touched-up picture as that
+  grown-up's sheet.
+- Three things are kept together: the picture (`<id>.png`), the drawing it was made
+  from (`<id>-source.png`), and the recipe, which records the note and the SHA-256 of
+  both. A reshaped child's sheet is kept the same way.
+- The drawing is checked as strictly as any other sheet. The touched-up picture is
+  recorded, not redrawable, as a people-free picture is: the tool knows it is the one
+  the operator approved, and not how it was made.
+- The command says how much of the picture differs from the drawing. It is there to
+  be read. There is no limit, because the operator approves the picture itself.
+- Pages use the touched-up picture. They already copy a grown-up from the picture
+  alone and never from the profile's words, so nothing old comes back.
+- Without `--touched`, `lock-grownup` does what it does today. Used with `--force`
+  over a touched-up lock, it puts the plain drawing back and removes the source.
+
+### Must Not Change
+
+Every profile, sheet, lock, recipe, prompt, page and book made so far.
+
+### Failure Cases
+
+Each stops with a plain reason and writes nothing:
+
+- `--touched` without a note, a blank note, or a note without `--touched`;
+- a picture that can't be read, isn't a PNG of the drawn size, or is see-through;
+- a picture whose pixels are the drawing's: there is nothing touched up;
+- a drawing that is missing, or is not the one its recipe describes;
+- a grown-up who is already locked, without `--force`.
+
+`selftest` fails when the picture, the source or the note is missing or changed, when
+a child's or a friend's recipe claims a touch-up, and, as today, when the profile
+changes. Locking a new picture undoes the pages drawn from the old one, as today.
+
+**Concurrency and privacy:** as in the contract above. The lock is written under
+`art_lock` from staged copies, and the picture is read once. Grown-ups' folders are
+ignored by git, and tests use invented people.
+
+### Settling Evidence
+
+- Fail-first, then both sides of each rule above: a picture that differs by one
+  pixel and by none; 1327, 1328 and 1329 pixels; see-through and opaque.
+- A touched-up grown-up locked, checked, drawn on a page and printed in a book. The
+  page is given the touched-up picture, not the source.
+- One byte changed in the picture, the source or the note is caught.
+- Every existing recipe is identical before and after.
+- Mutation of each new check, the full suite, `selftest` and the contract check.
+- **By eye:** the first page drawn with a touched-up grown-up, beside the sheet.
+
+### Out of Scope
+
+- Making the touch-up. The tool only keeps it.
+- Children and friends. The same rule would fit them, and can be added when one
+  needs it.
+- Taking the blush off every grown-up's sheet with the edit model. It was built and
+  not merged: a touch-up does it without redrawing the person.
+
+### Cold Diff Audit, Amendment 3
+
+Read against `origin/main` (1842c79) on 2026-12-26, at the code in this pull request.
+
+- change without contract trace: none.
+- contract requirement not delivered: none in code. The first page judged by eye waits
+  for a page session.
+- protected surface touched: none. The 110 sheet recipes and settings compared are the
+  same from the old tool and the new one.
+- Noted: the recipe keeps the note's own SHA-256 too, so that a changed note is caught.
+- Noted: the sheet's profile must stay as it was when the drawing was made, even where
+  the touch-up departs from it. Changing it undoes the lock, as for any sheet. Pages
+  never read it.
+
+Where it is, in `storybook/tools/story-recipe.py`: `cmd_lock_grownup` takes the picture
+and the note, `commit_lock` keeps them with the drawing, and `touched_problems` checks
+them, at the lock and in `selftest`.
+
+Evidence: 73 cases, 1,230 checks, all passing. The new cases fail on the old tool.
+25 single changes to the new code, all caught. A trial lock of the real touched-up
+sheet, on a throwaway private copy, passed `selftest`.
