@@ -403,3 +403,26 @@ git already, and tests use invented people.
 
 A `page_skin` chosen by the tool, different words for different lights, and any
 description of the grown-ups. Each needs its own evidence.
+
+### Cold Diff Audit, Amendment 2
+
+Read against `origin/main` (2e9564b) on 2026-12-26, at the code in this pull request.
+
+- change without contract trace: none.
+- contract requirement not delivered: none in code. The pages judged by eye wait for
+  the grown-ups' sheets.
+- protected surface touched: none. Every page, book page and sheet recipe the old tool
+  builds is the same from the new one: 134 for what the repository has, and 156 for a
+  private copy with a family story, `v3` pages included, with and without `page_skin`.
+- The sentence is the approved test page's byte for byte, on the real page 10.
+- Noted: the recipe records the words the page used, not where they came from. So
+  writing the profile's own words out as `page_skin` undoes nothing.
+- Noted: a family file with `page_skin` is refused by the tool before this change, as
+  any extra field was. Add it after updating.
+
+Where it is, in `storybook/tools/story-recipe.py`: `PAGE_TEMPLATES["v4"]` holds the
+sentence, `child_look` fills it, `family_problems` checks `page_skin`, and
+`book_page_manifest` picks the words and records them.
+
+Evidence: 71 cases, 1,164 checks, all passing. The new cases fail on the old tool.
+34 single changes to the new code, all caught.
