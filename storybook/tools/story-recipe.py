@@ -25,7 +25,9 @@ stack.
   python3 storybook/tools/story-recipe.py lock-friend maya --seed 72 [--force]
       Lock the pick as design-source/friends/locked/maya.png, with its text render and its recipe.
   python3 storybook/tools/story-recipe.py grownup <id>      (then lock-grownup <id> --seed 72 [--force])
-      The same for a child's grown-up, from storybook/grownups/<id>.json.
+      The same for a child's grown-up, from storybook/grownups/<id>.json. With --touched <picture.png> --note "<what
+      changed, who approved it>", lock-grownup locks that finished picture instead, one touched up from the pick, with
+      the pick beside it (<id>-source.png).
   python3 storybook/tools/story-recipe.py lock-shared <name> <picture.png> --note "<where from, who approved it>" [--force]
       Keep a finished picture with nobody in it in design-source/shared/, for a family story's shared pages.
   python3 storybook/tools/story-recipe.py reshape-child kennedi     (or reshape-friend maya)
@@ -87,7 +89,7 @@ from itertools import combinations
 from math import isqrt
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 STORYBOOK = Path(__file__).resolve().parents[1]
 CANON = "canon/moon-berry-forest.json"
@@ -286,6 +288,8 @@ GROWNUP_TEMPLATE = "v1"
 # the numbers that stretch their picked candidate, in its pixels. The file's existence is what makes their sheet a
 # reshaped one.
 RESHAPES = "reshapes"
+# What a grown-up's recipe records of a touched-up sheet, under "touched"; its picture's and drawing's SHA-256 are in files.
+TOUCHED_KEYS = {"note", "note_sha256"}
 RESHAPE_KEYS, BAND_KEYS = {"seed", "centre", "blend", "bands", "round", "clear"}, {"to", "tall", "wide"}
 RESHAPE_SCALES, RESHAPE_BLENDS = range(500, 5001), range(1, 101)      # thousandths; rows either side of a band's edge
 
@@ -1290,13 +1294,41 @@ def redraw_problems(png, source, reshape):
     return []
 
 
+def touched_record(note):
+    """What a recipe records of a touched-up sheet: the note, and its SHA-256 so a later change to it shows."""
+    return {"note": note, "note_sha256": hashlib.sha256(note.encode("utf-8", "surrogatepass")).hexdigest()}
+
+
+def pixels_changed(drawing, picture):
+    """(how many pixels differ, how many there are) between two pictures of one size, given as their bytes."""
+    with Image.open(io.BytesIO(drawing)) as one, Image.open(io.BytesIO(picture)) as two:
+        red, green, blue = ImageChops.difference(one.convert("RGB"), two.convert("RGB")).split()
+    most = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    return sum(most.histogram()[1:]), most.width * most.height
+
+
+def touched_problems(png, source, touched):
+    """Why png is not a picture touched up from the drawing source with this record (touched); an empty list when it
+    is. How it was touched up can't be redrawn: the record and the lock's digests say it is the one that was approved."""
+    if not isinstance(touched, dict) or set(touched) != TOUCHED_KEYS or (
+            not isinstance(touched["note"], str) or not touched["note"].strip()):
+        return [f"its record of the touch-up is not exactly {', '.join(sorted(TOUCHED_KEYS))}"]
+    problems = [] if touched == touched_record(touched["note"]) else ["its note has changed since it was locked"]
+    drawing, picture = source.read_bytes(), png.read_bytes()
+    unusable = [f"{path.name}: {why}" for path, data in ((source, drawing), (png, picture))
+                for why in picture_problems(data)]
+    if not unusable and not pixels_changed(drawing, picture)[0]:
+        problems.append(f"{png.name} is the drawing, pixel for pixel; nothing in it is touched up")
+    return problems + unusable
+
+
 def draft_reshaped(stem, seed):
     """A person's reshaped sheet, drawn from the candidate at seed, among the drafts."""
     return f"{stem}-reshaped-{seed}.png"
 
 
 def locked_source(stem):
-    """The candidate a reshaped sheet was drawn from, in its lock beside <stem>.png."""
+    """The candidate a reshaped or touched-up sheet was made from, in its lock beside <stem>.png."""
     return f"{stem}-source.png"
 
 
@@ -1322,11 +1354,16 @@ def child_manifest(child_id, template_version, render_version, profile):
     return person_manifest("child", child_id, template_version, render_version, profile)
 
 
+def is_touched(kind, manifest):
+    """Whether this recipe says its sheet was touched up by hand, which only a grown-up's may be."""
+    return kind == "grownup" and "touched" in manifest
+
+
 def person_embedded_problems(kind, png, manifest, seed, profiles, reshape=None):
     """Why png is not the child's or friend's (kind) sheet its recipe describes at this seed, from their profile
     (profiles: id -> a profile that passes its check) and their reshape, if they have one; an empty list when it is.
     A reshaped sheet's source is checked just as a plain sheet is, and the sheet must be what the reshape draws from
-    it."""
+    it. So is a touched-up grown-up's, and the sheet must be a finished picture that differs from it."""
     problems = allowlist_problems(manifest)
     person_id = manifest.get(kind)
     profile = profiles.get(person_id) if isinstance(person_id, str) else None
@@ -1336,18 +1373,23 @@ def person_embedded_problems(kind, png, manifest, seed, profiles, reshape=None):
     expected = person_manifest(kind, person_id, manifest["template_version"], manifest["render_version"], profile)
     what = f"this {kind}'s profile"
     stem = png.stem
-    if reshape is not None:
-        expected["reshape"] = reshape
-        what += " and reshape file"
+    touched = is_touched(kind, manifest)
+    if reshape is not None or touched:
         sheet, png = png, png.with_name(locked_source(stem))
-        if reshape["seed"] != seed:
-            problems.append(f"its reshape file is for seed {reshape['seed']}, not {seed}")
+        if touched:
+            expected["touched"] = manifest["touched"]       # touched_problems says whether it is a sound record
+        else:
+            expected["reshape"] = reshape
+            what += " and reshape file"
+            if reshape["seed"] != seed:
+                problems.append(f"its reshape file is for seed {reshape['seed']}, not {seed}")
         if not png.is_file():
             return problems + [f"{png.name} is not on disk, and {sheet.name} is drawn from it"]
         candidates = manifest.get("candidates") if isinstance(manifest.get("candidates"), dict) else {}
         if candidates.get(f"{person_id}-candidate-{seed}.png") != sha256(png):
             problems.append(f"{png.name} is not the candidate its recipe records for seed {seed}")
-        problems += redraw_problems(sheet, png, reshape)
+        problems += (touched_problems(sheet, png, manifest["touched"]) if touched
+                     else redraw_problems(sheet, png, reshape))
     if "cleanup" not in expected:
         return problems + rebuild_problems(png, manifest, expected, seed, recipe_graph, what)
     # A two-stage sheet: the text render locked beside it must rebuild from the profile at this seed, as a one-stage
@@ -1897,11 +1939,13 @@ def cmd_page(args):
     report_page_set(args, number, drafts, f"lock-page {args.story} {number}")
 
 
-def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, reshape=None):
+def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, reshape=None, touched=None):
     """Lock the draft candidate at seed as locked_rel/<stem>.png with its recipe, once check(staged png, recipe)
     finds nothing wrong with the staged copy; a two-stage sheet locks its text render beside it, as
     <stem>-render.png. With a reshape, the reshaped draft is the sheet, the candidate is locked beside it as
-    <stem>-source.png, and the recipe records the reshape. command is what renders the drafts, for the messages."""
+    <stem>-source.png, and the recipe records the reshape. With touched, a finished picture's bytes and its note, that
+    picture is the sheet, and the candidate it was made from is locked beside it the same way. command is what renders
+    the drafts, for the messages."""
     drafts, locked = real_folder(drafts_rel), real_folder(locked_rel)
     with art_lock():
         # The draft set is read under the lock, so the recipe and the candidate come from one committed set.
@@ -1915,20 +1959,22 @@ def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, resha
         # (draft, its name in the lock, the recipe key recording the bytes the set wrote). Whether the recipe really
         # is a two-stage sheet's is check's to say: it rebuilds the recipe from its inputs.
         # A reshaped draft has no recorded digest: check draws it again and compares every pixel.
-        files = [(candidate, locked_source(stem) if reshape else f"{stem}.png", "candidates")] + (
+        files = [(candidate, locked_source(stem) if reshape or touched else f"{stem}.png", "candidates")] + (
             [(drafts / draft_reshaped(stem, seed), f"{stem}.png", None)] if reshape else []) + (
             [(drafts / draft_render(stem, seed), locked_render(stem), "renders")] if "cleanup" in manifest else [])
         for draft, _, record in files:
             if not draft.is_file():
                 sys.exit(f"{drafts_rel}/{draft.name} is missing -- run `{'' if record else 'reshape-'}{command}` again")
-        targets = [locked / name for _, name, _ in files] + [locked / f"{stem}.recipe.json"]
+        names = [name for _, name, _ in files] + ([f"{stem}.png"] if touched else [])
+        targets = [locked / name for name in names] + [locked / f"{stem}.recipe.json"]
         if any(os.path.lexists(t) for t in targets) and not force:
             sys.exit(f"{stem} is already locked (use --force to replace it)")
         if any(t.is_symlink() for t in targets):
             sys.exit(f"{stem}'s lock is a symlink; a lock writes only real files")
         stale = [path for path in owned_extras(locked, stem) if path not in targets]
         manifest.update(chosen_seed=seed, source=f"{drafts_rel}/{candidate.name}",
-                        **({"reshape": reshape} if reshape else {}))
+                        **({"reshape": reshape} if reshape else {}),
+                        **({"touched": touched_record(touched[1])} if touched else {}))
         locked.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=locked, prefix=".staging-") as tmp:
             # Each draft is read once, into staging, and the staged copy is what gets validated and committed.
@@ -1940,18 +1986,24 @@ def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, resha
                 if recorded.get(draft.name) is None or sha256(Path(tmp) / name) != recorded[draft.name]:
                     sys.exit(f"{draft.name} is not the bytes `{command.split()[0]}` rendered (edited since, or a "
                              f"draft from before candidates were recorded) -- re-run `{command}`")
+            if touched:
+                (Path(tmp) / f"{stem}.png").write_bytes(touched[0])
             problems = check(Path(tmp) / f"{stem}.png", manifest)
             if problems:
-                sys.exit(f"{candidate.name} is not the render its recipe describes: " + "; ".join(problems))
-            manifest["files"] = {name: sha256(Path(tmp) / name) for _, name, _ in files}
+                sys.exit((f"the touched-up picture can't be locked over {candidate.name}: " if touched else
+                          f"{candidate.name} is not the render its recipe describes: ") + "; ".join(problems))
+            changed = pixels_changed((Path(tmp) / locked_source(stem)).read_bytes(), touched[0]) if touched else None
+            manifest["files"] = {name: sha256(Path(tmp) / name) for name in names}
             (Path(tmp) / f"{stem}.recipe.json").write_text(json.dumps(manifest, indent=1))
             for path in sorted(Path(tmp).iterdir()):
                 os.replace(path, locked / path.name)
             for path in stale:
                 # The earlier lock's text render or source, when this lock has none: it has no owner now.
                 path.unlink()
-    print(f"locked {locked_rel}/{stem}.png" + "".join(f" + {name}" for _, name, _ in files if name != f"{stem}.png")
+    print(f"locked {locked_rel}/{stem}.png" + "".join(f" + {name}" for name in names if name != f"{stem}.png")
           + " + .recipe.json")
+    if changed:
+        print(f"{changed[0]:,} of {changed[1]:,} pixels ({changed[0] / changed[1]:.2%}) differ from {candidate.name}")
 
 
 def owned_extras(locked, stem):
@@ -2001,14 +2053,14 @@ def draw_person(server, kind, person_id, profile):
           f"`lock-{kind} {person_id}`")
 
 
-def lock_person(args, kind, person_id, profile):
+def lock_person(args, kind, person_id, profile, touched=None):
     reshape = load_reshape(kind, person_id)
     if reshape and args.seed != reshape["seed"]:
         sys.exit(f"{person_id}'s reshape file is for seed {reshape['seed']}, not {args.seed}")
     commit_lock(PEOPLE[kind]["drafts"], PEOPLE[kind]["locked"], person_id, args.seed, args.force,
                 f"{kind} {person_id}",
                 lambda staged, manifest: person_embedded_problems(kind, staged, manifest, args.seed,
-                                                                  {person_id: profile}, reshape), reshape)
+                                                                  {person_id: profile}, reshape), reshape, touched)
 
 
 def reshape_person(kind, person_id):
@@ -2071,7 +2123,17 @@ def cmd_grownup(args):
 
 
 def cmd_lock_grownup(args):
-    lock_person(args, "grownup", args.grownup, load_person("grownup", args.grownup))
+    profile, touched = load_person("grownup", args.grownup), None
+    if (args.touched is None) != (args.note is None):
+        sys.exit("--touched and --note go together: the finished picture, and what was changed and who approved it")
+    if args.touched is not None:
+        if not args.note.strip():
+            sys.exit("the note is blank; it says what was changed, who approved it, and their words")
+        try:
+            touched = args.touched.read_bytes(), args.note
+        except OSError as error:
+            sys.exit(f"{args.touched} can't be read ({error})")
+    lock_person(args, "grownup", args.grownup, profile, touched)
 
 
 def book_inputs(args, whole=False):
@@ -2661,11 +2723,12 @@ def person_locked_problems(kind, profiles):
         return whys
 
     def person_files(manifest, png):
-        # Its sheet, a two-stage sheet's text render, by the template its recipe names, and a reshaped sheet's source.
+        # Its sheet, a two-stage sheet's text render, by the template its recipe names, and a reshaped or touched-up
+        # sheet's source.
         version = manifest.get("template_version")
         two_stage = isinstance(version, str) and "cleanup" in PEOPLE[kind]["templates"].get(version, {})
         return ({png.name} | ({locked_render(png.stem)} if two_stage else set())
-                | ({locked_source(png.stem)} if png.stem in reshapes else set()))
+                | ({locked_source(png.stem)} if png.stem in reshapes or is_touched(kind, manifest) else set()))
     return problems + lock_folder_problems(STORYBOOK / PEOPLE[kind]["locked"], kind, person_lock, person_files)
 
 
@@ -2776,6 +2839,8 @@ def main():
     lg.add_argument("grownup")
     lg.add_argument("--seed", type=int, required=True)
     lg.add_argument("--force", action="store_true")
+    lg.add_argument("--touched", type=Path, help="lock this finished picture, touched up from the seed's drawing")
+    lg.add_argument("--note", help="with --touched: what was changed, who approved it, and their words")
     ls = sub.add_parser("lock-shared", help="keep a finished picture with nobody in it, for family stories")
     ls.add_argument("name")
     ls.add_argument("picture", type=Path)

@@ -504,3 +504,25 @@ ignored by git, and tests use invented people.
   needs it.
 - Taking the blush off every grown-up's sheet with the edit model. It was built and
   not merged: a touch-up does it without redrawing the person.
+
+### Cold Diff Audit, Amendment 3
+
+Read against `origin/main` (1842c79) on 2026-12-26, at the code in this pull request.
+
+- change without contract trace: none.
+- contract requirement not delivered: none in code. The first page judged by eye waits
+  for a page session.
+- protected surface touched: none. The 110 sheet recipes and settings compared are the
+  same from the old tool and the new one.
+- Noted: the recipe keeps the note's own SHA-256 too, so that a changed note is caught.
+- Noted: the sheet's profile must stay as it was when the drawing was made, even where
+  the touch-up departs from it. Changing it undoes the lock, as for any sheet. Pages
+  never read it.
+
+Where it is, in `storybook/tools/story-recipe.py`: `cmd_lock_grownup` takes the picture
+and the note, `commit_lock` keeps them with the drawing, and `touched_problems` checks
+them, at the lock and in `selftest`.
+
+Evidence: 73 cases, 1,230 checks, all passing. The new cases fail on the old tool.
+25 single changes to the new code, all caught. A trial lock of the real touched-up
+sheet, on a throwaway private copy, passed `selftest`.
