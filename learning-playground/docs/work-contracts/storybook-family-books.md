@@ -527,9 +527,9 @@ Evidence: 73 cases, 1,230 checks, all passing. The new cases fail on the old too
 25 single changes to the new code, all caught. A trial lock of the real touched-up
 sheet, on a throwaway private copy, passed `selftest`.
 
-## Amendment 4: A Book Page, Touched Up by Hand (proposed 2026-12-27)
+## Amendment 4: A Book Page, Touched Up by Hand (accepted 2026-12-27)
 
-**Proposed. No code until the operator accepts it.**
+Accepted by the operator on 2026-12-27: "yes, I accept the rule, build it".
 
 ### Root Cause
 
