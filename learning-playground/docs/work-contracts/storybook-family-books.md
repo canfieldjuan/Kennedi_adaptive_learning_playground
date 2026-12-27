@@ -583,8 +583,8 @@ Each stops with a plain reason and writes nothing:
 - a drawing that is missing, or is not the one its recipe describes;
 - a page that is already locked, without `--force`.
 
-`selftest`, `book-ready` and `make-book` refuse the page when the picture, the source
-or the note is missing or changed. As today, they also refuse it when the story's
+`selftest` and `make-book` refuse the page when the picture, the source or the note is
+missing or changed. As today, they also refuse it when the story's
 page, the child's profile or a person's locked picture has changed since it was
 drawn. A recipe that claims a touch-up for a child, a friend or a public story's page
 (`lock-page`) is still refused.
@@ -600,8 +600,8 @@ people.
   and by none; 1327, 1328 and 1329 pixels; see-through and opaque.
 - A book made with one touched-up page and one plain page: the PDF holds the
   touched-up picture's pixels and not the source's.
-- One byte changed in the picture, the source or the note is caught by `selftest`,
-  `book-ready` and `make-book`.
+- One byte changed in the picture, the source or the note is caught by `selftest` and
+  `make-book`.
 - A person's locked picture changed afterwards undoes the touched-up page, as it does
   a plain one.
 - Every existing recipe is identical before and after.
@@ -613,5 +613,8 @@ people.
 
 - Making the touch-up. The tool only keeps it.
 - Judging it. The operator approves each picture by eye.
+- `book-ready`. It says whether the people and the shared pictures are ready to draw
+  from, and reads no locked page, touched up or not. (Corrected after acceptance and
+  before any code: the first version listed it with `selftest` and `make-book`.)
 - A front cover with its own picture. `make-book` takes an inside page's number
   today; that change needs its own contract.
