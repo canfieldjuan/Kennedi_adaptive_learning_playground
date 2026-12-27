@@ -335,3 +335,50 @@ request.
   tested: a stray `home1-attic.json` can't add rooms to the first house.
 - Boundary probe: 28 house files, each rule from both sides; 4 kinds of stray file;
   and 7 odd ones, such as a file that isn't text and a `houses/` that is a link.
+
+## Cold Diff Audit, Slice 2
+
+Read against `origin/main` (d399470) on 2026-12-27, at the code in this pull
+request.
+
+### Gaps
+
+- change without contract trace: none. Moving the reading of a book's checked pages
+  out of `make-book` is what lets both commands apply the same checks.
+- contract requirement not delivered in this slice: the rows for rooms. No page can
+  name a room before slice 3.
+- protected surface touched: `make-book`, by that move. A finished private book comes
+  out byte for byte the same from the old tool and the new one. 149 recipes, prompts
+  and filled texts in this repository, and 192 in a private storybook, are identical.
+- Noted: two of `make-book`'s messages no longer say "make-book" or "the book", since
+  the new command prints them too.
+- Noted: someone the story's words name, but no page shows, has no row.
+- Noted: a name with a letter the book's title font lacks shows an empty box on the
+  sheet. `make-book` already refuses a book whose words have one.
+- Noted: the sheet is always seven pictures wide, so an early one is mostly empty.
+
+### Where Each Part Is (`storybook/tools/story-recipe.py`)
+
+- `book_pictures`: the one reader of a book's checked pages and people-free pictures.
+- `cmd_side_by_side`: who is in the book, on which pages, and what is missing.
+- `side_by_side`: the picture itself. It only lays out what it is given.
+- `book_output`, `write_new`: where a sheet may go. Both are `make-book`'s.
+
+### Evidence
+
+- Fail-first: the new cases failed on the tool before this slice.
+- Full suite: 1,437 checks, all passing. It was 1,374 before.
+- Mutation: 38 single changes, all caught, with an unbroken control passing. An
+  earlier round found two gaps in the tests, now closed: `make-book` leaving out a
+  missing people-free picture, and a picture cut instead of made smaller.
+- Boundary probe: 0, 1, 5, 6, 7, 12 and 24 pages in a row. For pages, approved
+  pictures and people-free pictures: changed, record without picture, and picture
+  without record all stop the sheet. With neither, it is made and says so.
+- Real books: sheets of one finished private book and one with 7 of its 24 pages were
+  made and looked at. Nothing in that private storybook changed.
+- `mechanism:` the same lock checks `make-book` uses, on the bytes that are shown |
+  the strongest this tool has | justified.
+- `restriction:` only a new file, outside this repository | the repository is public,
+  and a sheet is a family's pictures | kept.
+- `restriction:` a failed check stops the whole sheet | a changed picture shown as
+  approved would mislead the person checking | kept.
