@@ -3452,6 +3452,13 @@ def grownups_drawn(root):
                       for step in (("grownup", person), ("lock-grownup", person, "--seed", 72))))
 
 
+def on_template(script, version):
+    """The tool's code, drawing new family pages on this template."""
+    now = 'FAMILY_TEMPLATE = "v5"'
+    assert script.count(now) == 1
+    return script.replace(now, f'FAMILY_TEMPLATE = "{version}"')
+
+
 def family_pages(root, child, *numbers):
     commanded(root, *(step for n in numbers for step in (
         ("book-page", FAMILY_STORY, child, n), ("lock-book-page", FAMILY_STORY, child, n, "--seed", 83))))
@@ -3544,6 +3551,7 @@ def case_family_files(root):
     people = {"ana": grownup("Mama", "woman"), "ben": good, "cat": grownup("MAMA", "woman"),
               "dot": grownup("kennedi", "woman"), "eve": grownup("Papa Benny", "woman")}
     ok = {"home1": "ana", "home2": "ben"}
+    of_page = lambda **words: {"a-story": {"2": words or {"child": "a red hat", "home1": "a blue one"}}}
     for label, family, why in [
             ("two different names", ok, None), ("the same two the other way round", {"home1": "ben", "home2": "ana"}, None),
             ("two mothers with two names", {"home1": "ana", "home2": "eve"}, None),
@@ -3570,6 +3578,28 @@ def case_family_files(root):
             ("null ones", {**ok, "page_skin": None}, "page_skin is not"), ("a list of them", {**ok, "page_skin": ["tan"]}, "page_skin is not"),
             ("such words and one home", {"home1": "ana", "page_skin": "warm tan skin"}, "not exactly"),
             ("words for the child's hair on a page", {**ok, "page_hair": "red hair"}, "not exactly"),
+            ("words for one page", {**ok, "page_looks": of_page()}, None),
+            ("words for one page, words for the skin and a relative", {**ok, "relative": "eve", "page_skin": "tan skin",
+                                                                       "page_looks": of_page(relative="a red hat")}, None),
+            ("600 letters of them", {**ok, "page_looks": of_page(home1="x" * 600)}, None),
+            ("601 letters of them", {**ok, "page_looks": of_page(home1="x" * 601)}, "page 2, home1 is not a non-empty"),
+            *((f"{label} for a person on a page", {**ok, "page_looks": of_page(home1=words)}, "page 2, home1 is not a non-empty")
+              for label, words in (("empty words", ""), ("blank words", " "), ("two lines", "a red\nhat"), ("null", None),
+                                   ("false", False), ("a list", ["a red hat"]))),
+            *((f"a {side} brace in such words", {**ok, "page_looks": of_page(home1=f"a {brace} hat")}, "have a brace")
+              for side, brace in (("left", "{"), ("right", "}"))),
+            ("words for a relative it hasn't got", {**ok, "page_looks": of_page(relative="a red hat")}, "describe 'relative', who is not one"),
+            ("words for a grown-up by their id", {**ok, "page_looks": of_page(ana="a red hat")}, "describe 'ana', who is not one"),
+            *((f"a page called {number!r}", {**ok, "page_looks": {"a-story": {number: {"home1": "a red hat"}}}}, "plain page number")
+              for number in ("0", "02", "2a", " 2", "2 ", "-2", "2\n", "\u0662", "100", "", "two")),
+            ("page 99", {**ok, "page_looks": {"a-story": {"99": {"home1": "a red hat"}}}}, None),
+            *((f"page_looks that is {label}", {**ok, "page_looks": looks}, "is not {story:")
+              for label, looks in (("empty", {}), ("null", None), ("words", "a red hat"), ("a list", [of_page()]))),
+            *((f"a story in it that is {label}", {**ok, "page_looks": {"a-story": pages}}, "are not {page number:")
+              for label, pages in (("empty", {}), ("null", None), ("words", "a red hat"))),
+            ("a story's name nothing can have", {**ok, "page_looks": {"A Story": of_page()["a-story"]}}, "under a story's name"),
+            *((f"a page in it that is {label}", {**ok, "page_looks": {"a-story": {"2": page}}}, "are not {who: words}")
+              for label, page in (("empty", {}), ("null", None), ("words", "a red hat"))),
             ("one home", {"home1": "ana"}, "not exactly"), ("three homes", {**ok, "home3": "eve"}, "not exactly"),
             ("a list", ["home1", "home2"], "not exactly")]:
         found = module.family_problems(family, kennedi, people)
@@ -3648,8 +3678,8 @@ def case_family_story_check(root):
         found = problems(bad)
         check(f"a family story with {label} is refused", any(why in found_why for found_why in found), found)
     check("only a family story's pages take the family template, and it takes no other", [
-        module.template_fits(version, family) for version in ("v1", "v2", "v3", "v4", "v5") for family in (False, True)]
-        == [True, False, True, False, False, True, False, True, False, False])
+        module.template_fits(version, family) for version in ("v1", "v2", "v3", "v4", "v5", "v6")
+        for family in (False, True)] == [True, False, True, False, False, True, False, True, False, True, False, False])
     check("one grown-up without the child is fine", not problems(paged_as(2, cast=[HOME1], scene="{home1} hums")))
     check("the child alone, by a shouted name, is fine", not problems(paged_as(1, scene="{NAME} hops")))
     # Every other story keeps its rules: no grown-ups, no shouting slots, no room lights, 12 pages, a friend and an animal.
@@ -3698,7 +3728,7 @@ def case_family_pages(root):
                            "picture 3, each drawn exactly as in their picture. girl from picture 1 stands between woman from "
                            "picture 2 and man from picture 3." + looks(root, "kennedi") + " The setting is a hallway, warm "
                            "lamplight. A full-page storybook illustration with no text.")
-          and recipe["template_version"] == "v4", recipe["prompt"])
+          and recipe["template_version"] == "v5" and "page_looks" not in recipe, recipe["prompt"])
     uploaded = {name: sha(data) for name, data in comfy.uploads.items()}
     sheets = [sha((root / path).read_bytes()) for path in (f"{CHILD_LOCKED}/kennedi.png", f"{GROWNUP_LOCKED}/ana.png",
                                                            f"{GROWNUP_LOCKED}/ben.png")]
@@ -3716,7 +3746,7 @@ def case_family_pages(root):
                   ("probe-book-scene", *shared, Path(tmp) / "bound", "--actors", actors))
         pair, bound = (json.loads((Path(tmp) / name / "comparison.json").read_text())["renders"] for name in ("pair", "bound"))
         check("a comparison and an actor scene draw a family page on its own template too", {
-            render["recipe"]["template_version"] for render in (*pair.values(), *bound.values())} == {"v4"}
+            render["recipe"]["template_version"] for render in (*pair.values(), *bound.values())} == {"v5"}
             and "the girl from picture 1 stirs a bowl while the woman from picture 2 holds it still." + looks(root, "kennedi")
             + " The setting is a small kitchen, gentle bright daylight." in bound["actor-v1"]["recipe"]["prompt"], bound["actor-v1"]["recipe"]["prompt"])
     family_pages(root, "kennedi", 1, 2, 3, 4)
@@ -4752,15 +4782,182 @@ def case_page_looks(root):
     now = script.read_text()
     shutil.rmtree(drafts)
     shutil.rmtree(locked)
-    script.write_text(now.replace('FAMILY_TEMPLATE = "v4"', 'FAMILY_TEMPLATE = "v3"'))
+    script.write_text(on_template(now, "v3"))
     family_pages(root, "kennedi", 1)
     script.write_text(now)
     path.write_text(json.dumps({**plain, "page_skin": "warm tan skin"}))
-    check("a page locked on the template before this one still checks out", recipe(1)["template_version"] == "v3"
+    check("a page locked on the template before those words still checks out", recipe(1)["template_version"] == "v3"
           and "page_skin" not in recipe(1) and "exactly as in picture" not in recipe(1)["prompt"] and not undone(), undone())
     lock = locked / "page-01.recipe.json"
     lock.write_text(json.dumps({**recipe(1), "page_skin": "warm tan skin"}))
     check("and can't claim words it didn't use", undone() == pages[:1], undone())
+
+
+def case_page_own_looks(root):
+    """A page can carry its family's own words for anyone on it, a grown-up too. They are that page's and nobody else's:
+    changing them undoes it, and no other page, sheet or book."""
+    family_in(root)
+    module, path, script = tool(root), root / "families/kennedi.json", root / "tools/story-recipe.py"
+    drafts, locked = (root / family_folder("kennedi", k) for k in ("drafts", "locked"))
+    recipe = lambda n: json.loads((locked / f"page-0{n}.recipe.json").read_text())
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    plain, now = json.loads(path.read_text()), script.read_text()
+    words = {"child": "tan skin, and two short braids", "home1": "a wide green scarf, and round glasses"}
+    say = lambda pages, **more: path.write_text(json.dumps({**plain, **more, **({"page_looks": {FAMILY_STORY: pages}} if pages else {})}))
+    girl = f" The girl from picture 1 has {words['child']}, exactly as in picture 1."
+    woman = f" The woman from picture 2 has {words['home1']}, exactly as in picture 2."
+    man = " The man from picture 3 has a flat grey hat, exactly as in picture 3."
+
+    def undone():
+        code, out = run(root, "selftest")
+        assert "Traceback" not in out, out
+        return sorted({int(n) for n in re.findall(r"^FAIL \S*/page-0(\d)\.recipe\.json: ", out, re.M)}) if code else []
+
+    # Without any such words a page says what the template before this one said, to the letter.
+    family_pages(root, "kennedi", 1, 2, 3, 4)
+    new = {n: recipe(n) for n in range(1, 5)}
+    for folder in (drafts, locked):
+        shutil.rmtree(folder)
+    script.write_text(on_template(now, "v4"))
+    family_pages(root, "kennedi", 1, 2, 3, 4)
+    script.write_text(now)
+    check("with no words of its own a page asks for exactly what it did on the template before", all(
+        (new[n]["template_version"], recipe(n)["template_version"]) == ("v5", "v4")
+        and [new[n][key] for key in ("prompt", "graph", "page_skin")] == [recipe(n)[key] for key in ("prompt", "graph", "page_skin")]
+        and "page_looks" not in new[n] for n in new))
+
+    # The four pages now locked are v4's: such words have no say in them, and can't be claimed by them.
+    say({"2": words, "4": {"home2": "a flat grey hat"}})
+    check("pages locked on the template before still check out, whatever words their page is given", undone() == [])
+    before = (locked / "page-02.recipe.json").read_text()
+    (locked / "page-02.recipe.json").write_text(json.dumps({**json.loads(before), "page_looks": words}))
+    check("and can't claim words they didn't use", undone() == [2])
+    (locked / "page-02.recipe.json").write_text(before)
+
+    for folder in (drafts, locked):
+        shutil.rmtree(folder)
+    family_pages(root, "kennedi", 1, 2, 3, 4)
+    check("a page says its words for the child and for a grown-up, right after its scene and in picture order",
+          f"holds it still.{girl}{woman} The setting is" in recipe(2)["prompt"], recipe(2)["prompt"])
+    check("and records them, and not the skin it didn't use", recipe(2)["page_looks"] == words and "page_skin" not in recipe(2))
+    check("a child without words there keeps the usual sentence, and a grown-up without them isn't described",
+          f"and man from picture 3.{looks(root, 'kennedi')}{man} The setting is" in recipe(4)["prompt"]
+          and "The woman from picture 2 has" not in recipe(4)["prompt"] and "page_skin" in recipe(4)
+          and recipe(4)["page_looks"] == {"home2": "a flat grey hat"}, recipe(4)["prompt"])
+    check("a page nobody wrote words for is as it was", all(
+        {**recipe(n), "files": 0, "locked_at": 0} == {**new[n], "files": 0, "locked_at": 0} for n in (1, 3)))
+    check("everything checks out", undone() == [])
+    boy = [("Leo", "boy"), ("Papa Ben", "man")]
+    swapped = module.page_look(module.PAGE_TEMPLATES["v5"], {"cast": [HOME2, CHILD]}, boy[::-1], None, None,
+                               {"child": "one", "home2": "two"})
+    check("whoever is picture 1 is said first, as the man or the boy they are", swapped
+          == " The man from picture 1 has two, exactly as in picture 1. The boy from picture 2 has one, exactly as in picture 2.", swapped)
+
+    everyone = {"child": "one", "home1": "two", "home2": "three"}
+    said = lambda cast, looks: module.page_look(module.PAGE_TEMPLATES["v5"], {"cast": cast}, [("Kennedi", "girl"), (
+        "Mama Ana", "woman"), ("Papa Ben", "man")][:len(cast)], None, None, looks)
+    check("a page of one, and a page of three who all have words, say each person's once", said([CHILD], {"child": "one"})
+          == " The girl from picture 1 has one, exactly as in picture 1." and said([CHILD, HOME1, HOME2], everyone) == "".join(
+              f" The {who} from picture {n} has {has}, exactly as in picture {n}."
+              for n, who, has in ((1, "girl", "one"), (2, "woman", "two"), (3, "man", "three"))))
+    longest = family_story(24)
+    clash = lambda number: module.page_looks_clash("a-story", longest, {"page_looks": {"a-story": {number: {"child": "one"}}}})
+    check("in a book of 24 pages, pages 1 and 24 can have words and page 25 can't", not clash("1") and not clash("24")
+          and clash("25") == ["its page_looks for a-story page 25 are for no page; a-story has 24"], clash("25"))
+
+    # Whose words they are.
+    say({"2": words, "4": {"home2": "a flat grey hat"}}, page_skin="warm tan skin")
+    check("words for the child's skin undo the pages that use them, not one with its own words for the child", undone() == [1, 3, 4])
+    for label, pages, pages_undone in (
+            ("one person's words", {"2": {**words, "home1": "a red scarf"}, "4": {"home2": "a flat grey hat"}}, [2]),
+            ("the child's words", {"2": {**words, "child": "a red scarf"}, "4": {"home2": "a flat grey hat"}}, [2]),
+            ("words taken away", {"4": {"home2": "a flat grey hat"}}, [2]), ("all of them taken away", None, [2, 4]),
+            ("words added to another page", {"2": words, "3": {"home2": "a cap"}, "4": {"home2": "a flat grey hat"}}, [3]),
+            ("one page's words moved to another", {"3": {"home2": "a flat grey hat"}, "2": words}, [3, 4])):
+        say(pages)
+        check(f"{label}: undoes page {' and '.join(map(str, pages_undone))} and nothing else", undone() == pages_undone, undone())
+    story_file(root, family_story(), "another-family-story")
+    both = {"another-family-story": {"1": {"child": "a cap"}, "2": {"home1": "a cap"}},
+            FAMILY_STORY: {"2": words, "4": {"home2": "a flat grey hat"}}}
+    path.write_text(json.dumps({**plain, "page_looks": both}))
+    check("another story's words have no say in this one's pages, though the pages have the same numbers", undone() == [], undone())
+    (root / "personal-stories/another-family-story.json").unlink()
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        say({"2": {**words, "home1": "a red scarf"}, "4": {"home2": "a flat grey hat"}})
+        held = {file.name: file.read_bytes() for file in locked.iterdir()}
+        out = refused_before_drawing(root, "lock-book-page", FAMILY_STORY, "kennedi", 2, "--seed", 94, "--force")
+        check("a draft drawn before its page's words changed can't be locked", out and "page_looks" in out
+              and held == {file.name: file.read_bytes() for file in locked.iterdir()}, out)
+        output = Path(tmp) / "book.pdf"
+        out = refused_before_drawing(root, "make-book", FAMILY_STORY, "kennedi", "--cover", 1, "--output", output)
+        check("and the book isn't made", out and "page_looks" in out and not output.exists(), out)
+        say({"2": words, "4": {"home2": "a flat grey hat"}})
+        code, out = run(root, "make-book", FAMILY_STORY, "kennedi", "--cover", 1, "--output", output)
+        check("with the words it was drawn with, the book is made", not code and undone() == [], out)
+        actors = Path(tmp) / "actors.json"
+        actors.write_text(json.dumps([{"picture": 1, "source": "Kennedi"}, " stirs a bowl while ",
+                                      {"picture": 2, "source": "Mama Ana"}, " holds it still"]))
+        shared = (FAMILY_STORY, "kennedi", 2, "--seed", 72, "--output")
+        commanded(root, ("compare-book-page", *shared, Path(tmp) / "pair"),
+                  ("probe-book-scene", *shared, Path(tmp) / "bound", "--actors", actors))
+        renders = [render["recipe"] for name in ("pair", "bound")
+                   for render in json.loads((Path(tmp) / name / "comparison.json").read_text())["renders"].values()]
+        check("a comparison and an actor scene say the page's words too", len(renders) == 3 and all(
+            f"holds it still.{girl}{woman} The setting is" in made["prompt"] and made["page_looks"] == words for made in renders),
+            [made["prompt"] for made in renders])
+    lock = locked / "page-02.recipe.json"
+    kept = lock.read_text()
+    for label, changed in (("other words", {**json.loads(kept), "page_looks": {**words, "home1": "a red scarf"}}),
+                           ("no words", {k: v for k, v in json.loads(kept).items() if k != "page_looks"})):
+        lock.write_text(json.dumps(changed))
+        check(f"a lock that claims {label} fails", undone() == [2], undone())
+    lock.write_text(kept)
+    check("the words never reach a sheet", not any(said in file.read_text() for said in (*words.values(), "flat grey hat")
+                                                   for file in root.glob("design-source/*/locked/*.recipe.json")))
+
+
+def case_page_own_looks_refusals(root):
+    """Words no page would use are refused, by every book command before it draws and by selftest."""
+    story, path = shared_story(root, (3, "shoes")) if family_in(root) else None, root / "families/kennedi.json"
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    family_pages(root, "kennedi", 1)
+    plain, hat = json.loads(path.read_text()), {"home1": "a red hat"}
+    ready = run(root, "book-ready", FAMILY_STORY, "kennedi")
+    say = lambda looks: path.write_text(json.dumps({**plain, "page_looks": looks}))
+    state = lambda: {file.relative_to(root): file.read_bytes() for file in root.rglob("*") if file.is_file()}
+    commands = lambda tmp: (("book-page", FAMILY_STORY, "kennedi", 2), ("book-ready", FAMILY_STORY, "kennedi"),
+                            ("lock-book-page", FAMILY_STORY, "kennedi", 1, "--seed", 94, "--force"),
+                            ("side-by-side", FAMILY_STORY, "kennedi", "--output", Path(tmp) / "no.png"),
+                            ("make-book", FAMILY_STORY, "kennedi", "--cover", 1, "--output", Path(tmp) / "no.pdf"),
+                            ("compare-book-page", FAMILY_STORY, "kennedi", 2, "--seed", 72, "--output", Path(tmp) / "no"))
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        for label, looks, why in (
+                ("a page the story hasn't got", {FAMILY_STORY: {"5": hat}}, f"page 5 are for no page; {FAMILY_STORY} has 4"),
+                ("a people-free page", {FAMILY_STORY: {"3": hat}}, "page 3 are for a people-free picture"),
+                ("someone who isn't on the page", {FAMILY_STORY: {"1": hat}}, "page 1 describe 'home1', who is not on it"),
+                ("one who is and one who isn't", {FAMILY_STORY: {"2": {**hat, "child": "a cap", "home2": "a cap"}}},
+                 "page 2 describe 'home2', who is not on it"),
+                ("blank words", {FAMILY_STORY: {"2": {"home1": " "}}}, "page 2, home1 is not a non-empty single line")):
+            say(looks)
+            before = state()
+            for command in commands(tmp):
+                out = refused_before_drawing(root, *command)
+                check(f"{command[0]} refuses words for {label}, and writes nothing", out and why in out and "Traceback" not in out
+                      and "families/kennedi.json" in out and state() == before and not list(Path(tmp).iterdir()), out)
+            code, out = run(root, "selftest")
+            check(f"and selftest says so of words for {label}", code and why in out and "families/kennedi.json" in out
+                  and "Traceback" not in out, out[-300:])
+        for label, name in (("a story nobody has", "no-such-story"), ("another kind of book", BOOK)):
+            say({name: {"2": hat}})
+            code, out = run(root, "selftest")
+            check(f"selftest refuses words for {label}", code and f"are for {name!r}" in out and out.count("FAIL") == 1, out[-300:])
+            found = run(root, "book-ready", FAMILY_STORY, "kennedi")
+            check("  which don't stop a book they aren't for", found == ready and len(json.loads(found[1])["references"]) == 3, found[1][-300:])
+        say({FAMILY_STORY: {"4": {"home2": "a cap"}}})
+        code, out = run(root, "selftest")
+        check("words for the last page are fine", not code, out[-300:])
 
 
 def beside(root, output, story=FAMILY_STORY, child="kennedi"):
@@ -5022,7 +5219,8 @@ def main():
              case_make_book_reads_under_the_lock, case_grownup_sheets, case_family_files, case_family_story_check,
              case_family_pages, case_family_book, case_shared_pictures, case_shared_pages, case_shared_book,
              case_touched_grownups, case_touched_pages, case_touched_book_pages,
-             case_family_relative, case_page_looks, case_room_pictures, case_touched_rooms, case_house_files, case_house_changes,
+             case_family_relative, case_page_looks, case_page_own_looks,
+             case_page_own_looks_refusals, case_room_pictures, case_touched_rooms, case_house_files, case_house_changes,
              case_side_by_side, case_side_by_side_friends, case_side_by_side_layout, case_side_by_side_refusals,
              case_family_files_stay_out]
     # Each case has its own copy and its own fake ComfyUI, so they run side by side; printed in this order.
