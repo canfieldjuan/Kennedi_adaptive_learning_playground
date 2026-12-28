@@ -231,8 +231,9 @@ sheets, checked or locked the way a page is.
 **Behaviour**
 
 - A personal or family story may have one `cover`, written as a page is: `cast`, `place`,
-  `time` and `scene`, and `parts` when one drawing can't show everybody. It passes every
-  check a page passes. It has no paragraph, isn't one of the story's pages, and doesn't
+  `time` and `scene`, and `parts` when one drawing can't show everybody. In a family story
+  it may be a people-free picture by name instead, as a page may. It passes every check a
+  page passes. It has no paragraph, isn't one of the story's pages, and doesn't
   count towards how many pages a story has or who must be on them.
 - `book-page` and `lock-book-page` take the word `cover` where a page's number goes. The
   cover is drawn from the same approved sheets, and locked with the same record, as
@@ -252,7 +253,8 @@ sheets, checked or locked the way a page is.
   inside page instead;
 - the locked cover fails its checks: its picture, its drawing, its words in the story or a
   sheet it is drawn from has changed, or it was locked for another story or child;
-- `book-page` or `lock-book-page` with `cover`, for a story that has none.
+- `book-page` or `lock-book-page` with `cover`, for a story that has none, or whose cover is
+  a people-free picture.
 
 **Must not change**
 
