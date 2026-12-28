@@ -877,6 +877,28 @@ Each stops with a plain reason and writes nothing:
 `selftest` also fails when a file in `earlier/` is missing, changed or a symlink, or is
 a lock that no finished page uses.
 
+**Decided while preparing part B** (2026-12-28, written before its code). The rules above
+need each of these, and none adds a new command or option:
+
+- **When an earlier lock goes.** `selftest` fails on an earlier lock no finished page
+  uses, so the lock that replaces the last such page removes it, and says so. If any
+  page recipe can't be read, nothing is removed.
+- **Which earlier locks are kept.** Only one that passes its own check. If a profile was
+  edited, the old lock fails and so do its pages, so there is nothing to protect: it is
+  replaced as today, and the command says it wasn't kept.
+- **Its reshape numbers** are the ones in its own recipe, since the reshape file may have
+  changed. They must pass the reshape file's check, and the picture must be what they
+  draw, or touched up from it.
+- **Going back.** Locking a picture that is in `earlier/` makes it the current one, and
+  the earlier copy goes.
+- **Which picture a page may name.** The current one, or one in `earlier/` whose bytes
+  match its folder's name. `lock-book-page` takes an earlier one only when the page it
+  replaces already names it.
+- **Never a mix.** A lock is several files, so the new `locked/` folder is made ready
+  beside the old one and the two trade places in one step. If the disk can't do that, the
+  command stops and nothing has changed. This is how every lock is written, with the same
+  files and bytes as before. Leftovers from a stopped run are cleared by the next lock.
+
 **Concurrency and privacy:** the earlier lock is kept and the new one written under the
 same `art_lock`, from staged copies. If a run is stopped partway, the current lock is
 either the old one or the new one, never a mix, and running the command again finishes
@@ -906,3 +928,33 @@ alone would undo the finished page.
 - Making the touch-up. The tool only keeps it.
 - Redrawing old pages to match a new picture. That stays the operator's choice, page by
   page.
+
+### Cold Diff Audit, Amendment 6
+
+Read against `origin/main` (39a8395) on 2026-12-28. Part A was merged as #234; this is
+part B, and both are covered here.
+
+- change without contract trace: how every lock is written, animals, rooms and pages
+  included. It is the "never a mix" decision above. The files, their bytes and everything
+  else in the folder are the same as before.
+- contract requirement not delivered: the operator's approved picture is locked in the
+  private folder after this is merged. A rehearsal on a throwaway copy is below.
+- protected surface touched: none. No function that builds a recipe, a prompt or a
+  drawing changed, and `selftest` says the same of the private folder from the old tool
+  and the new one: 0 problems.
+
+Where it is, in `storybook/tools/story-recipe.py`: `keep_earlier` keeps the old lock and
+`drop_earlier` removes one that no page uses; `page_sheet_digests` decides which picture a
+page is checked against; `earlier_problems` checks what is in `earlier/`, through
+`person_folder_problems`, the same check a current lock gets; `earlier_notes` names the
+pages; `replace_lock` and `swap_folders` write a lock in one step.
+
+Evidence: 93 cases, 1,681 checks, all passing. On the merged tool the new cases pass 10
+of the 41 checks they reach. 48 single changes to the new code, all caught; eight got
+through at first. Three showed a check that did nothing, which is gone, and five needed
+a test, which is there now. Three commands that replace a lock were each stopped after
+every one of their writes, 66 stops in all: the lock was always the old one or the new
+one, and running the command again finished the job. A rehearsal with the approved
+picture: its bytes are kept, `selftest` finds 0 problems and names the one finished page
+drawn from the earlier picture, and no other file in the folder changed, that page
+included.
