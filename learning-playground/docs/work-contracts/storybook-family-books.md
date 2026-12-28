@@ -798,3 +798,111 @@ single changes to the new code, all caught; one got through at first, words of a
 story used on this one's pages, and has a test now. A trial lock of the approved page:
 the tool's words are the drawing's byte for byte, the approved picture's bytes are kept,
 every earlier lock still passes, and nothing else in the folder changed.
+
+## Amendment 6: A Child's or Friend's Picture, Touched Up by Hand (accepted 2026-12-28)
+
+Accepted by the operator on 2026-12-28: "I accept". The draft was numbered 5, which was
+already taken. Base: `origin/main` (f727987).
+
+### Root Cause
+
+1. The tool keeps hand-touched pictures of grown-ups, rooms and book pages, but not of
+   children or friends. Amendment 3 left them out until one needed it. A friend now
+   does: the operator approved new eyes on a friend's picture.
+2. Changing anyone's picture undoes every finished page drawn from the old one. The page
+   itself hasn't changed, but the tool compares it with the new picture. The only way
+   back is to draw the page again, which can change an approved page.
+
+### Evidence So Far
+
+On a throwaway copy of the private edition, the friend's picture was swapped for the
+approved one and its digest updated:
+
+- before the swap: 0 problems;
+- after it: 4 problems. One was the friend's picture, "not what the reshape file draws".
+  Three were one finished page of another book, whose recorded drawing names the old
+  picture.
+
+### Correct Fix Must Touch
+
+- `storybook/tools/story-recipe.py`: which kinds may be touched up, `lock-child` and
+  `lock-friend`, the check of a person's lock, and which picture a finished page is
+  checked against.
+- `storybook/tools/` tests for each rule below.
+- `learning-playground/docs/work-contracts/storybook-family-books.md`: this amendment,
+  and its audit afterwards.
+
+### Behavior
+
+**A. Touching up a child or a friend**
+
+- `lock-child` and `lock-friend` take `--touched <picture.png> --note "<what changed,
+  who approved it, their words>"`, as `lock-grownup` does.
+- If the person has a reshape file, the touch-up is made from their reshaped picture.
+  The lock still keeps the original drawing and the reshape numbers. The check draws the
+  reshaped picture again from them, and the touched-up one must differ from it.
+- Without `--touched`, both commands do what they do today.
+
+**B. Finished pages keep the picture they were drawn from**
+
+- When a lock replaces a child's, friend's or grown-up's picture that a locked page was
+  drawn from, the earlier lock is kept whole in an `earlier/` folder, named by the
+  picture's SHA-256.
+- A finished page is checked against the picture its recipe names: the current one, or
+  that exact earlier one. An earlier picture is checked as strictly as a current one.
+- `selftest` and `make-book` name each page drawn from an earlier picture. That is
+  information, not a problem.
+- New pages always use the current picture. An earlier one can't be chosen.
+- A finished page drawn from an earlier picture can still be touched up and locked
+  again.
+- This replaces "locking a new picture undoes the pages drawn from the old one" in
+  Amendments 3 and 4.
+
+### Must Not Change
+
+Every profile, picture, lock, recipe, prompt, page and book made so far. Rooms, animals
+and public story pages work as they do today. No new drawing, no model, no network, no
+dependency.
+
+### Failure Cases
+
+Each stops with a plain reason and writes nothing:
+
+- every `--touched` and `--note` failure listed in Amendment 3;
+- a touched-up picture with the same pixels as the reshaped one, or as the drawing when
+  there is no reshape;
+- a page whose recipe names a picture that is neither the current one nor kept in
+  `earlier/`.
+
+`selftest` also fails when a file in `earlier/` is missing, changed or a symlink, or is
+a lock that no finished page uses.
+
+**Concurrency and privacy:** the earlier lock is kept and the new one written under the
+same `art_lock`, from staged copies. If a run is stopped partway, the current lock is
+either the old one or the new one, never a mix, and running the command again finishes
+the job. Private pictures stay in the private edition. Tests use invented people.
+
+### Settling Evidence
+
+- Fail-first, then both sides of each rule: one pixel different and none; reshaped and
+  not; child and friend; a page drawn from the current picture, from an earlier one and
+  from an unknown one; one page using the old picture and none.
+- One byte changed in the picture, the drawing, the note or an earlier picture is
+  caught.
+- Stopped after each write of a lock that replaces a picture, then run again.
+- Every existing recipe is the same before and after.
+- Mutation of each new check, the full suite, `selftest` and the contract check.
+- On a throwaway copy of the private edition: the friend's approved picture locks with
+  the bytes the operator approved, `selftest` finds 0 problems, and the other book's
+  finished page is byte for byte the same.
+
+### Delivery
+
+Two small pull requests: A, then B. The real picture is locked only after B, because A
+alone would undo the finished page.
+
+### Out of Scope
+
+- Making the touch-up. The tool only keeps it.
+- Redrawing old pages to match a new picture. That stays the operator's choice, page by
+  page.
