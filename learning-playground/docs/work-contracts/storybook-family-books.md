@@ -877,6 +877,28 @@ Each stops with a plain reason and writes nothing:
 `selftest` also fails when a file in `earlier/` is missing, changed or a symlink, or is
 a lock that no finished page uses.
 
+**Decided while preparing part B** (2026-12-28, written before its code). The rules above
+need each of these, and none adds a new command or option:
+
+- **When an earlier lock goes.** `selftest` fails on an earlier lock no finished page
+  uses, so the lock that replaces the last such page removes it, and says so. If any
+  page recipe can't be read, nothing is removed.
+- **Which earlier locks are kept.** Only one that passes its own check. If a profile was
+  edited, the old lock fails and so do its pages, so there is nothing to protect: it is
+  replaced as today, and the command says it wasn't kept.
+- **Its reshape numbers** are the ones in its own recipe, since the reshape file may have
+  changed. They must pass the reshape file's check, and the picture must be what they
+  draw, or touched up from it.
+- **Going back.** Locking a picture that is in `earlier/` makes it the current one, and
+  the earlier copy goes.
+- **Which picture a page may name.** The current one, or one in `earlier/` whose bytes
+  match its folder's name. `lock-book-page` takes an earlier one only when the page it
+  replaces already names it.
+- **Never a mix.** A lock is several files, so the new `locked/` folder is made ready
+  beside the old one and the two trade places in one step. If the disk can't do that, the
+  command stops and nothing has changed. This is how every lock is written, with the same
+  files and bytes as before. Leftovers from a stopped run are cleared by the next lock.
+
 **Concurrency and privacy:** the earlier lock is kept and the new one written under the
 same `art_lock`, from staged copies. If a run is stopped partway, the current lock is
 either the old one or the new one, never a mix, and running the command again finishes
