@@ -1063,6 +1063,19 @@ Each stops with a plain reason and writes nothing:
 part's record is missing or changed, when an extra drawing is there, and when the story's
 page has changed since.
 
+**Decided while preparing the code** (2026-12-28, written before it). None adds a command or
+an option:
+
+- **The program's record is information.** As on a plain page, what drew a picture is kept
+  and can't be checked, so a change to it isn't caught. The file it comes from is
+  `<drawing>-recipe.json` beside `<drawing>.png`, holding `picture_sha256` and `runtime`.
+- **One picture of each person.** Somebody who is in two parts is drawn from the same
+  approved picture in both. As in Amendment 6, a new lock takes the current picture, or an
+  earlier one only when the page it replaces already names it.
+- **How a drawing may be made.** The normal way pages are drawn, on the page template of
+  today or an earlier one that fits the story, so a finished page can still be touched up
+  after the template changes. A faster comparison drawing is refused, as it is today.
+
 **Concurrency and privacy:** as in Amendment 6. Every file is read once, into staging,
 under `art_lock`, and the new lock trades places with the old one in one step. Private
 pictures stay in the private edition. Tests use invented people.
