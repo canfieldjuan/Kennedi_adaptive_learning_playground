@@ -36,7 +36,8 @@ stack.
   python3 storybook/tools/story-recipe.py reshape-child kennedi     (or reshape-friend maya)
       Draw a person's reshaped sheet, <id>-reshaped-<seed>.png, from their candidate and the numbers in
       children/reshapes/<id>.json (or friends/reshapes/). No ComfyUI needed. While that file exists,
-      lock-child and lock-friend lock the reshaped sheet, with the candidate it came from (<id>-source.png).
+      lock-child and lock-friend lock the reshaped sheet, with the candidate it came from (<id>-source.png). They take
+      --touched and --note too, for a picture touched up from the pick, or from the reshaped sheet if there is one.
   python3 storybook/tools/story-recipe.py book-page meeting-pippa kennedi 2
       Render four seeds of page 2 of a personal story, drawn for that child: the child's name and pronouns filled
       in, and the child's, the friends' and the animals' locked sheets as references, into
@@ -322,9 +323,9 @@ ROOM_TEMPLATE = "v1"
 # reshaped one.
 RESHAPES = "reshapes"
 NEVER_RESHAPED = {"grownup": "a grown-up's sheet is never reshaped", "room": "a room's picture is never reshaped"}
-# What a recipe records of a touched-up picture, under "touched"; the picture's and drawing's SHA-256 are in files. Only
-# these kinds of lock may be one.
-TOUCHED_KEYS, TOUCHED_KINDS = {"note", "note_sha256"}, {"grownup", "room", "book-page"}
+# What a recipe records of a touched-up picture, under "touched"; the picture's and drawing's SHA-256 are in files. A
+# person's, a room's or a book page's lock may be one; an animal's or a public story page's may not.
+TOUCHED_KEYS = {"note", "note_sha256"}
 RESHAPE_KEYS, BAND_KEYS = {"seed", "centre", "blend", "bands", "round", "clear"}, {"to", "tall", "wide"}
 RESHAPE_SCALES, RESHAPE_BLENDS = range(500, 5001), range(1, 101)      # thousandths; rows either side of a band's edge
 
@@ -1449,17 +1450,20 @@ def touched_record(note):
     return {"note": note, "note_sha256": hashlib.sha256(note.encode("utf-8", "surrogatepass")).hexdigest()}
 
 
-def pixels_changed(drawing, picture):
-    """(how many pixels differ, how many there are) between two pictures of one size, given as their bytes."""
+def pixels_changed(drawing, picture, reshape=None):
+    """(how many pixels differ, how many there are) between two pictures of one size, given as their bytes. With a
+    reshape, picture is compared with what the reshape draws from drawing."""
     with Image.open(io.BytesIO(drawing)) as one, Image.open(io.BytesIO(picture)) as two:
-        red, green, blue = ImageChops.difference(one.convert("RGB"), two.convert("RGB")).split()
+        before = reshape_sheet(one, reshape) if reshape else one
+        red, green, blue = ImageChops.difference(before.convert("RGB"), two.convert("RGB")).split()
     most = ImageChops.lighter(ImageChops.lighter(red, green), blue)
     return sum(most.histogram()[1:]), most.width * most.height
 
 
-def touched_problems(png, source, touched):
-    """Why png is not a picture touched up from the drawing source with this record (touched); an empty list when it
-    is. How it was touched up can't be redrawn: the record and the lock's digests say it is the one that was approved."""
+def touched_problems(png, source, touched, reshape=None):
+    """Why png is not a picture touched up from the drawing source, or from what reshape draws from it, with this record
+    (touched); an empty list when it is. How it was touched up can't be redrawn: the record and the lock's digests say
+    it is the one that was approved."""
     if not isinstance(touched, dict) or set(touched) != TOUCHED_KEYS or (
             not isinstance(touched["note"], str) or not touched["note"].strip()):
         return [f"its record of the touch-up is not exactly {', '.join(sorted(TOUCHED_KEYS))}"]
@@ -1467,8 +1471,9 @@ def touched_problems(png, source, touched):
     drawing, picture = source.read_bytes(), png.read_bytes()
     unusable = [f"{path.name}: {why}" for path, data in ((source, drawing), (png, picture))
                 for why in picture_problems(data)]
-    if not unusable and not pixels_changed(drawing, picture)[0]:
-        problems.append(f"{png.name} is the drawing, pixel for pixel; nothing in it is touched up")
+    if not unusable and not pixels_changed(drawing, picture, reshape)[0]:
+        problems.append(f"{png.name} is {'what the reshape file draws' if reshape else 'the drawing'}, pixel for pixel; "
+                        f"nothing in it is touched up")
     return problems + unusable
 
 
@@ -1515,16 +1520,12 @@ def child_manifest(child_id, template_version, render_version, profile):
     return person_manifest("child", child_id, template_version, render_version, profile)
 
 
-def is_touched(kind, manifest):
-    """Whether this recipe says its picture was touched up by hand, which only some kinds of lock may be."""
-    return kind in TOUCHED_KINDS and "touched" in manifest
-
-
 def person_embedded_problems(kind, png, manifest, seed, profiles, reshape=None):
     """Why png is not the child's or friend's (kind) sheet its recipe describes at this seed, from their profile
     (profiles: id -> a profile that passes its check) and their reshape, if they have one; an empty list when it is.
     A reshaped sheet's source is checked just as a plain sheet is, and the sheet must be what the reshape draws from
-    it. So is a touched-up grown-up's, and the sheet must be a finished picture that differs from it."""
+    it. So is a touched-up sheet's, and the sheet must be a finished picture that differs from it, or from what the
+    reshape draws from it."""
     problems = allowlist_problems(manifest)
     person_id = manifest.get(kind)
     profile = profiles.get(person_id) if isinstance(person_id, str) else None
@@ -1534,11 +1535,11 @@ def person_embedded_problems(kind, png, manifest, seed, profiles, reshape=None):
     expected = person_manifest(kind, person_id, manifest["template_version"], manifest["render_version"], profile)
     what = f"this {kind}'s profile"
     stem = png.stem
-    touched = is_touched(kind, manifest)
+    touched = "touched" in manifest
     if reshape is not None or touched:
         if touched:
             expected["touched"] = manifest["touched"]       # touched_problems says whether it is a sound record
-        else:
+        if reshape is not None:
             expected["reshape"] = reshape
             what += " and reshape file"
             if reshape["seed"] != seed:
@@ -1547,7 +1548,7 @@ def person_embedded_problems(kind, png, manifest, seed, profiles, reshape=None):
         problems += whys
         if png is None:
             return problems
-        problems += (touched_problems(sheet, png, manifest["touched"]) if touched
+        problems += (touched_problems(sheet, png, manifest["touched"], reshape) if touched
                      else redraw_problems(sheet, png, reshape))
     if "cleanup" not in expected:
         return problems + rebuild_problems(png, manifest, expected, seed, recipe_graph, what)
@@ -1746,7 +1747,7 @@ def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, f
                  if sheets[(kind, ref)] is None]
     expected = book_page_manifest(name, child_id, number, manifest["template_version"], manifest["render_version"],
                                   story, profile, canon, sheets, friends, own_words)
-    if is_touched("book-page", manifest):
+    if "touched" in manifest:
         expected["touched"] = manifest["touched"]           # touched_problems says whether it is a sound record
         page, (png, whys) = png, locked_drawing(png, manifest, f"{page_stem(number)}-candidate-{seed}.png", seed)
         problems += whys
@@ -2116,8 +2117,8 @@ def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, resha
     finds nothing wrong with the staged copy; a two-stage sheet locks its text render beside it, as
     <stem>-render.png. With a reshape, the reshaped draft is the sheet, the candidate is locked beside it as
     <stem>-source.png, and the recipe records the reshape. With touched, a finished picture's bytes and its note, that
-    picture is the sheet, and the candidate it was made from is locked beside it the same way. command is what renders
-    the drafts, for the messages."""
+    picture is the sheet, and the candidate it was made from is locked beside it the same way; with both, it was made
+    from the reshaped draft, which check draws again. command is what renders the drafts, for the messages."""
     drafts, locked = real_folder(drafts_rel), real_folder(locked_rel)
     with art_lock():
         # The draft set is read under the lock, so the recipe and the candidate come from one committed set.
@@ -2132,7 +2133,7 @@ def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, resha
         # is a two-stage sheet's is check's to say: it rebuilds the recipe from its inputs.
         # A reshaped draft has no recorded digest: check draws it again and compares every pixel.
         files = [(candidate, locked_source(stem) if reshape or touched else f"{stem}.png", "candidates")] + (
-            [(drafts / draft_reshaped(stem, seed), f"{stem}.png", None)] if reshape else []) + (
+            [(drafts / draft_reshaped(stem, seed), f"{stem}.png", None)] if reshape and not touched else []) + (
             [(drafts / draft_render(stem, seed), locked_render(stem), "renders")] if "cleanup" in manifest else [])
         for draft, _, record in files:
             if not draft.is_file():
@@ -2164,7 +2165,8 @@ def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, resha
             if problems:
                 sys.exit((f"the touched-up picture can't be locked over {candidate.name}: " if touched else
                           f"{candidate.name} is not the render its recipe describes: ") + "; ".join(problems))
-            changed = pixels_changed((Path(tmp) / locked_source(stem)).read_bytes(), touched[0]) if touched else None
+            changed = (pixels_changed((Path(tmp) / locked_source(stem)).read_bytes(), touched[0], reshape) if touched
+                       else None)
             manifest["files"] = {name: sha256(Path(tmp) / name) for name in names}
             (Path(tmp) / f"{stem}.recipe.json").write_text(json.dumps(manifest, indent=1))
             for path in sorted(Path(tmp).iterdir()):
@@ -2175,7 +2177,8 @@ def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, resha
     print(f"locked {locked_rel}/{stem}.png" + "".join(f" + {name}" for name in names if name != f"{stem}.png")
           + " + .recipe.json")
     if changed:
-        print(f"{changed[0]:,} of {changed[1]:,} pixels ({changed[0] / changed[1]:.2%}) differ from {candidate.name}")
+        print(f"{changed[0]:,} of {changed[1]:,} pixels ({changed[0] / changed[1]:.2%}) differ from "
+              f"{draft_reshaped(stem, seed) if reshape else candidate.name}")
 
 
 def owned_extras(locked, stem):
@@ -2280,7 +2283,7 @@ def cmd_child(args):
 
 
 def cmd_lock_child(args):
-    lock_person(args, "child", args.child, load_child(args.child))
+    lock_person(args, "child", args.child, load_child(args.child), touched_input(args))
 
 
 def cmd_friend(args):
@@ -2292,7 +2295,7 @@ def cmd_friend(args):
 def cmd_lock_friend(args):
     profile = load_person("friend", args.friend)
     load_friends(load_canon())
-    lock_person(args, "friend", args.friend, profile)
+    lock_person(args, "friend", args.friend, profile, touched_input(args))
 
 
 def cmd_grownup(args):
@@ -2986,7 +2989,7 @@ def person_locked_problems(kind, profiles):
         version = manifest.get("template_version")
         two_stage = isinstance(version, str) and "cleanup" in PEOPLE[kind]["templates"].get(version, {})
         return ({png.name} | ({locked_render(png.stem)} if two_stage else set())
-                | ({locked_source(png.stem)} if png.stem in reshapes or is_touched(kind, manifest) else set()))
+                | ({locked_source(png.stem)} if png.stem in reshapes or "touched" in manifest else set()))
     return problems + lock_folder_problems(STORYBOOK / PEOPLE[kind]["locked"], kind, person_lock, person_files)
 
 
@@ -3004,7 +3007,7 @@ def book_lock_problems(name, child_id, canon, stories, profiles, friends, own_wo
         return whys
     return lock_folder_problems(STORYBOOK / book_folder(name, child_id, "locked"), "book page", book_lock,
                                 lambda manifest, png: {png.name} | (
-                                    {locked_source(png.stem)} if is_touched("book-page", manifest) else set()))
+                                    {locked_source(png.stem)} if "touched" in manifest else set()))
 
 
 def child_and_book_problems(canon):
@@ -3106,11 +3109,13 @@ def main():
     lc.add_argument("child")
     lc.add_argument("--seed", type=int, required=True)
     lc.add_argument("--force", action="store_true")
+    touchable(lc)
     sub.add_parser("friend").add_argument("friend")
     lf = sub.add_parser("lock-friend")
     lf.add_argument("friend")
     lf.add_argument("--seed", type=int, required=True)
     lf.add_argument("--force", action="store_true")
+    touchable(lf)
     sub.add_parser("grownup", help="render four seeds of a grown-up's sheet").add_argument("grownup")
     lg = sub.add_parser("lock-grownup")
     lg.add_argument("grownup")
