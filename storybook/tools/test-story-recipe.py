@@ -3152,8 +3152,8 @@ def book_locked(root, *children):
             book_paged(root, child, number)
 
 
-def make_book(root, output, child="kennedi", cover=2, env=None):
-    return run(root, "make-book", BOOK, child, "--cover", cover, "--output", output, env=env)
+def make_book(root, output, child="kennedi", cover=2, env=None, story=BOOK):
+    return run(root, "make-book", story, child, *([] if cover is None else ["--cover", cover]), "--output", output, env=env)
 
 
 def poppler(command, *args):
@@ -5014,6 +5014,286 @@ def case_joined_page_people(root):
         "--force"), folders)
 
 
+FRONT = {"cast": [CHILD, HOME1, HOME2], "place": "a sunny path between two houses", "time": "late-afternoon",
+         "scene": "{picture1} stands in front, between {picture2} and {picture3}"}
+
+
+def covered(root, cover=FRONT, name=FAMILY_STORY):
+    """The story, with this cover of its own, or none."""
+    story = json.loads((root / "personal-stories" / f"{name}.json").read_text())
+    story.pop("cover", None)
+    return story_file(root, {**story, **({"cover": cover} if cover else {})}, name)
+
+
+def case_cover_check(root):
+    """What a story's cover may be: anything a page may, by the same rules, and never one of the story's pages."""
+    module, friends = tool(root), {p.stem: json.loads(p.read_text()) for p in sorted((root / "friends").glob("*.json"))}
+    canon, family, book = module.load_canon(), family_in(root), json.loads((root / "personal-stories" / f"{BOOK}.json").read_text())
+
+    def problems(cover, story=family, **changes):
+        return module.story_problems({**story, "cover": cover, **changes}, canon, personal=True, friends=friends)
+
+    with_friend = {**FRONT, "cast": [CHILD, "Maya"], "scene": "{name} and Maya wave"}
+    parts = [{**PARTS[0], "scene": "{name} hugs {home1}"}, PARTS[1]]
+    for label, found in [("everybody on it", problems(FRONT)), ("only a grown-up on it", problems({**FRONT, "cast": [HOME1], "scene": "{home1} waves"})),
+                         ("parts", problems({**FRONT, "parts": parts})), ("a people-free picture", problems({"shared": "two-doors"})),
+                         ("a friend on it, in any other story", problems(with_friend, book))]:
+        check(f"a cover with {label} is fine", not found, found)
+    for label, found, why in [
+            ("that isn't an object", problems("page 1"), "the cover is not exactly ['cast', 'place', 'scene', 'time'], or ['shared'] alone"),
+            ("that is empty", problems({}), "the cover is not exactly"), ("that is nothing", problems(None), "the cover is not exactly"),
+            ("with no time", problems({key: FRONT[key] for key in ("cast", "place", "scene")}), "the cover is not exactly"),
+            ("with words of its own", problems({**FRONT, "text": "By Kennedi"}), "the cover is not exactly"),
+            ("with a cover of its own", problems({**FRONT, "cover": FRONT}), "the cover is not exactly"),
+            ("at an unknown time", problems({**FRONT, "time": "noon"}), "the cover's time 'noon' is not one of"),
+            ("with a stranger on it", problems({**FRONT, "cast": [CHILD, "Maya"], "scene": "{name} and Maya wave"}), "the cover's cast"),
+            ("with somebody it never names", problems({**FRONT, "scene": "{name} waves"}), "the cover's cast has"),
+            ("with the moon", problems({**FRONT, "place": "a moonlit path"}), "the cover's place says 'moon'"),
+            ("that fills in a child who isn't on it", problems({**FRONT, "cast": [HOME1], "scene": "{home1} waves to {name}"}), "the cover's scene fills in name"),
+            ("in one part", problems({**FRONT, "parts": parts[:1]}), "the cover's parts are not two or more"),
+            ("with somebody in none of its parts", problems({**FRONT, "parts": [parts[0]] * 2}), "the cover has {home2}, who is in none of its parts"),
+            ("with a stranger in a part", problems({**FRONT, "cast": [CHILD, HOME1], "scene": "{name} hugs {home1}", "parts": parts}),
+             "the cover's part 2 has {home2}, who is not on the page"),
+            ("with a picture's name that isn't one", problems({"shared": "Two Doors"}), "the cover's shared 'Two Doors' is not a picture's name"),
+            ("that is a people-free picture, in any other story", problems({"shared": "two-doors"}, book), "the cover is not exactly")]:
+        check(f"a cover {label} is refused", any(why in one for one in found), found)
+    alone = [{**page, "cast": [HOME1], "scene": "{home1} hums"} for page in family["pages"]]
+    check("a cover doesn't stand in for the child on a page", problems(FRONT, pages=alone) == [
+        "no page's cast has {child}, and the child is the hero"], problems(FRONT, pages=alone))
+    friendless = [{**page, "cast": [CHILD, "Pippa"], "scene": "{name} waves to Pippa"} for page in book["pages"]]
+    check("nor for a friend on one", any("no page's cast has a friend" in why for why in problems(with_friend, book, pages=friendless)))
+    check("and it isn't one of the story's pages", any("plans 3 pages for 4 paragraphs" in why for why in problems(FRONT, pages=family["pages"][1:])))
+    check("a family story still takes nothing else", problems(FRONT, back=FRONT) == [
+        "it is not exactly ['kind', 'pages', 'source', 'text', 'title'], as a family story is, with or without a cover"])
+
+    kennedi = module.load_child("kennedi")
+    people, _ = module.load_family("kennedi", kennedi)
+    named = {**family, "cover": {**FRONT, "scene": "{name}, {home1} and Papa Ben, {home2}, wave"}}
+    check("a cover that says a grown-up's name outright is refused for that family", [why.split(";")[0] for why in module.name_clash(
+        named, kennedi, people)] == ["the cover's scene says Papa Ben by name"])
+    kin = {**family, "cover": {**FRONT, "cast": [CHILD, KIN], "scene": "{name} hugs {relative}"}}
+    check("a relative on the cover is in the story", module.has_relative(kin) and not module.has_relative(family)
+          and module.name_clash(kin, kennedi, people) == [
+              "it has a relative in it, and this child's file in families/ gives none"])
+    starring = {**book, "cover": {**with_friend, "cast": [CHILD, "Bramble"], "scene": "{name} waves to Bramble"}}
+    check("a child who has a cover character's name can't be the hero", module.name_clash(starring, {**kennedi, "name": "Bramble"}, friends)
+          and not module.name_clash({**book}, {**kennedi, "name": "Bramble"}, friends))
+    looks_at = lambda story, words, where="cover": module.page_looks_clash("a-story", story, {"page_looks": {"a-story": {where: words}}})
+    check("a family can have words for somebody on the cover", not looks_at({**family, "cover": FRONT}, {"home2": "a cap"})
+          and not module.page_looks_problems({"a-story": {"cover": {"home2": "a cap"}}}, {"home2"}))
+    check("not for a cover the story doesn't have", looks_at(family, {"home2": "a cap"}) == [
+        "its page_looks for a-story cover are for no cover; a-story has none of its own"], looks_at(family, {"home2": "a cap"}))
+    check("nor for a people-free one, or for somebody who isn't on it", looks_at({**family, "cover": {"shared": "two-doors"}}, {"home2": "a cap"}) == [
+        "its page_looks for a-story cover are for a people-free picture"] and looks_at(
+            {**family, "cover": {**FRONT, "cast": [CHILD]}}, {"home2": "a cap"}) == ["its page_looks for a-story cover describe 'home2', who is not on it"])
+    daily = json.loads(next((root / "stories").glob("*.json")).read_text())
+    check("a public story is read as it always was", not module.story_problems({**daily, "cover": "anything"}, canon))
+
+
+def case_cover_lock(root):
+    """The cover is drawn, checked and locked as a page is, under its own name, and leaves the pages as they were."""
+    family_in(root)
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    family_pages(root, "kennedi", 1, 2)
+    locked, families = root / family_folder("kennedi", "locked"), root / "families/kennedi.json"
+    drafts = root / family_folder("kennedi", "drafts")
+    pages = folder_state(locked)
+    for command in (("book-page", FAMILY_STORY, "kennedi", "cover"), ("lock-book-page", FAMILY_STORY, "kennedi", "cover", "--seed", 72)):
+        out = refused_before_drawing(root, *command)
+        check(f"{command[0]}: a story with no cover has none to draw or lock", out and "has no cover of its own" in out, out)
+    covered(root, {"shared": "two-doors"})
+    out = refused_before_drawing(root, "book-page", FAMILY_STORY, "kennedi", "cover")
+    check("nothing is drawn for a people-free cover", out and "the cover of" in out and "the people-free picture 'two-doors'" in out, out)
+    code, out = run(root, "book-page", FAMILY_STORY, "kennedi", "front")
+    check("a page is a number or cover, and nothing else", code == 2 and "front" in out, out[-200:])
+    story = covered(root)
+    code, out = run(root, "selftest")
+    check("a story given a cover keeps its locked pages", not code and "2 book page locks" in out and folder_state(locked) == pages, out[-300:])
+
+    words = {"home2": "a flat grey cap"}
+    families.write_text(json.dumps({**json.loads(families.read_text()), "page_looks": {FAMILY_STORY: {"cover": words}}}))
+    comfy = commanded(root, ("book-page", FAMILY_STORY, "kennedi", "cover"))
+    recipe = json.loads((drafts / "cover-recipe.json").read_text())
+    check("the cover is drawn from everybody's approved picture, with its own words", [one["name"] for one in recipe["references"]] == [
+        "kennedi", WOMAN, MAN] and recipe["page"] == "cover" and recipe["entry"] == FRONT and recipe["page_looks"] == words
+        and "a sunny path between two houses" in recipe["prompt"] and "a flat grey cap" in recipe["prompt"] and len(comfy.sent) == 4)
+    code, out = run(root, "lock-book-page", FAMILY_STORY, "kennedi", "cover", "--seed", 83)
+    now = folder_state(locked)
+    check("it is locked beside the pages, which don't change", not code and {name for name in now if name not in pages} == {
+        "cover.png", "cover.recipe.json"} and all(now[name] == pages[name] for name in pages), out)
+    code, out = run(root, "selftest")
+    check("and it checks out, counted with the pages", not code and "3 book page locks" in out, out[-300:])
+    code, out = run(root, "lock-book-page", FAMILY_STORY, "kennedi", "cover", "--seed", 94)
+    check("another pick needs --force", code and "--force" in out and folder_state(locked) == now, out)
+
+    def undone(label, change, *whys):
+        kept = {path: path.read_bytes() for path in root.rglob("*") if path.is_file() and not path.is_relative_to(root / "tools")}
+        change()
+        code, out = run(root, "selftest")
+        failed = {line.split(":")[0].rsplit("/", 1)[-1] for line in out.splitlines() if line.startswith("FAIL")}
+        check(f"selftest catches {label}", code and failed and all(any(why in line for line in out.splitlines()) for why in whys), out[-400:])
+        for path in [path for path in root.rglob("*") if path.is_file() and path not in kept and not path.is_relative_to(root / "tools")]:
+            path.unlink()
+        for path, data in kept.items():
+            path.write_bytes(data)
+        return failed
+
+    def swapped(ends=(".png", ".recipe.json"), relabel=False):
+        for end in ends:
+            one, two = locked / f"cover{end}", locked / f"page-01{end}"
+            data = one.read_bytes(), two.read_bytes()
+            one.write_bytes(data[1])
+            two.write_bytes(data[0])
+        for name, page in (("cover", "cover"), ("page-01", 1)) if relabel else ():
+            path = locked / f"{name}.recipe.json"
+            path.write_text(json.dumps({**json.loads(path.read_text()), "page": page, "files": {f"{name}.png": sha((locked / f"{name}.png").read_bytes())}}))
+
+    check("only the cover fails when the story's words for it change", undone("a cover the story changed", lambda: covered(
+        root, {**FRONT, "place": "a snowy path"})) == {"cover.recipe.json"})
+    check("or the family's words for it", undone("a cover the family's words changed for", lambda: families.write_text(json.dumps(
+        {**json.loads(families.read_text()), "page_looks": {FAMILY_STORY: {"cover": {"home2": "a straw hat"}}}}))) == {"cover.recipe.json"})
+    undone("a cover the story no longer has", lambda: (covered(root, None), families.write_text(json.dumps(
+        {key: value for key, value in json.loads(families.read_text()).items() if key != "page_looks"}))), "cover.recipe.json")
+    undone("the cover in page 1's place, and page 1 in the cover's", swapped,
+           f"page 1 for 'kennedi''s recipe under {FAMILY_STORY}/kennedi/cover", f"page 'cover' for 'kennedi''s recipe under {FAMILY_STORY}/kennedi/page-01")
+    undone("the same, with each recipe saying it is the other", lambda: swapped(relabel=True), "cover.recipe.json", "page-01.recipe.json")
+    undone("only their pictures swapped", lambda: swapped((".png",)), "cover.png has changed", "page-01.png has changed")
+    undone("a cover's picture painted over", lambda: (locked / "cover.png").write_bytes(painting("red")), "cover.png has changed")
+    undone("a cover with no recipe", lambda: (locked / "cover.recipe.json").unlink(), "no recipe owns it")
+
+    finished = dotted_bytes((drafts / "cover-candidate-72.png").read_bytes(), (40, 40))
+    folders = {"pages": family_folder("kennedi", "locked")}
+    with tempfile.TemporaryDirectory(prefix="story-touch-") as tmp:
+        (Path(tmp) / "touched.png").write_bytes(finished)
+        command = ("lock-book-page", FAMILY_STORY, "kennedi", "cover", "--seed", 72, "--touched", Path(tmp) / "touched.png",
+                   "--note", TOUCH_NOTE, "--force")
+        stopped_everywhere(root, "a touched-up cover over the first one", command, folders)
+        code, out = run(root, *command)
+    check("a touched-up cover is locked with the pick beside it", not code and (locked / "cover.png").read_bytes() == finished
+          and (locked / "cover-source.png").read_bytes() == (drafts / "cover-candidate-72.png").read_bytes(), out)
+    code, out = run(root, "selftest")
+    check("and checks out", not code and "3 book page locks" in out, out[-300:])
+
+    # In two parts, joined by hand.
+    parts = [{"cast": [CHILD, HOME1], "place": "a sunny path", "scene": "{picture1} waves beside {picture2}"},
+             {"cast": [HOME2], "place": "a sunny path", "scene": "{home2} waves"}]
+    out = refused_before_drawing(root, "lock-book-page", FAMILY_STORY, "kennedi", "cover", "--drawing", locked / "cover.png",
+                                 "--touched", locked / "cover.png", "--note", TOUCH_NOTE, "--force")
+    check("a cover that isn't in parts takes no drawings of them", out and "the cover of" in out and "is not in parts" in out, out)
+    halves = {**FRONT, "time": "lamplight", "parts": parts}    # page 4's time, which is what part_drawn draws at
+    covered(root, halves)
+    drawings = [part_drawn(root, part, seed, words=said)[0] for part, seed, said in zip(parts, (17, 41), (None, words))]
+    joined = dotted_bytes(drawings[0], (60, 60))
+    code, out = join(root, drawings, joined, "--force", number="cover")
+    check("a cover in parts is locked with every drawing beside it", not code and (locked / "cover.png").read_bytes() == joined
+          and [(locked / f"cover-source-{n}.png").read_bytes() for n in (1, 2)] == drawings
+          and not (locked / "cover-source.png").exists() and story["pages"] == covered(root, halves)["pages"], out)
+    code, out = run(root, "selftest")
+    check("and it checks out too", not code and "3 book page locks" in out, out[-300:])
+    code, out = join(root, drawings[::-1], joined, "--force", number="cover")
+    check("but not with its drawings the other way round", code and "part 1:" in out, out[-300:])
+
+
+def case_cover_book(root):
+    """make-book puts the story's own cover on the front, once, and never another picture in its place unasked."""
+    story = family_in(root)
+    module = tool(root)
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    family_pages(root, "kennedi", 1, 2, 3, 4)
+    locked, title = root / family_folder("kennedi", "locked"), "Kennedi at Mama Ana's and Papa Ben's"
+    profile = json.loads((root / "children/kennedi.json").read_text())
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        out_dir = Path(tmp)
+
+        def made(name, cover=None):
+            code, out = make_book(root, out_dir / f"{name}.pdf", cover=cover, story=FAMILY_STORY)
+            return (out_dir / f"{name}.pdf").read_bytes() if not code else None, out
+
+        def refused(label, *words, without=(), cover=None):
+            before = {path.name for path in out_dir.iterdir()}
+            data, out = made("refused", cover)
+            check(f"refused: {label}", data is None and all(word in out for word in words) and not any(word in out for word in without)
+                  and "Traceback" not in out and {path.name for path in out_dir.iterdir()} == before, out)
+
+        refused("no cover of its own, and no page named", "has no cover of its own", "--cover <page number>")
+        numbered, out = made("numbered", 2)
+        check("a page's picture still goes on the front when it is named", numbered and "a cover and 4 pages" in out and "note:" not in out, out)
+        covered(root)
+        refused("its own cover isn't locked", "is missing the cover;", without=("locked pages",))
+        kept = {path.name: path.read_bytes() for path in locked.glob("page-0[13].*")}
+        for name in kept:
+            (locked / name).unlink()
+        refused("nor are two of its pages", "is missing the cover and locked pages 1, 3;")
+        refused("those pages, when another is on the front", "is missing locked pages 1, 3;", without=("the cover",), cover=2)
+        for name, data in kept.items():
+            (locked / name).write_bytes(data)
+        again, out = made("named", 2)
+        check("a page named for the front is used instead of a cover that isn't locked, and the tool says so", again == numbered
+              and "note: the front has page 2's picture, not the story's own cover" in out, out)
+
+        code, report = readiness(root, FAMILY_STORY)
+        check("book-ready counts the cover with the pages", not code and {one["name"]: one["pages"] for one in report["references"]} == {
+            "kennedi": ["cover", 1, 2, 3, 4], WOMAN: ["cover", 2, 4], MAN: ["cover", 3, 4]}, report)
+        code, out = beside(root, out_dir / "sheet-1.png")
+        check("side-by-side says when only the cover is missing", not code and "not locked yet: the cover" in out.splitlines(), out)
+
+        commanded(root, ("book-page", FAMILY_STORY, "kennedi", "cover"), ("lock-book-page", FAMILY_STORY, "kennedi", "cover", "--seed", 94))
+        own, out = made("own")
+        check("the story's own cover goes on the front", own and "a cover and 4 pages" in out and "note:" not in out, out)
+        output = out_dir / "own.pdf"
+        texts = [" ".join(page.split()) for page in poppler("pdftotext", "-raw", output, "-").decode().split("\f")[:-1]]
+        homes = {"home1": "Mama Ana", "home2": "Papa Ben"}
+        check("the title is on it alone, and every paragraph is on its own page", same_words(texts, [title] + [" ".join(p.split())
+              for p in module.paragraphs(module.fill(story["text"], profile, homes=homes))]), texts)
+        poppler("pdftoppm", "-r", 72, "-png", output, out_dir / "shown")
+        shown = [Image.open(path).convert("RGB") for path in sorted(out_dir.glob("shown-*.png"))]
+        art = [Image.open(locked / f"{name}.png").convert("RGB").getpixel((400, 400)) for name in ("cover", "page-01", "page-02", "page-03", "page-04")]
+        check("each picture is on its own page, whole, and the cover's is used once", len(shown) == 5 and len(set(art)) == 5
+              and near(shown[0].getpixel((130, 310)), art[0]) and all(near(page.getpixel((130, 130)), art[n]) for n, page in enumerate(shown[1:], 1)), art)
+        poppler("pdfimages", "-all", output, out_dir / "art")
+        held = [path.read_bytes() for path in sorted(out_dir.glob("art*"))]
+        check("the book holds five pictures and nothing about how they were drawn", len(set(held)) == 5 and not [
+            word for word in (b"KSampler", b"prompt", b"watercolor", str(root).encode()) if word in own + b"".join(held)])
+        check("made again, it is the same bytes", made("own-again")[0] == own)
+        still, out = made("still", 2)
+        check("and page 2 can still go on the front, when it is named", still == numbered and "not the story's own cover" in out, out)
+
+        page = lambda name, words: (words, (locked / f"{name}.png").read_bytes())
+        code, out = beside(root, out_dir / "sheet-2.png")
+        front, one, two, three, four = page("cover", "the cover"), *(page(f"page-0{n}", f"page {n}") for n in range(1, 5))
+        sheet = lambda folder, name: ("approved picture", (root / folder / f"{name}.png").read_bytes())
+        check("side-by-side shows the cover first, for everybody on it", not code and "every page is locked" in out and (
+            out_dir / "sheet-2.png").read_bytes() == module.side_by_side([
+                ("Kennedi", sheet(CHILD_LOCKED, "kennedi"), [front, one, two, three, four]),
+                ("Mama Ana", sheet(GROWNUP_LOCKED, WOMAN), [front, two, four]), ("Papa Ben", sheet(GROWNUP_LOCKED, MAN), [front, three, four])]), out)
+
+        picture = (locked / "cover.png").read_bytes()
+        (locked / "cover.png").write_bytes(painting("red"))
+        refused("a cover whose picture changed", "the locked pages fail their checks", "cover.png has changed since it was locked")
+        (locked / "cover.png").write_bytes(picture)
+        covered(root, {**FRONT, "time": "morning"})
+        refused("a cover the story changed after the lock", "the locked pages fail their checks", "cover.recipe.json")
+
+        for name in ("cover.png", "cover.recipe.json"):
+            (locked / name).unlink()
+        covered(root, {"shared": "two-doors"})
+        refused("a people-free cover that isn't there", "the cover's people-free picture can't be used")
+        lock_shared(root, "two-doors", painting("green"))
+        data, out = made("doors")
+        poppler("pdftoppm", "-r", 72, "-f", 1, "-l", 1, "-png", out_dir / "doors.pdf", out_dir / "doors") if data else None
+        check("a people-free picture can be the cover", data and near(Image.open(next(out_dir.glob("doors-*.png"))).convert(
+            "RGB").getpixel((130, 310)), (0, 128, 0)), out)
+        code, report = readiness(root, FAMILY_STORY)
+        check("and book-ready says where it is used", not code and [one["pages"] for one in report["shared"]] == [["cover"]], report)
+        code, out = beside(root, out_dir / "sheet-3.png")
+        check("and side-by-side shows it, with nobody on it", not code and "every page is locked" in out and (
+            out_dir / "sheet-3.png").read_bytes() == module.side_by_side([
+                ("Kennedi", sheet(CHILD_LOCKED, "kennedi"), [one, two, three, four]), ("Mama Ana", sheet(GROWNUP_LOCKED, WOMAN), [two, four]),
+                ("Papa Ben", sheet(GROWNUP_LOCKED, MAN), [three, four]), ("Nobody in the picture", None, [("the cover", painting("green"))])]), out)
+
+
 def case_earlier_pictures(root):
     """A friend's picture touched up after a page was drawn from it: the page and the old lock stay, whole and unchanged,
     and everything new is drawn from the new picture."""
@@ -6157,7 +6437,7 @@ def main():
              case_make_book_reads_under_the_lock, case_grownup_sheets, case_family_files, case_family_story_check,
              case_family_pages, case_family_book, case_shared_pictures, case_shared_pages, case_shared_book,
              case_touched_grownups, case_touched_people, case_touched_nothing_else, case_touched_pages, case_touched_book_pages,
-             case_page_parts_check, case_joined_pages, case_joined_page_people,
+             case_page_parts_check, case_joined_pages, case_joined_page_people, case_cover_check, case_cover_lock, case_cover_book,
              case_earlier_pictures, case_earlier_choice, case_earlier_kept_whole, case_earlier_checks,
              case_earlier_reshapes, case_earlier_stops, case_lock_in_one_step,
              case_family_relative, case_page_looks, case_page_own_looks,
