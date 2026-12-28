@@ -217,3 +217,73 @@ online.
 - The operator's first test copy had a badly written scrolling request, which
   came from the throwaway code. It was replaced with a book made by the tool.
 - Not shown here: what any real tablet does.
+
+### Amendment 2: A Cover With Its Own Picture
+
+**Status: PROPOSED, 2026-12-28.** The operator approved the idea of a separate front cover
+on 2026-12-27: the child in front, a grown-up on each side looking at the child, and two
+welcoming homes behind them. The finished picture still needs the operator's own yes.
+
+**Root cause.** `make-book` can only put an inside page's picture on the cover. A story has
+no place to say what its cover shows, so a cover picture can't be drawn from the approved
+sheets, checked or locked the way a page is.
+
+**Behaviour**
+
+- A personal or family story may have one `cover`, written as a page is: `cast`, `place`,
+  `time` and `scene`, and `parts` when one drawing can't show everybody. It passes every
+  check a page passes. It has no paragraph, isn't one of the story's pages, and doesn't
+  count towards how many pages a story has or who must be on them.
+- `book-page` and `lock-book-page` take the word `cover` where a page's number goes. The
+  cover is drawn from the same approved sheets, and locked with the same record, as
+  `cover.png` beside the pages. A family's `page_looks` may have words for `cover` too.
+- `make-book` without `--cover` uses the story's own locked cover. The title stays above
+  the picture, where it is today, and the picture is whole and uncropped, with no words
+  drawn in it. The cover's picture is used once, and the inside pages follow, the first
+  page first.
+- `make-book --cover <number>` works as it does today, on every story. If the story has a
+  cover of its own, the command also says that page's picture was used instead.
+- `selftest`, `book-ready` and `side-by-side` count the cover with the pages.
+
+**Failure cases.** Each stops with a plain reason and leaves no file behind:
+
+- no `--cover`, and the story has no cover: it names both ways to give one;
+- no `--cover`, and the story's cover isn't locked: it names the cover, and never uses an
+  inside page instead;
+- the locked cover fails its checks: its picture, its drawing, its words in the story or a
+  sheet it is drawn from has changed, or it was locked for another story or child;
+- `book-page` or `lock-book-page` with `cover`, for a story that has none.
+
+**Must not change**
+
+- Every recipe made before, byte for byte, and every lock. Adding a cover to a story leaves
+  its locked pages sound.
+- Every book made with `--cover <number>`, byte for byte.
+- The pages, words, fonts, page size, text size and opening requests of a book.
+- Daily stories, and `compare-book-page` and `probe-book-scene`, which take page numbers.
+
+**Correct fix must touch:** `story-recipe.py`, `test-story-recipe.py` and this contract. The
+cover goes through the functions a page goes through. There is no second copy of a check.
+
+**Concurrency:** no change. The cover is read once with the pages, under the art lock, and
+the bytes checked are the bytes printed.
+
+**Settling evidence**
+
+- Fail-first, then both sides of each rule: a story with a cover and without, a cover that
+  is locked, missing and changed, one drawing and parts, and `--cover` given and not.
+- The cover and page 1 are never mistaken for each other: either one's files or recipe in
+  the other's place is refused.
+- Every recipe, old and new tool, the same bytes. A book with `--cover <number>`, old and
+  new tool, the same bytes.
+- A made-up 24-page book with its own cover, read back: 25 pages, 25 different pictures,
+  the title only on the first. It is also compared with a layout that was written
+  separately from this tool, before this change. The same book made twice is the same
+  bytes.
+- Replacing a locked cover, stopped after every one of its writes, leaves the old lock or
+  the new one.
+- Mutation: each new check removed in turn is caught. Full suite, `selftest` and the
+  contract check.
+
+**Out of scope:** drawing the cover, which needs the operator's yes first; a picture that
+fills the whole cover with the title over it; a back cover, a spine and paper.
