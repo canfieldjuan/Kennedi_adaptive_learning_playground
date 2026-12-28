@@ -640,3 +640,138 @@ the note, `commit_lock` keeps them with the drawing, `locked_drawing` and
 Evidence: 74 cases, 1,299 checks, all passing. The new cases fail on the old tool.
 18 single changes to the new code, all caught. A trial lock of the two real pages kept
 the approved bytes and passed `selftest`, beside every page and sheet locked before.
+
+## Amendment 5: A Page's Own Words for the People on It (PROPOSED 2026-12-27)
+
+**Not accepted yet. No code is written until the operator accepts it.**
+
+It replaces one line of Amendment 2: "The grown-ups and the relative are not described.
+Nothing has shown they need it." Something has now.
+
+### Root Cause
+
+A page says how the child looks and nothing about how a grown-up looks. The model gets
+the grown-up from their picture alone and drifts from it, as it did for the child before
+Amendment 2. The tool has no place for words about a grown-up, so a page drawn with them
+can't be locked.
+
+### Evidence So Far
+
+One page of one family's book, 2026-12-27: a child and a grown-up, the same seed,
+drawings and settings each time. The scene's words were also made more exact after the
+first try, so not every difference comes from the description.
+
+| Words about the grown-up | What came out |
+|---|---|
+| none, as today | hair, face, glasses and one thing they always wear were wrong, and they wore the child's hair ties |
+| how they look, with their build in words | all of that right, but drawn far too big |
+| the same, with "the same build and the same proportions as in picture 2" | the operator approved the page, after repairs by hand on this computer |
+
+- The repairs were a leg, the child's skin, both faces' cheeks and some small marks. The
+  child's longer words did not put her skin right in either try.
+- This is one grown-up, one page and one seed. It doesn't show that words help another
+  grown-up, or that a page with three people keeps them apart.
+- Tried on paper against the real page: this amendment's sentences give the approved
+  drawing's words byte for byte, and the pages already locked still match.
+
+### Behavior
+
+- `families/<child id>.json` may have `page_looks`: words for the people on one page of
+  one story.
+
+  ```json
+  "page_looks": {
+    "a-family-story": {
+      "17": {"child": "brown skin, and ...", "home1": "deep brown skin, ..."}
+    }
+  }
+  ```
+
+- Right after the scene, in picture order, the page says for each person who has words
+  there: "The woman from picture 2 has <words>, exactly as in picture 2." It says "man",
+  "girl" or "boy" as their picture does.
+- A child with no words for that page gets Amendment 2's sentence, `page_skin` included.
+  A grown-up with none is not described, as today.
+- The words are for one page and not for one person everywhere. The operator approves one
+  page at a time, clothes can change from page to page, and a better description for one
+  page must not undo another that is already approved.
+- This is a new page template, `v5`, and the one new family pages use. With no
+  `page_looks`, a `v5` page says exactly what a `v4` page says. `v3` and `v4` stay, so
+  pages drawn with them can still be checked, and they never read `page_looks`.
+- A page's recipe records the words it was given. Changing one page's words undoes that
+  page if it was drawn with `v5`, and nothing else: no sheet, and no other page.
+- One owner: one function writes these sentences, for pages and for the comparison and
+  scene proofs.
+- No new command. A drawing made before this can be locked if its picture holds exactly
+  what the tool now builds for that page. The lock's check is not loosened for it.
+
+### Must Not Change
+
+Every story's text, profile, sheet, lock, recipe, prompt and book made so far, and what
+`v2`, `v3` and `v4` say.
+
+### Failure Cases
+
+Each stops with a plain reason, names the file, and writes nothing:
+
+- words that are blank, more than one line, longer than 600 characters, not text, or
+  that hold a brace;
+- a `page_looks` that isn't stories, then page numbers, then people, or a level of it
+  that is empty;
+- a page number that isn't written plainly ("17", not "017" or "17a");
+- words for somebody the family doesn't have;
+- words for a page the story doesn't have, a people-free page, or somebody who isn't on
+  that page. They would do nothing, and nobody would know;
+- a locked `v5` page whose words were added, changed or removed since it was drawn.
+
+A command for one story reads that story's words only. `selftest` reads them all, and
+also refuses a story the tool can't find.
+
+**Concurrency and privacy:** as in the contract above. Family files are ignored by git,
+and tests use invented people. Nothing from a private family's book goes into this
+repository.
+
+### Restrictions and Mechanisms
+
+- restriction: 600 characters | stops a pasted page of text; the two real descriptions
+  are 476 and 534, and a profile's 240 would refuse both | kept
+- restriction: words for a page or person that isn't there are refused | a wrong number
+  would otherwise change nothing and look as if it had | kept
+- restriction: none on who may be described, or on clothes | Amendment 2 left clothes out
+  because a scene may change them; words for one page can't be wrong for another | lifted
+- mechanism: what a page was told | the recipe is rebuilt from the family file and
+  compared exactly, with the graph inside the picture | strongest available
+- mechanism: the shape of `page_looks` | the family file's one check, `family_problems`,
+  and the page's own check where the story is known | strongest at this owner; the tool
+  uses no schema library, and one more file format is not a reason to add one
+- mechanism: whether the words draw the right person | the operator's eye | no check here
+  can judge it
+
+### Settling Evidence
+
+- Fail-first, then both sides of each rule above: 600 and 601 characters; one, two and
+  three people; words for all of them, for some and for none; a girl, a boy, a man and a
+  woman; pages 1 and 24, 0 and 25; and somebody the story has but that page doesn't.
+- With no `page_looks`, a `v5` prompt is the `v4` prompt byte for byte, for every page.
+- Every existing recipe and prompt is identical before and after.
+- One page's words changed: that page is refused, and every other page and sheet passes.
+- The approved page, on a throwaway copy of the private folder: the tool's words are the
+  drawing's byte for byte, the touched-up picture locks over it with the bytes the
+  operator approved, and `selftest` and every earlier lock still pass.
+- Mutation of each new check, the full suite, `selftest` and the contract check.
+- **By eye:** the next page with a grown-up, one picture, beside their approved picture.
+
+### After It Is Merged
+
+- Every session that opens the private folder updates its tool first. An older tool
+  refuses a family file with `page_looks`, as it does any extra field.
+- Then the approved page's words and picture directions go in the private folder, and the
+  page is locked. The first drawing of that page is not changed or removed.
+
+### Out of Scope
+
+- Drawing anything. The other pages wait for the operator, one at a time.
+- Words taken from a grown-up's profile by the tool, for the version that is sold. The
+  second row above came close to that, and the person came out far too big. It needs its
+  own evidence.
+- Putting the child's skin right with words. Two tries didn't, and a repair by hand did.
