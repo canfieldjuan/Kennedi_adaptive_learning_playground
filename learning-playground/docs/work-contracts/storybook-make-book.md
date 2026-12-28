@@ -289,3 +289,31 @@ the bytes checked are the bytes printed.
 
 **Out of scope:** drawing the cover, which needs the operator's yes first; a picture that
 fills the whole cover with the title over it; a back cover, a spine and paper.
+
+**Cold diff audit,** read against `origin/main` (c750de8) on 2026-12-28.
+
+- change without contract trace: none. Every place that went through a story's pages by
+  number now goes through `book_pages`, `story_page` or `has_page`, except the daily
+  stories' and the two trial commands', which the contract leaves out.
+- contract requirement not delivered: none. No real cover is drawn, as the contract says.
+- protected surface touched: none. The tool on main and this one build the same bytes for
+  651 recipes. Both finished books in the private folder, made with a page's number, are the
+  same bytes from both tools, and `selftest` finds 0 problems there.
+- Noted: in the independent layout test the cover and the pages were people-free pictures,
+  because its made-up cards have no recipes. Locked covers are tested by the cases here.
+- Noted: `--cover <number>` still stops if the story's own cover is locked and damaged, as
+  it does for any damaged lock in that book.
+
+Where it is, in `storybook/tools/story-recipe.py`: `book_pages` lists what a book draws, and
+`page_stem` and `page_name` name it; `page_number` refuses a cover a story doesn't have;
+`cmd_make_book` chooses the front, and `book_pdf` prints it.
+
+Evidence: 99 cases, 1,935 checks, all passing. On the tool on main the new cases pass 4 of
+the 42 checks they reach. 41 single changes to the new code, all caught; three got through at
+first, where two checks were too weak and one was in another case, and the two are sharper
+now. A touched-up cover put over a plain one was stopped after every one of its 25 writes: the
+lock was always the old one or the new one, and running the command again finished the job.
+A made-up 24-page book with its own cover passed the independent layout test: 25 pages, 25
+different pictures, all 24 inside pages in place. Made twice, it is the same bytes. On a
+throwaway copy of the private folder, giving a finished book's story a cover left all of its
+locks sound, and `make-book` said only the cover was missing.
