@@ -775,3 +775,26 @@ repository.
   second row above came close to that, and the person came out far too big. It needs its
   own evidence.
 - Putting the child's skin right with words. Two tries didn't, and a repair by hand did.
+
+### Cold Diff Audit, Amendment 5
+
+Read against `origin/main` (d47b929) on 2026-12-27, at the code in this pull request.
+
+- change without contract trace: `page_skin` is called `own_words` where it is passed
+  along, since it now carries both kinds of a family's words. Nothing it does for the
+  child's skin changed.
+- contract requirement not delivered: the approved page is locked in the private folder
+  after this is merged. A trial on a throwaway copy of that folder is below.
+- protected surface touched: none. 594 recipes, every page of every story here and in
+  the private folder on every template and render setting it could already use, are
+  identical from the old tool and the new one. So is what `selftest` says of both.
+
+Where it is, in `storybook/tools/story-recipe.py`: `page_look` writes the sentences,
+`page_looks_problems` checks the shape of `page_looks`, `page_looks_clash` checks it
+against the story, and `book_page_manifest` picks and records one page's words.
+
+Evidence: 84 cases, 1,540 checks, all passing. The new cases fail on the old tool. 46
+single changes to the new code, all caught; one got through at first, words of another
+story used on this one's pages, and has a test now. A trial lock of the approved page:
+the tool's words are the drawing's byte for byte, the approved picture's bytes are kept,
+every earlier lock still passes, and nothing else in the folder changed.
