@@ -959,9 +959,9 @@ picture: its bytes are kept, `selftest` finds 0 problems and names the one finis
 drawn from the earlier picture, and no other file in the folder changed, that page
 included.
 
-## Amendment 7: A Page Joined From More Than One Drawing (proposed 2026-12-28)
+## Amendment 7: A Page Joined From More Than One Drawing (accepted 2026-12-28)
 
-**Waiting for the operator. No code until it is accepted.** Base: `origin/main` (af06e05).
+Accepted by the operator on 2026-12-28: "Yes I accept". Base: `origin/main` (af06e05).
 
 ### Root Cause
 
