@@ -958,3 +958,196 @@ one, and running the command again finished the job. A rehearsal with the approv
 picture: its bytes are kept, `selftest` finds 0 problems and names the one finished page
 drawn from the earlier picture, and no other file in the folder changed, that page
 included.
+
+## Amendment 7: A Page Joined From More Than One Drawing (accepted 2026-12-28)
+
+Accepted by the operator on 2026-12-28: "Yes I accept". Base: `origin/main` (af06e05).
+
+### Root Cause
+
+A finished page is locked over one drawing that shows everybody on it. When the model
+can't draw everybody together, the page can be drawn in parts and joined by hand, but
+the tool has nowhere to say so. Three rules stop it:
+
+1. a page's scene must name everyone in its cast, and a part shows only some of them;
+2. a lock keeps one drawing, so the other one would be lost;
+3. the drawing's seed must be one of the four `book-page` draws.
+
+### Evidence So Far
+
+The last page of one family's book, 2026-12-28, with a child and two grown-ups:
+
+- Four tries with all three people in one drawing mixed them up: one grown-up's hands on
+  the child, short legs on the other.
+- Drawn in two parts and joined by hand, the page was approved by the operator. He also
+  asked for one grown-up to be drawn again in another pose, and that took one new
+  drawing, not a new page.
+- On a throwaway copy, `lock-book-page` can't take it: the check of the story's page
+  fails first.
+- Both drawings pass the tool's own check of a drawing with 0 problems, once each is
+  described with only the people in it. The same check with a wrong seed finds 2 problems
+  in each. So the drawings are sound, and only the record is missing.
+
+### Correct Fix Must Touch
+
+- `storybook/tools/story-recipe.py`: the check of a story's page, `lock-book-page`, the
+  check of a locked page, and which files a page's lock owns.
+- `storybook/tools/` tests for each rule below.
+- This amendment, and its audit afterwards.
+
+### Behavior
+
+**A. The story says the page is in parts**
+
+- A page of a personal or family story may also have `parts`: two or more, each exactly
+  `cast`, `place` and `scene`. The page's own `cast`, `place`, `time` and `scene` stay,
+  and describe the finished page. Every part has the page's `time`.
+- Each part is checked by the same rules as a page. Everybody on the page is in at least
+  one part, and a part has nobody the page doesn't.
+- The family's own words for the people on the page stay in one place. Each part uses the
+  words of the people in it.
+
+**B. Locking it**
+
+- `lock-book-page <story> <child> <number> --drawing <first.png> --drawing <second.png>
+  --touched <finished.png> --note "<what changed, who approved it, their words>"
+  [--force]`, with one `--drawing` for each part, in the parts' order. `--drawing`
+  replaces `--seed`: the seed is read from the job saved inside each drawing, and may be
+  any seed.
+- Each drawing is checked as strictly as a page's only drawing is today: the tool
+  rebuilds the whole job from the part's words, settings, models and the people's
+  approved pictures, and it must be the job inside the drawing.
+- Kept together: the finished picture (`page-NN.png`), every drawing
+  (`page-NN-source-1.png`, `page-NN-source-2.png` and so on), and the recipe, with each
+  part's own record, the note, and the SHA-256 of every file.
+- If a recipe file beside a drawing names that exact picture, its record of the program
+  that drew it is kept too. If there is none, the command says so.
+- Anything else painted in, such as a head taken from another approved page, is said in
+  the note. The tool records the note and can't check it, as with every touch-up.
+
+**C. Afterwards**
+
+- `selftest` and `make-book` check every drawing, the note and the finished picture.
+  `make-book` prints only the finished picture.
+- Amendment 6 covers every person in every part: if someone's approved picture changes
+  later, the page keeps the one it was drawn from.
+- With `--force`, a joined page can replace a plain one, and the other way round. Files
+  the new lock doesn't own are removed in the same step.
+- A page with `parts` can still be drawn and locked as one drawing, as today.
+
+### Must Not Change
+
+- Every story, profile, picture, lock, recipe, prompt and book made so far.
+- The decision of 2026-10-14 against layered art as the way pages are made. A joined page
+  is a hand repair for a page the model couldn't draw, and the operator approves each one
+  by eye. Nothing here joins pictures by itself.
+- No new drawing, no model, no network, no dependency.
+
+### Failure Cases
+
+Each stops with a plain reason and writes nothing:
+
+- `parts` with fewer than two, with other keys, with somebody the page doesn't have, or
+  with somebody on the page left out;
+- a part whose scene leaves out someone in it, or names someone who isn't;
+- `--drawing` for a page without `parts`, or not one for each part;
+- `--drawing` together with `--seed`, neither of them, or `--drawing` without `--touched`
+  and `--note`;
+- a drawing that can't be read, isn't a PNG of the drawn size, has no job inside, or whose
+  job isn't its part's, which includes drawings given in the wrong order;
+- a finished picture with the same pixels as one of the drawings, or that fails
+  Amendment 4's checks;
+- a page that is already locked, without `--force`.
+
+`selftest` and `make-book` refuse the page when the picture, any drawing, the note or a
+part's record is missing or changed, when an extra drawing is there, and when the story's
+page has changed since.
+
+**Decided while preparing the code** (2026-12-28, written before it). None adds a command or
+an option:
+
+- **The program's record is information.** As on a plain page, what drew a picture is kept
+  and can't be checked, so a change to it isn't caught. The file it comes from is
+  `<drawing>-recipe.json` beside `<drawing>.png`, holding `picture_sha256` and `runtime`.
+- **One picture of each person.** Somebody who is in two parts is drawn from the same
+  approved picture in both. As in Amendment 6, a new lock takes the current picture, or an
+  earlier one only when the page it replaces already names it.
+- **How a drawing may be made.** The normal way pages are drawn, on the page template of
+  today or an earlier one that fits the story, so a finished page can still be touched up
+  after the template changes. A faster comparison drawing is refused, as it is today.
+- **One drawing of a page in parts records no parts.** A plain lock is drawn from the page's
+  own words, so giving a page parts later doesn't undo it.
+
+**Concurrency and privacy:** as in Amendment 6. Every file is read once, into staging,
+under `art_lock`, and the new lock trades places with the old one in one step. Private
+pictures stay in the private edition. Tests use invented people.
+
+### Restrictions and Mechanisms
+
+| Restriction | Why it is needed | Enforced by |
+|---|---|---|
+| two or more parts | one part is a plain page, which works today | the page check |
+| everybody is in a part, nobody extra | each person is drawn from their approved picture | the page check, the same function for a page and a part |
+| the drawing's job is its part's | the record says truly what was drawn | the whole job rebuilt and compared, as today |
+| `--touched` and `--note` are required | no drawing is the finished page, so a person must have joined and approved it | the command's options |
+
+Not restricted: how many parts, which seeds, and whether somebody is in two parts. The
+limit to four seeds belongs to a set of four tries, and a part has no set.
+
+### Settling Evidence
+
+- Fail-first, then both sides of each rule: one part and two; two and three; somebody
+  left out, somebody extra, somebody in two parts; the right order and the wrong one; one
+  pixel different and none.
+- One byte changed in the picture, either drawing, the note or a part's record is caught
+  by `selftest` and `make-book`.
+- A plain page over a joined one and a joined one over a plain one, each leaving exactly
+  the files it owns.
+- A person in the second part gets a new approved picture: the page keeps the earlier
+  one.
+- Every existing recipe is the same before and after.
+- Mutation of each new check, the full suite, `selftest` and the contract check.
+- The real page locked in the private edition, with the bytes the operator approved and
+  0 problems.
+
+### Delivery
+
+One pull request, under 1,000 lines with tests. The page is locked after it is merged.
+
+### Out of Scope
+
+- Joining the drawings. The tool only keeps the result.
+- Drawing one part with `book-page`. Both drawings for this page exist. It can be added
+  when another page needs it.
+- A part with nobody in it, such as an empty room. Rooms have their own contract.
+
+### Cold Diff Audit, Amendment 7
+
+Read against `origin/main` (af06e05) on 2026-12-28.
+
+- change without contract trace: the last steps of every lock are now one function that a
+  joined page's lock uses too, and the check of a story's page and of a part is one
+  function. A page's own words are now said only of the people in what is drawn. For a
+  plain page that is everybody they can name, so nothing it records changes.
+- contract requirement not delivered: the real page is locked in the private folder after
+  this is merged. A rehearsal on a throwaway copy is below.
+- protected surface touched: none. The tool on main and this one build the same bytes for
+  651 recipes: every page of every story here and in the private folder, on each template
+  and each way of drawing. `selftest` finds 0 problems in the private folder with both.
+
+Where it is, in `storybook/tools/story-recipe.py`: `page_entries` turns a page and its
+parts into what is drawn, and nothing else reads the parts; `part_cast_problems` says who
+is left out or extra; `joined_problems` checks a joined page, through the same
+`record_problems`, `render_problems` and `touched_problems` as any other;
+`commit_joined_page` locks one, and `refuse_taken` and `put_lock` are the steps it shares
+with `commit_lock`.
+
+Evidence: 96 cases, 1,853 checks, all passing. On the tool on main the new cases pass 4 of
+the 60 checks they reach. The drawings in the tests are made as the real ones were: on
+another copy, where the part is a page of its own. 47 single changes to the new code, all
+caught; four got through at first and needed a sharper test, which is there now. A joined
+page put over a plain one, and a plain one over a joined one, were each stopped after
+every one of their writes, 36 stops in all: the lock was always the old one or the new
+one, and running the command again finished the job. A rehearsal with the approved picture
+and its two drawings: its bytes are kept, `selftest` finds 0 problems, and only that
+page's files and its words changed.
