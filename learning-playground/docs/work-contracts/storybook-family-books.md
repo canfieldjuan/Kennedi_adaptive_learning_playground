@@ -928,3 +928,33 @@ alone would undo the finished page.
 - Making the touch-up. The tool only keeps it.
 - Redrawing old pages to match a new picture. That stays the operator's choice, page by
   page.
+
+### Cold Diff Audit, Amendment 6
+
+Read against `origin/main` (39a8395) on 2026-12-28. Part A was merged as #234; this is
+part B, and both are covered here.
+
+- change without contract trace: how every lock is written, animals, rooms and pages
+  included. It is the "never a mix" decision above. The files, their bytes and everything
+  else in the folder are the same as before.
+- contract requirement not delivered: the operator's approved picture is locked in the
+  private folder after this is merged. A rehearsal on a throwaway copy is below.
+- protected surface touched: none. No function that builds a recipe, a prompt or a
+  drawing changed, and `selftest` says the same of the private folder from the old tool
+  and the new one: 0 problems.
+
+Where it is, in `storybook/tools/story-recipe.py`: `keep_earlier` keeps the old lock and
+`drop_earlier` removes one that no page uses; `page_sheet_digests` decides which picture a
+page is checked against; `earlier_problems` checks what is in `earlier/`, through
+`person_folder_problems`, the same check a current lock gets; `earlier_notes` names the
+pages; `replace_lock` and `swap_folders` write a lock in one step.
+
+Evidence: 93 cases, 1,681 checks, all passing. On the merged tool the new cases pass 10
+of the 41 checks they reach. 48 single changes to the new code, all caught; eight got
+through at first. Three showed a check that did nothing, which is gone, and five needed
+a test, which is there now. Three commands that replace a lock were each stopped after
+every one of their writes, 66 stops in all: the lock was always the old one or the new
+one, and running the command again finished the job. A rehearsal with the approved
+picture: its bytes are kept, `selftest` finds 0 problems and names the one finished page
+drawn from the earlier picture, and no other file in the folder changed, that page
+included.
