@@ -4111,16 +4111,131 @@ def case_touched_grownups(root):
     code, out = lock_touched(root, "ben", dotted(other, (5, 5)), "--force", seed=83)
     check("a touched-up picture replaces a plain lock", not code and not run(root, "selftest")[0], out)
 
-    sheets_drawn(root, ("child", "kennedi"), ("friend", "maya"))
-    for kind, person, locked in (("child", "kennedi", CHILD_LOCKED), ("friend", "maya", FRIEND_LOCKED)):
-        code, out = run(root, f"lock-{kind}", person, "--seed", 72, "--touched", drawing, "--note", "x")
-        check(f"lock-{kind} has no --touched", code and "unrecognized arguments" in out and not (root / locked).is_dir(), out)
-        code, out = run(root, f"lock-{kind}", person, "--seed", 72)
-        path = root / locked / f"{person}.recipe.json"
-        plain = path.read_text()
-        path.write_text(json.dumps({**json.loads(plain), "touched": touch}))
+
+def case_touched_people(root):
+    """lock-child and lock-friend --touched keep a touched-up sheet, made from the pick or from what their reshape file
+    draws from it, and selftest draws all of it but the touch-up again."""
+    people = (("child", "kennedi", 83, CHILD_DRAFTS, CHILD_LOCKED), ("friend", "maya", 61, FRIEND_DRAFTS, FRIEND_LOCKED))
+    sheets_drawn(root, *((kind, person) for kind, person, *_ in people))
+    drawn(root)
+    for kind, person, seed, drafts, locks in people:
+        folder, command = root / locks, (f"lock-{kind}", person)
+        candidate, render = (root / drafts / f"{person}-{what}-{seed}.png" for what in ("candidate", "render"))
+        names = {f"{person}.png", f"{person}-source.png", f"{person}-render.png", f"{person}.recipe.json"}
+        recorded = lambda: json.loads((folder / f"{person}.recipe.json").read_text())
+
+        def lock(data, *options, **how):
+            return touched_up(root, command, data, *options, **{"seed": seed, **how})
+
+        def refused(label, why, data, *options, **how):
+            before = folder_state(folder)
+            code, out = lock(data, *options, **how)
+            check(f"{person}: refused, with nothing written: {label}", code and why in out and "Traceback" not in out
+                  and folder_state(folder) == before, out[-200:])
+
+        refused("the pick itself", "is the drawing, pixel for pixel; nothing in it is touched up", dotted(candidate))
+        refused("a blank note", "the note is blank", dotted(candidate, (700, 3)), note=" ")
+        code, out = run(root, *command, "--seed", seed, "--note", "x")
+        check(f"{person}: refused: a note without a picture", code and "go together" in out and not folder_state(folder), out)
+        art = dotted(candidate, (700, 3))
+        code, out = lock(art)
+        held = folder_state(folder)
+        check(f"{person}: with no reshape file, the touched-up sheet, the pick, its text render and the recipe are kept",
+              not code and set(held) == names and held[f"{person}.png"] == art
+              and held[f"{person}-source.png"] == candidate.read_bytes() and held[f"{person}-render.png"] == render.read_bytes()
+              and recorded()["touched"]["note"] == TOUCH_NOTE and "reshape" not in recorded(), out)
+        check(f"{person}: it says what the picture differs from", f"1 of 1,763,584 pixels (0.00%) differ from {candidate.name}" in out, out)
         code, out = run(root, "selftest")
-        check(f"a {kind}'s recipe can't claim a touch-up", code and "it records touched, which the tool does not" in out, out[-200:])
+        check(f"{person}: selftest passes", not code and "; 0 problems" in out, out[-200:])
+
+        reshape = reshaping(root, kind, person)
+        code, out = run(root, "selftest")
+        check(f"{person}: a reshape file added under it fails selftest", code and "it does not record reshape" in out, out[-200:])
+        code, out = run(root, f"reshape-{kind}", person)
+        assert not code, out
+        reshaped = root / drafts / f"{person}-reshaped-{seed}.png"
+        same = "is what the reshape file draws, pixel for pixel; nothing in it is touched up"
+        refused("the reshaped sheet's own bytes", same, reshaped.read_bytes(), "--force")
+        refused("the reshaped sheet saved again", same, dotted(reshaped), "--force")
+        refused("another seed than the reshape file's", f"reshape file is for seed {seed}, not 72", art, "--force", seed=72)
+        art = dotted(reshaped, (700, 3))
+        refused("no --force over a lock", "already locked", art)
+        code, out = lock(art, "--force")
+        held, recipe = folder_state(folder), recorded()
+        check(f"{person}: with one, the sheet touched up from the reshaped one is kept, with the pick and the numbers",
+              not code and set(held) == names and held[f"{person}.png"] == art
+              and held[f"{person}-source.png"] == candidate.read_bytes() and held[f"{person}-render.png"] == render.read_bytes()
+              and recipe["touched"]["note"] == TOUCH_NOTE and recipe["reshape"] == json.loads(reshape.read_text())
+              and recipe["files"] == {name: sha(data) for name, data in held.items() if name.endswith(".png")}, out)
+        check(f"{person}: and it is compared with the reshaped sheet", f"1 of 1,763,584 pixels (0.00%) differ from {reshaped.name}" in out, out)
+        code, out = run(root, "selftest")
+        check(f"{person}: selftest passes with it", not code and "; 0 problems" in out, out[-200:])
+        reshaped.unlink()
+        code, out = lock(art, "--force")
+        check(f"{person}: the reshaped sheet is drawn again from the numbers, so its draft isn't needed", not code
+              and folder_state(folder) == held, out)
+        if kind == "friend":
+            break
+
+        def caught(label, why, files=None, **changes):
+            """The lock with some files and recipe keys changed, its digests brought up to date, fails for this reason."""
+            for name, data in (files or {}).items():
+                (folder / name).write_bytes(data)
+            changed = {**recipe, "files": {name: sha((folder / name).read_bytes()) for name in recipe["files"]}, **changes}
+            (folder / "kennedi.recipe.json").write_text(json.dumps({k: v for k, v in changed.items() if v is not None}))
+            code, out = run(root, "selftest")
+            check(f"selftest catches {label}", code and why in out and "Traceback" not in out, out[-300:])
+            for name, data in held.items():
+                (folder / name).write_bytes(data)
+
+        redrawn = io.BytesIO()
+        with Image.open(candidate) as image:
+            tool(root).reshape_sheet(image, recipe["reshape"]).save(redrawn, "PNG")
+        caught("the reshaped sheet passed off as touched up", same, {"kennedi.png": redrawn.getvalue()})
+        caught("no record of the touch-up", "kennedi.png is not what the reshape file draws", touched=None)
+        caught("no record of the reshape", "it does not record reshape", reshape=None)
+        caught("another number in the recorded reshape", "its recorded reshape", reshape={**recipe["reshape"], "centre": 1})
+        caught("one letter changed in the note", "its note has changed",
+               touched={**recipe["touched"], "note": TOUCH_NOTE[:-1] + "!"})
+        caught("another chosen seed", "its reshape file is for seed 83, not 72", chosen_seed=72)
+        caught("one pixel of the pick changed", "kennedi-source.png is not the candidate its recipe records",
+               {"kennedi-source.png": repixelled(held["kennedi-source.png"])})
+        caught("one pixel of the text render changed", "kennedi-render.png is not the text render its recipe records",
+               {"kennedi-render.png": repixelled(held["kennedi-render.png"])})
+        caught("a pick that is cut off", "kennedi-source.png: it is not a picture that opens",
+               {"kennedi-source.png": held["kennedi-source.png"][:900]})
+        numbers = reshape.read_text()
+        reshaping(root, blend=23)
+        caught("a reshape file edited since", "its recorded reshape")
+        reshape.unlink()
+        caught("a reshape file that is gone", "it records reshape, which the tool does not")
+        reshape.write_text(numbers)
+        code, out = run(root, "selftest")
+        check("with everything put back, selftest passes", not code, out[-200:])
+        book_paged(root, "kennedi", 2)
+        page = json.loads((root / book_folder("kennedi", "locked") / "page-02.recipe.json").read_text())
+        check("a book page is drawn from the touched-up sheet", page["references"][0]["sha256"] == sha(art), page["references"])
+        shutil.rmtree(root / "design-source/books")
+        run(root, "reshape-child", "kennedi")
+        code, out = run(root, *command, "--seed", seed, "--force")
+        check("locking without --touched puts the reshaped sheet back", not code and set(folder_state(folder)) == names
+              and (folder / "kennedi.png").read_bytes() == redrawn.getvalue() and "touched" not in recorded()
+              and not run(root, "selftest")[0], out)
+
+
+def case_touched_nothing_else(root):
+    """An animal's sheet and a public story's page can't be touched up."""
+    drawn(root)
+    paged(root, 1)
+    for label, folder, name, command in (("an animal's sheet", LOCKED, "pippa", ("lock", "pippa")),
+                                         ("a public story's page", PAGE_LOCKED, "page-01", ("lock-page", STORY, 1))):
+        code, out = touched_up(root, command, dotted(root / folder / f"{name}.png", (700, 3)), "--force")
+        check(f"{label}: its lock command has no --touched", code and "unrecognized arguments" in out, out[-200:])
+        path = root / folder / f"{name}.recipe.json"
+        plain = path.read_text()
+        path.write_text(json.dumps({**json.loads(plain), "touched": tool(root).touched_record("x")}))
+        code, out = run(root, "selftest")
+        check(f"{label}: its recipe can't claim one", code and "it records touched, which the tool does not" in out, out[-200:])
         path.write_text(plain)
 
 
@@ -5218,7 +5333,7 @@ def main():
              case_reshape_step, case_make_book, case_make_book_refusals, case_make_book_words,
              case_make_book_reads_under_the_lock, case_grownup_sheets, case_family_files, case_family_story_check,
              case_family_pages, case_family_book, case_shared_pictures, case_shared_pages, case_shared_book,
-             case_touched_grownups, case_touched_pages, case_touched_book_pages,
+             case_touched_grownups, case_touched_people, case_touched_nothing_else, case_touched_pages, case_touched_book_pages,
              case_family_relative, case_page_looks, case_page_own_looks,
              case_page_own_looks_refusals, case_room_pictures, case_touched_rooms, case_house_files, case_house_changes,
              case_side_by_side, case_side_by_side_friends, case_side_by_side_layout, case_side_by_side_refusals,
