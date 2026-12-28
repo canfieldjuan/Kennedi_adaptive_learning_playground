@@ -46,6 +46,11 @@ stack.
       Lock the pick as design-source/books/<story>/<child>/locked/page-02.png, with its recipe. With --touched
       <picture.png> --note "<what changed, who approved it>", lock that finished picture instead, one touched up from
       the pick, with the pick beside it (page-02-source.png), as lock-grownup does.
+  python3 storybook/tools/story-recipe.py lock-book-page <story> <child> 4 --drawing <first>.png --drawing <second>.png
+      --touched <picture.png> --note "<what changed, who approved it>" [--force]
+      Lock a page the story gives in parts: that finished picture, joined by hand from one drawing for each part, in the
+      parts' order, with the drawings beside it (page-04-source-1.png, page-04-source-2.png). The seed is read from each
+      drawing. What drew it is kept too if <drawing>-recipe.json is beside it and names that picture.
   python3 storybook/tools/story-recipe.py side-by-side meeting-pippa kennedi --output <new file>.png
       Show each person's approved picture beside the locked pages they are on, as one picture for checking the book by
       eye while it is being made, and print which pages aren't locked yet. No ComfyUI needed.
@@ -76,7 +81,8 @@ canon character. A family story is a personal story with "kind": "family": it ca
 (storybook/grownups/, and storybook/families/<child>.json for whose home is whose, for a relative if there is one, for
 page_skin, the words its pages use for the child's skin when the profile's draw it wrong there, and for page_looks, what
 one page says of anyone on it) and nobody else, and a page of it can be a finished picture with nobody in it
-(design-source/shared/) instead of one drawn for the child. This repository
+(design-source/shared/) instead of one drawn for the child. A personal story's page that can't be drawn in one go may also
+have "parts", what each of two or more drawings shows. This repository
 is public, so a family's files live only in a private copy of the storybook (--storybook). Renders need a running
 ComfyUI (--server, default http://127.0.0.1:8188) that can see the allowlisted models. Needs Pillow. One operator
 on one machine: the tool takes one lock on the storybook folder while it commits, and hardening against
@@ -218,6 +224,9 @@ def page_roles(render_version):
     lora = PAGE_RENDERS[render_version].get("lora")
     return PAGE_ROLES + ((lora,) if lora else ())
 PAGE_KEYS = {"cast", "place", "time", "scene"}
+# A personal story's page may also be in parts, two or more, when it is joined by hand from a drawing of each: who is in
+# it, where and doing what. The page itself still says what the finished picture shows, and a part has the page's time.
+PARTS, PART_KEYS = "parts", PAGE_KEYS - {"time"}
 
 # A child is the answers a parent gives on the form; the form slice turns the phrases into closed choices. Boy or
 # girl, and nothing else: it sets the drawing ("a young girl") and the pronouns in the text. A profile never changes
@@ -481,16 +490,16 @@ def rebuild_problems(png, manifest, expected, seed, build_graph, what):
     return record_problems(manifest, expected, what) + render_problems(png, expected, seed, build_graph)
 
 
-def record_problems(manifest, expected, what):
+def record_problems(manifest, expected, what, added=None):
     """Why a recipe doesn't record exactly what the tool records from its inputs (expected), apart from the keys it
-    gains at render and lock time; an empty list when it does."""
-    problems = []
+    gains at render and lock time (added; added_keys' unless given); an empty list when it does."""
+    problems, added = [], added_keys(expected) if added is None else added
     for key in sorted(set(manifest) | set(expected)):
         if key in expected and key not in manifest:
             problems.append(f"it does not record {key}")
         elif key in expected and manifest[key] != expected[key]:
             problems.append(f"its recorded {key} is not what the tool records for {what}")
-        elif key not in expected and key not in added_keys(expected):
+        elif key not in expected and key not in added:
             problems.append(f"it records {key}, which the tool does not")
     return problems
 
@@ -596,6 +605,27 @@ def template_fits(version, family=False):
     return version in PAGE_TEMPLATES and (version in FAMILY_TEMPLATES) == family
 
 
+def page_entries(number, page):
+    """[(what to call it, its cast, place, time and scene)] for a page that isn't a people-free picture, then for each of
+    its parts. The one place a page's parts become something to draw."""
+    whole = {key: value for key, value in page.items() if key != PARTS}
+    return [(f"page {number}", whole)] + [(f"page {number}'s part {n}", {**part, "time": page["time"]})
+                                          for n, part in enumerate(page.get(PARTS, []), 1)]
+
+
+def part_cast_problems(number, page):
+    """Why a page's parts don't show everybody on it between them, and nobody else. A cast that isn't a list is the page
+    check's to refuse."""
+    casts = [page["cast"], *(part["cast"] for part in page[PARTS])]
+    if not all(isinstance(cast, list) for cast in casts):
+        return []
+    whole, *parts = [set(map(str, cast)) for cast in casts]
+    left_out = whole - set().union(*parts)
+    return [f"page {number}'s part {n} has {', '.join(sorted(part - whole))}, who is not on the page"
+            for n, part in enumerate(parts, 1) if part - whole] + (
+                [f"page {number} has {', '.join(sorted(left_out))}, who is in none of its parts"] if left_out else [])
+
+
 def story_problems(story, canon, personal=False, friends=None):
     """Why a story's snapshot and page plan can't be drawn from; an empty list when they can. A personal story
     (personal=True) is checked the same way, and also: every free-text field in STORY_TEXT and PAGE_TEXT is read
@@ -605,8 +635,9 @@ def story_problems(story, canon, personal=False, friends=None):
     children and animals: at least one page casts a friend, and at least one a canon character. A personal story also
     has PERSONAL_PAGES pages; a page's place or scene names nobody the page doesn't cast, its scene names everybody it
     does (the child by a slot, or the whole cast by their PICTURES slots, which no other field and no daily story may
-    use), and neither says "moon" (the picture model draws one); its text has no [cue]; and an edition_of record is
-    true (edition_problems). A family story is a personal story that casts {child}, {home1}, {home2} and {relative} and
+    use), and neither says "moon" (the picture model draws one); a page in parts passes all of this as a whole and part by
+    part, and its parts show everybody on it and nobody else; its text has no [cue]; and an edition_of record is true
+    (edition_problems). A family story is a personal story that casts {child}, {home1}, {home2} and {relative} and
     nobody else, may fill in all their names, has FAMILY_PAGES pages and no season, and mixes in no friend or animal."""
     source = story.get("source") if isinstance(story.get("source"), dict) else {}
     text = story.get("text")
@@ -632,33 +663,43 @@ def story_problems(story, canon, personal=False, friends=None):
     if len(pages) != len(paragraphs(text)):
         problems.append(f"it plans {len(pages)} pages for {len(paragraphs(text))} paragraphs; a page plan has one "
                         f"page per paragraph")
+    entries = []
     for number, page in enumerate(pages, 1):
         if family and isinstance(page, dict) and set(page) == SHARED_KEYS:
             if not (isinstance(page["shared"], str) and STORY_NAME.fullmatch(page["shared"])):
                 problems.append(f"page {number}'s shared {page['shared']!r} is not a picture's name (lowercase words "
                                 f"joined by hyphens)")
             continue
-        if not isinstance(page, dict) or set(page) != PAGE_KEYS:
+        parted = personal and isinstance(page, dict) and PARTS in page
+        if not isinstance(page, dict) or set(page) != PAGE_KEYS | ({PARTS} if parted else set()):
             problems.append(f"page {number} is not exactly {sorted(PAGE_KEYS)}"
                             + (f", or {sorted(SHARED_KEYS)} alone" if family else ""))
             continue
+        if parted and not (isinstance(page[PARTS], list) and len(page[PARTS]) > 1 and all(
+                isinstance(part, dict) and set(part) == PART_KEYS for part in page[PARTS])):
+            problems.append(f"page {number}'s parts are not two or more, each exactly {sorted(PART_KEYS)}")
+            page = {key: page[key] for key in PAGE_KEYS}
+        elif parted:
+            problems += part_cast_problems(number, page)
+        entries += page_entries(number, page)
+    for where, page in entries:
         cast = page["cast"]
         if not (isinstance(cast, list) and 1 <= len(cast) <= 3 and len(set(map(str, cast))) == len(cast)):
-            problems.append(f"page {number}'s cast {cast!r} is not one to three different characters (the edit "
+            problems.append(f"{where}'s cast {cast!r} is not one to three different characters (the edit "
                             f"model takes three references)")
         elif any(name not in names for name in cast):
-            problems.append(f"page {number}'s cast {cast!r} names someone who is not {known}")
+            problems.append(f"{where}'s cast {cast!r} names someone who is not {known}")
         if not isinstance(page["time"], str) or page["time"] not in lights:
-            problems.append(f"page {number}'s time {page['time']!r} is not one of {', '.join(lights)}")
+            problems.append(f"{where}'s time {page['time']!r} is not one of {', '.join(lights)}")
         for key, slotted in PAGE_TEXT.items():
             if not isinstance(page[key], str) or not page[key].strip():
-                problems.append(f"page {number} has no {key}")
+                problems.append(f"{where} has no {key}")
             elif personal:
-                used, whys = read_field(page[key], f"page {number}'s {key}", slotted, key == "scene", allowed)
+                used, whys = read_field(page[key], f"{where}'s {key}", slotted, key == "scene", allowed)
                 problems += whys
                 used &= CHILD_SLOTS
                 if used and not (isinstance(cast, list) and CHILD in cast):
-                    problems.append(f"page {number}'s {key} fills in {', '.join(sorted(used))} but its cast has no "
+                    problems.append(f"{where}'s {key} fills in {', '.join(sorted(used))} but its cast has no "
                                     f"{CHILD}, so the child would be drawn without their sheet")
     if not personal:
         fields = [(f"its {key}", story.get(key)) for key in STORY_TEXT]
@@ -680,8 +721,8 @@ def story_problems(story, canon, personal=False, friends=None):
         if isinstance(text, str) and ("[" in text or "]" in text):
             problems.append("its text has a [cue] in square brackets, which would print in the book")
         problems += edition_problems(story)
-        for number, page in enumerate(pages, 1):
-            problems += page_cast_problems(number, page, canon_names + friend_names)
+        for where, page in entries:
+            problems += page_cast_problems(where, page, canon_names + friend_names)
         if not any(CHILD in cast for cast in casts):
             problems.append(f"no page's cast has {CHILD}, and the child is the hero")
         # The operator, 2026-10-06: "I do t want there to just a kid and a bunch of animals, we mix it up."
@@ -692,12 +733,12 @@ def story_problems(story, canon, personal=False, friends=None):
     return problems
 
 
-def page_cast_problems(number, page, characters):
-    """Why a personal story's page says more or less than it casts (characters: every friend's and animal's name; a
-    grown-up goes by their slots): its place or scene names someone the cast lacks, who would be drawn without their
-    sheet; its scene leaves out someone the cast has, who is drawn anyway; or it says "moon". A scene that points at the
-    pictures names its cast by their slots, every one of them, and in no other way. Nothing for a page the plan check
-    has already refused as malformed."""
+def page_cast_problems(where, page, characters):
+    """Why a personal story's page, or a part of one, says more or less than it casts (characters: every friend's and
+    animal's name; a grown-up goes by their slots): its place or scene names someone the cast lacks, who would be drawn
+    without their sheet; its scene leaves out someone the cast has, who is drawn anyway; or it says "moon". A scene that
+    points at the pictures names its cast by their slots, every one of them, and in no other way. Nothing for a page the
+    plan check has already refused as malformed."""
     if not (isinstance(page, dict) and set(page) == PAGE_KEYS and isinstance(page["cast"], list)
             and all(isinstance(member, str) for member in page["cast"])
             and all(isinstance(page[key], str) for key in PAGE_TEXT)):
@@ -707,31 +748,31 @@ def page_cast_problems(number, page, characters):
     said = set().union(*(slots(page[key], "", FAMILY_SLOTS | set(PICTURES))[0] for key in PAGE_TEXT))
     uninvited |= {member for member, theirs in MEMBER_SLOTS.items() if said & theirs and member not in cast}
     if uninvited:
-        problems.append(f"page {number}'s place or scene names {', '.join(sorted(uninvited))}, who is not in its "
+        problems.append(f"{where}'s place or scene names {', '.join(sorted(uninvited))}, who is not in its "
                         f"cast, so they would be drawn without their sheet")
     used = slots(page["scene"], "", FAMILY_SLOTS | set(PICTURES))[0]
     pictured, named_slots = used & set(PICTURES), used - set(PICTURES)
     if pictured:
         wanted = dict(zip(PICTURES, cast))
-        problems += [f"page {number}'s scene uses {{{slot}}} but its cast has {len(cast)}"
+        problems += [f"{where}'s scene uses {{{slot}}} but its cast has {len(cast)}"
                      for slot in sorted(pictured - set(wanted))]
-        problems += [f"page {number}'s cast has {member} but its scene never uses {{{slot}}}, and the picture would "
+        problems += [f"{where}'s cast has {member} but its scene never uses {{{slot}}}, and the picture would "
                      f"draw them anyway" for slot, member in wanted.items() if slot not in pictured]
         if named_slots:
-            problems.append(f"page {number}'s scene points at the pictures and also fills in "
+            problems.append(f"{where}'s scene points at the pictures and also fills in "
                             f"{', '.join(sorted(named_slots))}; it uses pictures or names, never both")
         named = names_in(page["scene"], characters) & set(cast)
         if named:
-            problems.append(f"page {number}'s scene points at the pictures and also names {', '.join(sorted(named))}; "
+            problems.append(f"{where}'s scene points at the pictures and also names {', '.join(sorted(named))}; "
                             f"it uses pictures or names, never both")
     for member in cast if not pictured else []:
         if member == CHILD and not named_slots & CHILD_SLOTS:
-            problems.append(f"page {number}'s cast has {CHILD} but its scene fills in no slot for the child")
+            problems.append(f"{where}'s cast has {CHILD} but its scene fills in no slot for the child")
         elif member != CHILD and not (named_slots & MEMBER_SLOTS[member] if member in MEMBER_SLOTS
                                       else names_in(page["scene"], [member])):
-            problems.append(f"page {number}'s cast has {member} but its scene never names them, and the picture "
+            problems.append(f"{where}'s cast has {member} but its scene never names them, and the picture "
                             f"would draw them anyway")
-    problems += [f"page {number}'s {key} says 'moon', which makes the picture model draw a moon; a page's light "
+    problems += [f"{where}'s {key} says 'moon', which makes the picture model draw a moon; a page's light "
                  f"comes from its time" for key in PAGE_TEXT if "moon" in page[key].lower()]
     return problems
 
@@ -826,13 +867,18 @@ def child_look(template, page, profile, skin):
                                    eyes=look["eyes"], hair=look["hair"])
 
 
+def looks_name(member):
+    """Who a page's cast member is in the family's own words for that page."""
+    return LOOKS_CHILD if member == CHILD else member.strip("{}")
+
+
 def page_look(template, page, cast, profile, skin, looks):
     """What a page says about how the people on it look, right after its scene, in picture order (cast: [(name, drawn
     as)]): for each one its family gives words for on this page (looks: who -> words), those; for the child otherwise,
     child_look's. Nobody else is described. The one place these sentences are put together."""
     said = []
     for picture, (member, (_, drawn_as)) in enumerate(zip(page["cast"], cast), 1):
-        who = LOOKS_CHILD if member == CHILD else member.strip("{}")
+        who = looks_name(member)
         if who in looks:
             said.append(template["own_look"].format(drawn_as=drawn_as, picture=picture, words=looks[who]))
         elif member == CHILD:
@@ -1131,7 +1177,7 @@ def page_looks_clash(name, story, words):
         elif is_shared(pages[int(number) - 1]):
             problems.append(f"{where} are for a people-free picture")
         else:
-            cast = {LOOKS_CHILD if member == CHILD else member.strip("{}") for member in pages[int(number) - 1]["cast"]}
+            cast = set(map(looks_name, pages[int(number) - 1]["cast"]))
             problems += [f"{where} describe {who!r}, who is not on it" for who in looks if who not in cast]
     return problems
 
@@ -1494,9 +1540,49 @@ def draft_reshaped(stem, seed):
     return f"{stem}-reshaped-{seed}.png"
 
 
-def locked_source(stem):
-    """The candidate a reshaped or touched-up picture was made from, in its lock beside <stem>.png."""
-    return f"{stem}-source.png"
+def locked_source(stem, part=None):
+    """The candidate a reshaped or touched-up picture was made from, in its lock beside <stem>.png; or the drawing of this
+    part of a joined page."""
+    return f"{stem}-source.png" if part is None else f"{stem}-source-{part}.png"
+
+
+def drawing_records(manifest):
+    """What a book page's recipe records of each drawing the page was made from: itself, or for a joined page a record for
+    each part. Nothing when its parts aren't that."""
+    if PARTS not in manifest:
+        return [manifest]
+    parts = manifest[PARTS]
+    return parts if isinstance(parts, list) and all(isinstance(part, dict) for part in parts) else []
+
+
+def page_sources(manifest, stem):
+    """The drawings a book page's lock keeps beside <stem>.png: each part's for a joined page, the pick for a touched-up
+    one, and none for a plain one."""
+    if PARTS in manifest:
+        return [locked_source(stem, part) for part in range(1, len(drawing_records(manifest)) + 1)]
+    return [locked_source(stem)] if "touched" in manifest else []
+
+
+def drawing_job(data):
+    """(the seed, the names of the pictures it was given) from the job saved inside a drawing that opens (its bytes), or
+    (None, none) when there is no such job."""
+    with Image.open(io.BytesIO(data)) as image:
+        nodes = [(node["class_type"], node["inputs"]) for node in (comfy_graph(image.info.get("prompt")) or {}).values()]
+    seeds = [inputs.get("seed") for kind, inputs in nodes if kind == "KSampler"]
+    if len(seeds) != 1 or type(seeds[0]) is not int:
+        return None, set()
+    return seeds[0], {str(inputs.get("image")) for kind, inputs in nodes if kind == "LoadImage"}
+
+
+def drawn_by(path, data):
+    """The record of the program that drew the drawing at path (data: its bytes), from the recipe file beside it when that
+    names this exact picture, or None. It is information: nothing can check it, on any page."""
+    try:
+        beside = json.loads(path.with_name(f"{path.stem}-recipe.json").read_text())
+    except (OSError, ValueError):
+        return None
+    named = isinstance(beside, dict) and beside.get("picture_sha256") == hashlib.sha256(data).hexdigest()
+    return beside.get("runtime") or None if named else None
 
 
 def locked_drawing(png, manifest, candidate, seed):
@@ -1607,9 +1693,10 @@ def name_clash(story, profile, friends):
         elif RELATIVE not in homes:
             return [f"it has a relative in it, and this child's file in {FAMILIES}/ gives none"]
         names = [profile["name"], *homes.values()]
-        return [f"page {number}'s {key} says {name} by name; it uses their slot, which is how the page knows whose "
-                f"picture to draw from" for number, page in enumerate(story["pages"], 1) for key in PAGE_TEXT
-                for name in names if not is_shared(page) and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", page[key])]
+        return [f"{where}'s {key} says {name} by name; it uses their slot, which is how the page knows whose "
+                f"picture to draw from" for number, whole in enumerate(story["pages"], 1) if not is_shared(whole)
+                for where, page in page_entries(number, whole) for key in PAGE_TEXT
+                for name in names if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", page[key])]
     cast = {member.lower() for page in story["pages"] for member in page["cast"] if member != CHILD}
     if profile["name"].lower() in cast:
         return [f"the child is called {profile['name']}, as a character in the story is"]
@@ -1638,19 +1725,20 @@ def book_sheet_digests(references):
 
 
 def book_page_manifest(name, child_id, number, template_version, render_version, story, profile, canon, sheets,
-                       friends, own_words):
+                       friends, own_words, part=0):
     """Everything a book page's recipe records about how it renders, built from its inputs alone: the personal story
     and its page entry as written (unfilled), the child's whole profile, the whole profile of each friend or grown-up in
     the page's cast (friends: id -> profile, a family's for a family story), the canon, the SHA-256 of each cast
     member's locked sheet (sheets, by (kind, id)), and the family's own words for its pages (own_words, from
     family_roster), or None. A page records the words of them it used: the child's skin, the profile's if the family
-    gives none, and what this page says of anyone in particular.
+    gives none, and what this page says of anyone in particular. With part, 1 or more, it is what a page of that part
+    alone would record, on the page's number and with the page's words for the people in it.
 
     `book-page` writes what this returns; `lock-book-page` and `selftest` rebuild it and compare every key, so editing
     a profile or the story, or re-locking an animal, fails the page locks drawn from what was there. A page keeps the
     picture of a person it was drawn from: re-locking them keeps that lock in earlier/ (keep_earlier).
     """
-    page = story["pages"][number - 1]
+    page = page_entries(number, story["pages"][number - 1])[part][1]
     references = book_references(page, child_id, friends)
     # A friend, like the child, is "the girl" or "the boy" in their picture.
     cast = [(profile["name"], profile["child"]) if kind == "child"
@@ -1664,6 +1752,7 @@ def book_page_manifest(name, child_id, number, template_version, render_version,
     own_words = own_words or {}
     skin = own_words.get(PAGE_SKIN, profile["appearance"]["skin"])
     looks = own_words.get(PAGE_LOOKS, {}).get(name, {}).get(str(number), {}) if "own_look" in template else {}
+    looks = {who: words for who, words in looks.items() if who in map(looks_name, page["cast"])}
     says_skin = LOOKS_CHILD not in looks and child_look(template, page, profile, skin)
     manifest = {"kind": "book-page", "story": name, "child": child_id, "page": number,
                 "story_sha256": story["source"]["content_sha256"],
@@ -1681,6 +1770,39 @@ def book_page_manifest(name, child_id, number, template_version, render_version,
                 "seeds": list(SEEDS)}
     manifest["graph"] = page_graph(manifest, 0, f"storybook/books/{name}/{child_id}/{page_stem(number)}")
     return manifest
+
+
+def part_record(manifest, seed):
+    """What a joined page's recipe records of one part: that part's recipe (book_page_manifest's), at the one seed it was
+    drawn with, whichever that is, where a page has its set of seeds."""
+    return {**{key: value for key, value in manifest.items() if key != "seeds"}, "seed": seed}
+
+
+def joined_page_manifest(name, child_id, number, story, sheets, friends, parts):
+    """Everything a joined page's recipe records before it is locked: the page as the story gives it, everybody's picture
+    (sheets, by (kind, id)), and each part's record."""
+    page = story["pages"][number - 1]
+    return {"kind": "book-page", "story": name, "child": child_id, "page": number,
+            "story_sha256": story["source"]["content_sha256"], "entry": page,
+            "references": [{"kind": kind, "name": ref, "sha256": sheets.get((kind, ref))}
+                           for kind, ref in book_references(page, child_id, friends)], PARTS: parts}
+
+
+def joined_problems(png, manifest, expected, what):
+    """Why png is not a finished picture joined from the drawings locked beside it, or one of those is not the drawing of
+    its part (expected: joined_page_manifest's, from the recipe's inputs); an empty list when they are."""
+    # The parts are compared one by one, and touched_problems says whether the touch-up is a sound record.
+    problems = record_problems(manifest, {**expected, PARTS: manifest[PARTS], "touched": manifest.get("touched")}, what,
+                               {"files"})
+    for part, (record, wanted) in enumerate(zip(manifest[PARTS], expected[PARTS]), 1):
+        drawing = png.with_name(locked_source(png.stem, part))
+        problems += [f"part {part}: {why}" for why in record_problems(record, wanted, what, {"runtime"})]
+        if not drawing.is_file():
+            problems.append(f"{drawing.name} is not on disk, and {png.name} is joined from it")
+            continue
+        problems += [f"part {part}: {why}" for why in render_problems(drawing, wanted, wanted["seed"], page_graph)]
+        problems += touched_problems(png, drawing, manifest.get("touched"))
+    return list(dict.fromkeys(problems))
 
 
 
@@ -1781,26 +1903,38 @@ def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, f
     (id -> profile, the roster, or the child's family, with its own_words) and the cast's current locked sheets, or
     whichever of these earlier sheets (as earlier_sheets gives them) its recipe names; an empty list when it is. A
     touched-up page's drawing is checked just as a plain page is, and the page must be a finished picture that differs
-    from it."""
-    problems = allowlist_problems(manifest)
+    from it; so is every drawing of a joined page."""
+    records = drawing_records(manifest)
+    problems = [why for record in records for why in allowlist_problems(record)]
     name, child_id, number = manifest.get("story"), manifest.get("child"), manifest.get("page")
     story = stories.get(name) if isinstance(name, str) else None
     profile = profiles.get(child_id) if isinstance(child_id, str) else None
     if (story is None or profile is None or type(number) is not int or not 1 <= number <= len(story["pages"])
-            or not template_fits(manifest.get("template_version"), is_family(story))
-            or manifest.get("render_version") not in PAGE_RENDERS):
+            or not records or not all(template_fits(record.get("template_version"), is_family(story))
+                                      and record.get("render_version") in PAGE_RENDERS for record in records)):
         return problems + ["its story, child, page, template_version or render_version is not one the tool knows"]
     problems += name_clash(story, profile, friends)
     if is_family(story) and has_relative(story) and RELATIVE not in home_names(friends):
         return problems
-    if is_shared(story["pages"][number - 1]):
+    page = story["pages"][number - 1]
+    if is_shared(page):
         return problems + ["its page is a people-free picture in the story now, so nothing is drawn for it"]
-    references = book_references(story["pages"][number - 1], child_id, friends)
+    if PARTS in manifest and len(records) != len(page.get(PARTS, [])):
+        return problems + [f"it is joined from {len(records)} drawings, and its page has {len(page.get(PARTS, []))} parts "
+                           f"in the story now"]
+    references = book_references(page, child_id, friends)
     sheets = page_sheet_digests(references, manifest, earlier)
     problems += [f"{ref} has no locked sheet, and this page is drawn from it" for kind, ref in references
                  if sheets[(kind, ref)] is None]
-    expected = book_page_manifest(name, child_id, number, manifest["template_version"], manifest["render_version"],
-                                  story, profile, canon, sheets, friends, own_words)
+    what = "this page, its story, the child, the friends or grown-ups and the cast's locked sheets"
+    build = lambda record, part=0: book_page_manifest(name, child_id, number, record["template_version"],
+                                                      record["render_version"], story, profile, canon, sheets, friends,
+                                                      own_words, part)
+    if PARTS in manifest:
+        return problems + joined_problems(png, manifest, joined_page_manifest(
+            name, child_id, number, story, sheets, friends,
+            [part_record(build(record, part), record.get("seed")) for part, record in enumerate(records, 1)]), what)
+    expected = build(manifest)
     if "touched" in manifest:
         expected["touched"] = manifest["touched"]           # touched_problems says whether it is a sound record
         page, (png, whys) = png, locked_drawing(png, manifest, f"{page_stem(number)}-candidate-{seed}.png", seed)
@@ -1808,8 +1942,7 @@ def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, f
         if png is None:
             return problems
         problems += touched_problems(page, png, manifest["touched"])
-    return problems + rebuild_problems(png, manifest, expected, seed, page_graph,
-                                       "this page, its story, the child, the friends or grown-ups and the cast's locked sheets")
+    return problems + rebuild_problems(png, manifest, expected, seed, page_graph, what)
 
 
 def book_identity(manifest, name, child_id, stem):
@@ -2253,6 +2386,83 @@ def is_current(kind, person_id, digest):
     return png.is_file() and sha256(png) == digest
 
 
+def refuse_taken(locked, stem, names, force):
+    """Exit when a lock of these files (names) can't go into the folder locked: one is there already, without --force, or
+    is a symlink."""
+    targets = [locked / name for name in names] + [locked / f"{stem}.recipe.json"]
+    if any(os.path.lexists(t) for t in targets) and not force:
+        sys.exit(f"{stem} is already locked (use --force to replace it)")
+    if any(t.is_symlink() for t in targets):
+        sys.exit(f"{stem}'s lock is a symlink; a lock writes only real files")
+
+
+def put_lock(space, locked_rel, stem, names, manifest, keep=None):
+    """Finish the checked lock that is ready in the staging folder (space / "lock": these files, names), with its recipe,
+    and put it in place of the one there. keep is commit_lock's. Caller holds art_lock."""
+    locked, tmp = STORYBOOK / locked_rel, space / "lock"
+    manifest["files"] = {name: sha256(tmp / name) for name in names}
+    (tmp / f"{stem}.recipe.json").write_text(json.dumps(manifest, indent=1))
+    if keep:
+        keep(space, manifest["files"][f"{stem}.png"])
+    mine = {*names, f"{stem}.recipe.json", *(path.name for path in owned_extras(locked, stem))}
+    try:
+        replace_lock(locked, tmp, mine, space / "locked")
+    except OSError as error:
+        sys.exit(f"{locked_rel} can't be replaced in one step here, so nothing was changed ({error})")
+    finally:
+        drop_earlier(space)
+
+
+def report_lock(locked_rel, stem, names):
+    print(f"locked {locked_rel}/{stem}.png" + "".join(f" + {name}" for name in names if name != f"{stem}.png")
+          + " + .recipe.json")
+
+
+def report_changed(changed, source):
+    """Say how many pixels of a touched-up picture differ from its source (changed: pixels_changed's)."""
+    print(f"{changed[0]:,} of {changed[1]:,} pixels ({changed[0] / changed[1]:.2%}) differ from {source}")
+
+
+def commit_joined_page(locked_rel, stem, paths, touched, force, recipe, check):
+    """Lock a finished picture (touched: its bytes and its note) that was joined by hand from the drawings at paths, as
+    locked_rel/<stem>.png with the drawings beside it, once check(staged png, recipe) finds nothing wrong with the
+    staged copy. recipe(the staged drawings) builds the joined page's recipe."""
+    locked = real_folder(locked_rel)
+    names = [*(locked_source(stem, part) for part in range(1, len(paths) + 1)), f"{stem}.png"]
+    with art_lock():
+        refuse_taken(locked, stem, names, force)
+        try:
+            drawings = [path.read_bytes() for path in paths]
+        except OSError as error:
+            sys.exit(f"a drawing can't be read ({error})")
+        unusable = [f"{path.name}: {why}" for path, data in zip(paths, drawings) for why in picture_problems(data) or (
+            ["it has no drawing job saved inside it, so nothing says what it was drawn from"]
+            if drawing_job(data)[0] is None else [])]
+        if unusable:
+            sys.exit("a drawing can't be used: " + "; ".join(unusable))
+        programs = [drawn_by(path, data) for path, data in zip(paths, drawings)]
+        with staging(locked) as space:
+            tmp = space / "lock"
+            tmp.mkdir()
+            for name, data in zip(names, [*drawings, touched[0]]):
+                (tmp / name).write_bytes(data)
+            manifest = recipe([tmp / name for name in names[:-1]])
+            manifest["touched"] = touched_record(touched[1])
+            for record, program in zip(manifest[PARTS], programs):
+                record.update({"runtime": program} if program else {})
+            problems = check(tmp / f"{stem}.png", manifest)
+            if problems:
+                sys.exit("the joined page can't be locked from these drawings, one for each part in the parts' order: "
+                         + "; ".join(problems))
+            changed = [pixels_changed(data, touched[0]) for data in drawings]
+            put_lock(space, locked_rel, stem, names, manifest)
+    report_lock(locked_rel, stem, names)
+    for path, count, program in zip(paths, changed, programs):
+        report_changed(count, path.name)
+        if not program:
+            print(f"no recipe beside {path.name} names that picture, so what drew it is not recorded")
+
+
 def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, reshape=None, touched=None, keep=None):
     """Lock the draft candidate at seed as locked_rel/<stem>.png with its recipe, once check(staged png, recipe)
     finds nothing wrong with the staged copy; a two-stage sheet locks its text render beside it, as
@@ -2281,11 +2491,7 @@ def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, resha
             if not draft.is_file():
                 sys.exit(f"{drafts_rel}/{draft.name} is missing -- run `{'' if record else 'reshape-'}{command}` again")
         names = [name for _, name, _ in files] + ([f"{stem}.png"] if touched else [])
-        targets = [locked / name for name in names] + [locked / f"{stem}.recipe.json"]
-        if any(os.path.lexists(t) for t in targets) and not force:
-            sys.exit(f"{stem} is already locked (use --force to replace it)")
-        if any(t.is_symlink() for t in targets):
-            sys.exit(f"{stem}'s lock is a symlink; a lock writes only real files")
+        refuse_taken(locked, stem, names, force)
         manifest.update(chosen_seed=seed, source=f"{drafts_rel}/{candidate.name}",
                         **({"reshape": reshape} if reshape else {}),
                         **({"touched": touched_record(touched[1])} if touched else {}))
@@ -2309,33 +2515,23 @@ def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, resha
                           f"{candidate.name} is not the render its recipe describes: ") + "; ".join(problems))
             changed = (pixels_changed((tmp / locked_source(stem)).read_bytes(), touched[0], reshape) if touched
                        else None)
-            manifest["files"] = {name: sha256(tmp / name) for name in names}
-            (tmp / f"{stem}.recipe.json").write_text(json.dumps(manifest, indent=1))
-            if keep:
-                keep(space, manifest["files"][f"{stem}.png"])
-            mine = {path.name for path in targets + owned_extras(locked, stem)}
-            try:
-                replace_lock(locked, tmp, mine, space / "locked")
-            except OSError as error:
-                sys.exit(f"{locked_rel} can't be replaced in one step here, so nothing was changed ({error})")
-            finally:
-                drop_earlier(space)
-    print(f"locked {locked_rel}/{stem}.png" + "".join(f" + {name}" for name in names if name != f"{stem}.png")
-          + " + .recipe.json")
+            put_lock(space, locked_rel, stem, names, manifest, keep)
+    report_lock(locked_rel, stem, names)
     if changed:
-        print(f"{changed[0]:,} of {changed[1]:,} pixels ({changed[0] / changed[1]:.2%}) differ from "
-              f"{draft_reshaped(stem, seed) if reshape else candidate.name}")
+        report_changed(changed, draft_reshaped(stem, seed) if reshape else candidate.name)
 
 
 def owned_extras(locked, stem):
-    """The text render and the source beside locked/<stem>.png that the lock there now records among its files."""
+    """The text render and the sources beside locked/<stem>.png that the lock there now records among its files."""
     try:
         recipe = json.loads((locked / f"{stem}.recipe.json").read_text())
     except (OSError, ValueError):
         return []
     files = recipe.get("files") if isinstance(recipe, dict) else None
-    return [locked / name for name in (locked_render(stem), locked_source(stem))
-            if isinstance(files, dict) and name in files and (locked / name).is_file()]
+    if not isinstance(files, dict):
+        return []
+    return [locked / name for name in sorted({locked_render(stem), locked_source(stem), *page_sources(recipe, stem)})
+            if name in files and (locked / name).is_file()]
 
 
 def cmd_lock(args):
@@ -2768,19 +2964,46 @@ def write_book_proof(args, output, recipes, references, sheets, profile, number,
 
 def cmd_lock_book_page(args):
     canon, story, profile, friends, own_words, number = book_inputs(args)
-    stem = page_stem(number)
-    replaced = STORYBOOK / book_folder(args.story, args.child, "locked") / f"{stem}.recipe.json"
+    stem, locked, page = page_stem(number), book_folder(args.story, args.child, "locked"), story["pages"][number - 1]
+    replaced, touched = STORYBOOK / locked / f"{stem}.recipe.json", touched_input(args)
 
     def earlier():
         # Only what the page this replaces was drawn from: a new page is drawn from the current pictures.
         used, _ = pages_drawn_from()
         return {sheet for sheet in earlier_sheets() if replaced in used.get(sheet, ())}
-    commit_lock(book_folder(args.story, args.child, "drafts"), book_folder(args.story, args.child, "locked"), stem,
-                args.seed, args.force, f"book-page {args.story} {args.child} {number}",
-                lambda staged, manifest: book_identity(manifest, args.story, args.child, stem)
-                + book_page_embedded_problems(staged, manifest, args.seed, canon, {args.story: story},
-                                              {args.child: profile}, friends, own_words, earlier()),
-                touched=touched_input(args))
+
+    def check(staged, manifest):
+        return book_identity(manifest, args.story, args.child, stem) + book_page_embedded_problems(
+            staged, manifest, args.seed, canon, {args.story: story}, {args.child: profile}, friends, own_words, earlier())
+
+    def joined(drawings):
+        # A part has no draft recipe: which of today's templates or an earlier one it was drawn on, and whose earlier
+        # picture it was given, are read from the jobs. check then rebuilds everything from what is recorded here.
+        jobs, kept = [drawing_job(drawing.read_bytes()) for drawing in drawings], earlier()
+        given = set().union(*(names for _, names in jobs))
+        sheets = page_sheet_digests(book_references(page, args.child, friends), {"references": [
+            {"kind": kind, "name": ref, "sha256": digest} for kind, ref, digest in kept
+            if reference_name(digest) in given]}, kept)
+        versions = [version for version in reversed(PAGE_TEMPLATES) if template_fits(version, is_family(story))]
+        parts = []
+        for part, (drawing, (seed, _)) in enumerate(zip(drawings, jobs), 1):
+            tries = [part_record(book_page_manifest(args.story, args.child, number, version, PAGE_RENDER, story, profile,
+                                                    canon, sheets, friends, own_words, part), seed)
+                     for version in versions]
+            parts.append(next((made for made in tries if not render_problems(drawing, made, seed, page_graph)), tries[0]))
+        return joined_page_manifest(args.story, args.child, number, story, sheets, friends, parts)
+
+    if args.drawing is None:
+        commit_lock(book_folder(args.story, args.child, "drafts"), locked, stem, args.seed, args.force,
+                    f"book-page {args.story} {args.child} {number}", check, touched=touched)
+        return
+    parts = len(page.get(PARTS, []))
+    if len(args.drawing) != parts:
+        sys.exit(f"page {number} of {args.story} is in {parts} parts, so it takes {parts} drawings, in the parts' order"
+                 if parts else f"page {number} of {args.story} is not in parts, so it takes --seed and not --drawing")
+    if touched is None:
+        sys.exit("--drawing needs --touched and --note too: no one drawing is the finished page")
+    commit_joined_page(locked, stem, args.drawing, touched, args.force, joined, check)
 
 
 def reportlab():
@@ -3043,7 +3266,7 @@ def lock_folder_problems(folder, kind, recipe_problems, owns=lambda manifest, pn
             owners.setdefault(folder / file_name, []).append(recipe)
             if (folder / file_name).is_file() and sha256(folder / file_name) != digest:
                 problems.append((recipe, f"{file_name} has changed since it was locked (sha256 differs)"))
-        if manifest.get("chosen_seed") not in SEEDS:
+        if PARTS not in manifest and manifest.get("chosen_seed") not in SEEDS:
             problems.append((recipe, f"its chosen_seed {manifest.get('chosen_seed')!r} is not one of the rendered seeds"))
         if not png.is_file():
             problems.append((recipe, f"{png.name} is not on disk"))
@@ -3212,12 +3435,11 @@ def book_lock_problems(name, child_id, canon, stories, profiles, friends, own_wo
             whys += book_page_embedded_problems(png, manifest, manifest.get("chosen_seed"), canon, stories, profiles,
                                                 friends, own_words, earlier)
             drafted = f"{book_folder(name, child_id, 'drafts')}/{stem}-candidate-{manifest.get('chosen_seed')}.png"
-            if manifest.get("source") != drafted:
+            if PARTS not in manifest and manifest.get("source") != drafted:
                 whys.append("its recorded source is not the draft lock copies for it")
         return whys
     return lock_folder_problems(STORYBOOK / book_folder(name, child_id, "locked"), "book page", book_lock,
-                                lambda manifest, png: {png.name} | (
-                                    {locked_source(png.stem)} if "touched" in manifest else set()))
+                                lambda manifest, png: {png.name, *page_sources(manifest, png.stem)})
 
 
 def child_and_book_problems(canon):
@@ -3360,7 +3582,10 @@ def main():
             bp.add_argument("--render-version", choices=tuple(PAGE_RENDERS),
                             help="render an isolated comparison set at this version, leaving normal drafts unchanged")
         if command == "lock-book-page":
-            bp.add_argument("--seed", type=int, required=True)
+            drawn = bp.add_mutually_exclusive_group(required=True)
+            drawn.add_argument("--seed", type=int)
+            drawn.add_argument("--drawing", type=Path, action="append",
+                               help="the drawing of one part of a page in parts; once for each part, in their order")
             bp.add_argument("--force", action="store_true")
             touchable(bp)
     compare = sub.add_parser("compare-book-page", help="write V1 and an alternative as a matched draft pair outside the storybook")

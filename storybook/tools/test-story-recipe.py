@@ -3974,6 +3974,11 @@ def dotted(path, *dots):
     return png_bytes(image)
 
 
+def dotted_bytes(data, *dots):
+    """dotted, for a picture that is its bytes."""
+    return dotted(io.BytesIO(data), *dots)
+
+
 TOUCH_NOTE = "Took the blush off; the operator said \u201cyes, that one\u201d"
 
 
@@ -4630,6 +4635,383 @@ def case_touched_book_pages(root):
     path.write_text(json.dumps({**json.loads(path.read_text()), "touched": touch}))
     code, out = run(root, "selftest")
     check("a public story's page can't claim a touch-up", code and "it records touched, which the tool does not" in out, out[-200:])
+
+
+PARTS = [{"cast": [CHILD, HOME1], "place": "a hallway with a red rug", "scene": "{picture1} leans on {picture2}"},
+         {"cast": [HOME2], "place": "the same hallway", "scene": "{home2} stands up straight, laughing"}]
+
+
+def parted(root, parts=PARTS, number=4):
+    """The family story, with these parts for one of its pages, or none."""
+    story = json.loads((root / "personal-stories" / f"{FAMILY_STORY}.json").read_text())
+    page = {key: value for key, value in story["pages"][number - 1].items() if key != "parts"}
+    story["pages"][number - 1] = {**page, **({"parts": parts} if parts else {})}
+    return story_file(root, story)
+
+
+def part_drawn(root, part, seed, *options, words=None, change=lambda script: script):
+    """(a part's drawing, the recipe it was drawn from), made as they really are: on another copy of the storybook, with
+    that part as its page 4, at any seed. words: what the family says there of the people in it."""
+    with tempfile.TemporaryDirectory(prefix="story-part-") as tmp:
+        copy = Path(tmp) / "storybook"
+        shutil.copytree(root, copy)
+        script, family = copy / "tools/story-recipe.py", copy / "families/kennedi.json"
+        script.write_text(change(script.read_text()))
+        roles = {key: value for key, value in json.loads(family.read_text()).items() if key != "page_looks"}
+        family.write_text(json.dumps({**roles, **({"page_looks": {FAMILY_STORY: {"4": words}}} if words else {})}))
+        story = parted(copy, None)
+        story["pages"][3] = {**part, "time": story["pages"][3]["time"]}
+        story_file(copy, story)
+        comfy = commanded(copy, ("book-page", FAMILY_STORY, "kennedi", 4, *options))
+        recipe = next((copy / family_folder("kennedi", "")).rglob("page-04-recipe.json")).read_text()
+    graph = comfy.sent[0]
+    next(node for node in graph.values() if node["class_type"] == "KSampler")["inputs"]["seed"] = seed
+    return FakeComfy.render(graph, comfy.uploads), json.loads(recipe)
+
+
+def join(root, drawings, finished, *options, note=TOUCH_NOTE, number=4, beside=()):
+    """Lock a page as finished, joined from these drawings. beside: {file name: text} to put next to them."""
+    with tempfile.TemporaryDirectory(prefix="story-join-") as tmp:
+        given = []
+        for name, data in zip(("one.png", "two.png", "three.png"), drawings):
+            (Path(tmp) / name).write_bytes(data)
+            given += ["--drawing", Path(tmp) / name]
+        for name, text in dict(beside).items():
+            (Path(tmp) / name).write_text(text)
+        (Path(tmp) / "finished.png").write_bytes(finished)
+        return run(root, "lock-book-page", FAMILY_STORY, "kennedi", number, *given, "--touched", Path(tmp) / "finished.png",
+                   "--note", note, *options)
+
+
+def case_page_parts_check(root):
+    """What a page's parts may hold: each passes a page's own rules, and between them they show everybody on it."""
+    module, friends = tool(root), {p.stem: json.loads(p.read_text()) for p in sorted((root / "friends").glob("*.json"))}
+    canon, story = module.load_canon(), family_in(root)
+    one, two = PARTS
+
+    def problems(parts, story=story, number=4, personal=True, **changes):
+        pages = [{**page, **({"parts": parts, **changes} if n == number else {})} for n, page in enumerate(story["pages"], 1)]
+        return module.story_problems({**story, "pages": pages}, canon, personal=personal, friends=friends)
+
+    for label, parts in [("two parts", PARTS), ("three", [one, two, {**two, "scene": "{home2} waves"}]),
+                         ("somebody in two of them", [one, {**two, "cast": [HOME2, HOME1], "scene": "{home2} hugs {home1}"}]),
+                         ("a part of everybody", [{**one, "cast": [CHILD, HOME1, HOME2], "scene": "{name}, {home1}, {home2}"}, two])]:
+        check(f"a page with {label} is fine", not problems(parts), problems(parts))
+    changed = lambda n, **how: [{**part, **(how if at == n else {})} for at, part in enumerate(PARTS, 1)]
+    for label, parts, why in [
+            ("one part", [one], "page 4's parts are not two or more"), ("no parts in its list", [], "are not two or more"),
+            ("parts that aren't a list", {"1": one, "2": two}, "are not two or more"), ("a number for its parts", 2, "are not two or more"),
+            ("a part that isn't an object", [one, ["cast", "place", "scene"]], "each exactly ['cast', 'place', 'scene']"),
+            ("a time of a part's own", changed(2, time="day"), "each exactly ['cast', 'place', 'scene']"),
+            ("no place in a part", [one, {"cast": [HOME2], "scene": "{home2} hums"}], "each exactly ['cast', 'place', 'scene']"),
+            ("parts within a part", changed(1, parts=PARTS), "each exactly ['cast', 'place', 'scene']"),
+            ("somebody left out", [one, {**one, "scene": "{name} hugs {home1}"}], "page 4 has {home2}, who is in none of its parts"),
+            ("somebody extra", changed(2, cast=[HOME2, KIN], scene="{home2} hugs {relative}"),
+             "page 4's part 2 has {relative}, who is not on the page"),
+            ("nobody in a part", changed(2, cast=[]), "page 4's part 2's cast [] is not one to three"),
+            ("a cast that isn't a list", changed(2, cast=HOME2), "page 4's part 2's cast '{home2}' is not one to three"),
+            ("a number for a part's cast", changed(2, cast=2), "page 4's part 2's cast 2 is not one to three"),
+            ("a stranger in a part", changed(2, cast=[HOME2, "Maya"], scene="{home2} waves to Maya"), "who is not one of"),
+            ("a part whose scene leaves somebody out", changed(2, scene="a coat hangs there"),
+             "page 4's part 2's cast has {home2} but its scene never names them"),
+            ("a part whose scene has somebody it doesn't cast", changed(2, scene="{home2} waves to {home1}"),
+             "page 4's part 2's place or scene names {home1}, who is not in its cast"),
+            ("a part that fills in the child without casting them", changed(2, scene="{home2} sees {name}"),
+             "page 4's part 2's scene fills in name"),
+            ("a blank scene in a part", changed(1, scene=" "), "page 4's part 1 has no scene"),
+            ("the moon in a part", changed(1, place="a moonlit hallway"), "page 4's part 1's place says 'moon'"),
+            ("a picture nobody is in, in a part", changed(1, scene="{picture1}, {picture2}, {picture3}"),
+             "page 4's part 1's scene uses {picture3} but its cast has 2")]:
+        found = problems(parts)
+        check(f"a page with {label} is refused", any(why in found_why for found_why in found), found)
+    found = problems([one], scene="{name} hums")
+    check("a page whose parts are refused is still checked as a whole", len(found) == 3 and sum(
+        "page 4's cast has" in why for why in found) == 2, found)
+    check("only one thing is said of one mistake", len(problems([one, {**one, "scene": "{name} hugs {home1}"}])) == 1)
+    shared = {**story, "pages": [*story["pages"][:3], {"shared": "porch", "parts": PARTS}]}
+    check("a people-free page can't have parts", module.story_problems(shared, canon, personal=True, friends=friends) == [
+        "page 4 is not exactly ['cast', 'place', 'scene', 'time'], or ['shared'] alone"])
+    named = {**story, "pages": [*story["pages"][:3], {**story["pages"][3], "parts": changed(2, scene="{home2}, Papa Ben, hums")}]}
+    family = module.load_family("kennedi", module.load_child("kennedi"))[0]
+    check("a part that says a grown-up's name outright is refused for that family", [why.split(";")[0] for why in module.name_clash(
+        named, module.load_child("kennedi"), family)] == ["page 4's part 2's scene says Papa Ben by name"])
+
+    book = json.loads((root / "personal-stories" / f"{BOOK}.json").read_text())
+    number, page = next((n, page) for n, page in enumerate(book["pages"], 1) if len(page["cast"]) > 1 and CHILD in page["cast"])
+    split = [{"cast": [who], "place": page["place"], "scene": f"{'{name}' if who == CHILD else who} waves"} for who in page["cast"]]
+    split = [{**part, "place": "a field"} for part in split]
+    check("a story that isn't a family story can have parts too", not problems(split, book, number), problems(split, book, number))
+    check("and leaves nobody out either", any("in none of its parts" in why for why in problems([split[0]] * 2, book, number)))
+    daily = json.loads(next((root / "stories").glob("*.json")).read_text())
+    daily["pages"][0]["parts"] = PARTS
+    check("a public story's page can't have parts", any("page 1 is not exactly" in why for why in module.story_problems(daily, canon)))
+
+
+def case_joined_pages(root):
+    """A page in parts is locked as the picture joined from a drawing of each, with every drawing and its own record; the
+    book prints the finished picture, and anything else is refused."""
+    family_in(root)
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    story = parted(root)
+    folder, path = root / family_folder("kennedi", "locked"), root / "personal-stories" / f"{FAMILY_STORY}.json"
+    (one, first), (two, second) = (part_drawn(root, part, seed) for part, seed in zip(PARTS, (17, 9001)))
+    art = Image.open(io.BytesIO(one)).convert("RGB")
+    art.paste((10, 200, 30), (300, 300, 500, 500))
+    art, both = png_bytes(art), [one, two]
+    bare = png_bytes(Image.open(io.BytesIO(two)).convert("RGB"))
+    small = png_bytes(Image.new("RGB", (1327, 1328), "red"))
+    other, _ = part_drawn(root, {**PARTS[1], "scene": "{home2} sits down, laughing"}, 9001)
+    fast, _ = part_drawn(root, PARTS[1], 9001, "--render-version", "v3")
+
+    def refusals(when):
+        before = folder_state(folder)
+        for label, drawings, finished, note, why in [
+                ("the drawings in the wrong order", both[::-1], art, TOUCH_NOTE, "part 1: its embedded graph is not the one"),
+                ("the same drawing twice", [one, one], art, TOUCH_NOTE, "part 2: its embedded graph is not the one"),
+                ("a drawing of other words", [one, other], art, TOUCH_NOTE, "part 2: its embedded graph is not the one"),
+                ("a faster comparison drawing", [one, fast], art, TOUCH_NOTE, "part 2: its embedded graph is not the one"),
+                ("one drawing", [one], art, TOUCH_NOTE, "is in 2 parts, so it takes 2 drawings"),
+                ("three drawings", [one, two, two], art, TOUCH_NOTE, "is in 2 parts, so it takes 2 drawings"),
+                ("a drawing without its job", [one, bare], art, TOUCH_NOTE, "two.png: it has no drawing job saved inside it"),
+                ("a drawing of another size", [one, small], art, TOUCH_NOTE, "two.png: it is a 1327 by 1328 PNG"),
+                ("a JPEG as a drawing", [painting("red", form="JPEG"), two], art, TOUCH_NOTE, "one.png: it is a 1328 by 1328 JPEG"),
+                ("a drawing cut off", [one, two[:len(two) // 2]], art, TOUCH_NOTE, "two.png: it is not a picture that opens"),
+                ("the first drawing as the finished picture", both, dotted_bytes(one), TOUCH_NOTE, "nothing in it is touched up"),
+                ("the second drawing as the finished picture", both, two, TOUCH_NOTE, "nothing in it is touched up"),
+                ("a finished picture of another size", both, small, TOUCH_NOTE, "page-04.png: it is a 1327 by 1328 PNG"),
+                ("a blank note", both, art, " ", "the note is blank")]:
+            code, out = join(root, drawings, finished, "--force", note=note)
+            check(f"a joined page refused {when}, with nothing written: {label}", code and why in out and "Traceback" not in out
+                  and folder_state(folder) == before, out[-300:])
+        files = {"one.png": one, "two.png": two, "touched.png": art}
+        for name, data in files.items():
+            (root / name).write_bytes(data)
+        page, given = ("lock-book-page", FAMILY_STORY, "kennedi", 4), ("--drawing", root / "one.png", "--drawing", root / "two.png")
+        touch = ("--touched", root / "touched.png", "--note", "x")
+        for label, args, why in [
+                ("--drawing without --touched and --note", (*page, *given), "--drawing needs --touched and --note too"),
+                ("--drawing with a note alone", (*page, *given, "--note", "x"), "go together"),
+                ("--drawing and --seed", (*page, "--seed", 72, *given, *touch), "not allowed with argument"),
+                ("neither --drawing nor --seed", (*page, *touch), "one of the arguments --seed --drawing is required"),
+                ("a drawing that isn't there", (*page, *given[:3], root / "nowhere.png", *touch), "a drawing can't be read"),
+                ("a page that isn't in parts", (*page[:3], 3, *given, *touch), "page 3 of two-front-doors is not in parts")]:
+            code, out = run(root, *args, "--force")
+            check(f"a joined page refused {when}, with nothing written: {label}", code and why in out and "Traceback" not in out
+                  and folder_state(folder) == before, out[-300:])
+        for name in files:
+            (root / name).unlink()
+
+    refusals("with nothing locked")
+    check("and no lock folder is made by any of them", not folder.exists())
+    program = {"schema": 2, "system": {"comfyui_version": "an earlier one"}}
+    beside = {"one-recipe.json": json.dumps({"picture_sha256": sha(one), "runtime": program}),
+              "two-recipe.json": json.dumps({"picture_sha256": sha(one), "runtime": program})}
+    code, out = join(root, both, art, beside=beside)
+    held = folder_state(folder)
+    recipe = json.loads(held.get("page-04.recipe.json", "{}"))
+    check("a joined page is locked with every drawing, byte for byte", not code and set(held) == {
+        "page-04.png", "page-04-source-1.png", "page-04-source-2.png", "page-04.recipe.json"} and held["page-04.png"] == art
+        and [held["page-04-source-1.png"], held["page-04-source-2.png"]] == both, out)
+    check("its recipe has the story's whole page, the note, everybody's picture and the SHA-256 of every file",
+          recipe["entry"] == story["pages"][3] and recipe["touched"]["note"] == TOUCH_NOTE and recipe["files"] == {
+              name: sha(data) for name, data in held.items() if name.endswith(".png")}
+          and [(who["kind"], who["name"], who["sha256"]) for who in recipe["references"]] == [
+              ("child", "kennedi", sha((root / CHILD_LOCKED / "kennedi.png").read_bytes())),
+              *(("grownup", who, sha((root / GROWNUP_LOCKED / f"{who}.png").read_bytes())) for who in (WOMAN, MAN))])
+    drawn = {"seeds", "set_writer", "comfyui_version", "runtime", "candidates"}
+    check("each part's record is what its drawing's own recipe says, at the drawing's own seed", [
+        {key: value for key, value in part.items() if key != "runtime"} for part in recipe["parts"]] == [
+        {**{key: value for key, value in made.items() if key not in drawn}, "seed": seed}
+        for made, seed in ((first, 17), (second, 9001))], [sorted(part) for part in recipe["parts"]])
+    check("what drew a picture is kept when the recipe beside it names that picture, and it says when none does",
+          [part.get("runtime") for part in recipe["parts"]] == [program, None]
+          and "no recipe beside two.png names that picture" in out and "beside one.png" not in out, out)
+    check("it says how much of the page each drawing is", "40,000 of 1,763,584 pixels (2.27%) differ from one.png" in out
+          and "differ from two.png" in out, out)
+    code, out = run(root, "selftest")
+    check("selftest passes with it", not code and "1 book page locks" in out and "; 0 problems" in out, out[-300:])
+    code, out = join(root, both, art, beside=beside)
+    check("a joined page already locked is refused without --force", code and "already locked" in out
+          and folder_state(folder) == held, out)
+    code, out = join(root, both, art, "--force", beside=beside)
+    check("the same drawings, picture and note make the same lock again", not code and folder_state(folder) == held, out)
+    refusals("over a joined lock")
+
+    family_pages(root, "kennedi", 1, 2, 3)
+    rest = {name: data for name, data in folder_state(folder).items() if "page-04" not in name}
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        def book(name):
+            return (*run(root, "make-book", FAMILY_STORY, "kennedi", "--cover", 4, "--output", Path(tmp) / name), Path(tmp) / name)
+
+        code, out, output = book("book.pdf")
+        poppler("pdftoppm", "-r", 72, "-png", output, Path(tmp) / "shown")
+        shown = [Image.open(file).convert("RGB") for file in sorted(Path(tmp).glob("shown-*.png"))]
+        check("the book prints the finished picture and no drawing", not code and len(shown) == 5
+              and near(shown[4].getpixel((130, 130)), (10, 200, 30)) and near(shown[0].getpixel((130, 310)), (10, 200, 30)), out)
+
+        def caught(label, why):
+            code, out = run(root, "selftest")
+            check(f"selftest catches a joined page with {label}", code and why in out and "Traceback" not in out, out[-400:])
+            code, out, output = book("refused.pdf")
+            check(f"make-book refuses a joined page with {label}", code and "Traceback" not in out and not output.exists()
+                  and ("the locked pages fail their checks" in out or "is missing locked pages 4;" in out), out[-300:])
+            for file in folder.iterdir():
+                file.unlink()
+            for name, data in {**rest, **held}.items():
+                (folder / name).write_bytes(data)
+
+        for name in ("page-04.png", "page-04-source-1.png", "page-04-source-2.png"):
+            (folder / name).write_bytes(held[name][:-1] + bytes([held[name][-1] ^ 1]))
+            caught(f"one byte changed in {name}", f"{name} has changed since it was locked")
+            (folder / name).unlink()
+            caught(f"{name} missing", f"{name} is not on disk")
+        (folder / "page-04-source-3.png").write_bytes(two)
+        caught("an extra drawing", "page-04-source-3.png: no recipe owns it")
+
+        def recorded(label, why, **changes):
+            changed = {key: value for key, value in {**recipe, **changes}.items() if value is not None}
+            (folder / "page-04.recipe.json").write_text(json.dumps(changed))
+            caught(label, why)
+        parts, files = recipe["parts"], recipe["files"]
+        recorded("one letter changed in its note", "its note has changed", touched={**recipe["touched"], "note": TOUCH_NOTE[:-1] + "!"})
+        recorded("no record of the touch-up", "does not record touched", touched=None)
+        recorded("another person's picture in its references", "its recorded references is not", references=recipe["references"][::-1])
+        recorded("a seed of the whole page", "it records chosen_seed", chosen_seed=72)
+        recorded("only one part", "a book page lock owns page-04-source-1.png, page-04.png", parts=parts[:1])
+        recorded("no parts", "is not one the tool knows", parts=[])
+        recorded("parts that are only 'yes'", "is not one the tool knows", parts="yes")
+        recorded("a drawing its files don't name", "it records files", files={
+            name: digest for name, digest in files.items() if "source-2" not in name})
+        # Each drawing must still be its part's, whatever the digests say.
+        for name, data in (("page-04-source-1.png", two), ("page-04-source-2.png", one)):
+            (folder / name).write_bytes(data)
+        recorded("its drawings swapped", "part 1: its embedded graph is not the one", files={
+            **files, "page-04-source-1.png": sha(two), "page-04-source-2.png": sha(one)})
+        (folder / "page-04.png").write_bytes(two)
+        recorded("a drawing as its finished picture", "nothing in it is touched up", files={**files, "page-04.png": sha(two)})
+        # One selftest for each: every key of a part's record, changed and gone.
+        missed = []
+        for key in second:
+            for value in ([None, "changed"] if key not in drawn else []):
+                part = {k: v for k, v in {**parts[1], key: value}.items() if v is not None}
+                (folder / "page-04.recipe.json").write_text(json.dumps({**recipe, "parts": [parts[0], part]}))
+                code, out = run(root, "selftest")
+                missed += [(key, value)] if not code or "page-04.recipe.json" not in out or "Traceback" in out else []
+        check("selftest catches every key of a part's record, changed or missing", not missed, missed)
+        recorded("another seed in a part", "part 2: it was rendered at seed 9001, not 72", parts=[parts[0], {**parts[1], "seed": 72}])
+        recorded("a model that isn't allowed in a part", "'flux1-dev.gguf'} is not on the licence allowlist", parts=[
+            parts[0], {**parts[1], "models": [{"role": "unet", "file": "flux1-dev.gguf"}]}])
+        recorded("something extra in a part", "part 2: it records candidates", parts=[parts[0], {**parts[1], "candidates": {}}])
+
+        for label, parts, why in [("its page changed", [PARTS[0], {**PARTS[1], "place": "a kitchen"}], "its recorded entry is not"),
+                                  ("its page in three parts now", [*PARTS, PARTS[1]], "and its page has 3 parts in the story now"),
+                                  ("its page in no parts now", None, "and its page has 0 parts in the story now")]:
+            parted(root, parts)
+            caught(label, why)
+        parted(root)
+
+    commanded(root, ("book-page", FAMILY_STORY, "kennedi", 4))
+    seeded = ("lock-book-page", FAMILY_STORY, "kennedi", 4, "--seed", 83)
+    code, out = run(root, *seeded)
+    check("one drawing of the page is refused over a joined lock without --force", code and "already locked" in out, out)
+    code, out = run(root, *seeded, "--force")
+    plain = folder_state(folder)
+    check("a page in parts can still be locked as one drawing, which takes the joined lock's files away", not code
+          and set(plain) == {*rest, "page-04.png", "page-04.recipe.json"} and not run(root, "selftest")[0], out)
+    check("that recipe says nothing of the parts", "parts" not in plain["page-04.recipe.json"].decode())
+    parted(root, None)
+    check("so it holds without them", not run(root, "selftest")[0])
+    parted(root)
+    refusals("over a plain lock")
+    touched = touched_up(root, seeded[:4], art, "--force", seed=83)
+    check("nor is anything of a touched-up page left when a joined one replaces it", not touched[0] and "page-04-source.png"
+          in folder_state(folder) and not join(root, both, art, "--force", beside=beside)[0]
+          and folder_state(folder) == {**rest, **held}, touched[1])
+    path.write_text(json.dumps({**json.loads(path.read_text()), "pages": story["pages"][:3] + [{"shared": "porch"}]}))
+    code, out = run(root, "selftest")
+    check("a joined page whose page is a people-free picture now is caught", code and "people-free picture in the story now" in out)
+
+
+def case_joined_page_people(root):
+    """A joined page is drawn from everybody's approved picture and the family's own words, part by part, and keeps the
+    pictures it was drawn from when one is replaced."""
+    family_in(root)
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    parted(root)
+    folder, family = root / family_folder("kennedi", "locked"), root / "families/kennedi.json"
+    words = {"child": "tan skin, and two short braids", "home2": "a flat grey hat"}
+    family.write_text(json.dumps({**json.loads(family.read_text()), "page_looks": {FAMILY_STORY: {"4": words}}}))
+    pairs = zip(PARTS, (17, 9001), ({"child": words["child"]}, {"home2": words["home2"]}))
+    one, two = (part_drawn(root, part, seed, words=theirs)[0] for part, seed, theirs in pairs)
+    recipe = lambda: json.loads((folder / "page-04.recipe.json").read_text())
+    art = dotted_bytes(one, (700, 700))
+    code, out = join(root, [one, two], art)
+    check("each part has the family's words for the people in it, and no others", not code and [
+        part["page_looks"] for part in recipe()["parts"]] == [{"child": words["child"]}, {"home2": words["home2"]}]
+        and "a flat grey hat" not in recipe()["parts"][0]["prompt"] and "a flat grey hat" in recipe()["parts"][1]["prompt"]
+        and not run(root, "selftest")[0], out[-300:])
+    family.write_text(family.read_text().replace("grey hat", "green hat"))
+    code, out = run(root, "selftest")
+    check("changing the words for somebody in one part undoes the page, by that part", code
+          and "part 2: its recorded page_looks" in out and "part 1: " not in out, out[-400:])
+    code, out = join(root, [one, two], art, "--force")
+    check("and a drawing of the old words can't be locked", code and "part 2: its embedded graph" in out, out[-300:])
+    family.write_text(family.read_text().replace("green hat", "grey hat"))
+
+    # A drawing made before the page template changed can still be joined; each part says which one it was drawn on.
+    older = part_drawn(root, PARTS[0], 5, change=lambda script: on_template(script, "v4"))[0]
+    say = json.loads(family.read_text())
+    family.write_text(json.dumps({**say, "page_looks": {FAMILY_STORY: {"4": {"home2": words["home2"]}}}}))
+    code, out = join(root, [older, two], art, "--force")
+    check("a drawing on the template before this one is accepted", not code and [part["seed"] for part in recipe()["parts"]] == [
+        5, 9001] and not run(root, "selftest")[0], out[-300:])
+    oldest = part_drawn(root, PARTS[0], 5, change=lambda script: on_template(script, "v3"))[0]
+    code, out = join(root, [oldest, two], art, "--force")
+    check("and on the one before that, which the part's record says", not code and [
+        part["template_version"] for part in recipe()["parts"]] == ["v3", "v5"] and not run(root, "selftest")[0], out[-300:])
+    family.write_text(json.dumps(say))
+    code, out = join(root, [one, two], art, "--force")
+    assert not code, out
+
+    # Somebody in the second part gets a new approved picture.
+    held, was = folder_state(folder), sha((root / GROWNUP_LOCKED / f"{MAN}.png").read_bytes())
+    code, out = run(root, "lock-grownup", MAN, "--seed", 94, "--force")
+    kept = earlier(root)
+    code2, out2 = run(root, "selftest")
+    check("a new picture of somebody in one part leaves the page as it is, and its old picture is kept", not code and not code2
+          and set(kept) == {was} and folder_state(folder) == held
+          and f"kennedi page-04 is drawn from {MAN}'s earlier picture {was[:12]}" in out2, out + out2[-300:])
+    code, out = join(root, [one, two], dotted_bytes(one, (9, 9)), "--force")
+    check("the page can be touched up again from its own drawings", not code and set(earlier(root)) == {was}
+          and not run(root, "selftest")[0], out[-300:])
+    new = part_drawn(root, PARTS[1], 9001, words={"home2": words["home2"]})[0]
+    both = part_drawn(root, {**PARTS[0], "cast": [CHILD, HOME1, HOME2], "scene": "{name}, {home1} and {home2} hug"}, 3, words=words)[0]
+    parted(root, [{**PARTS[0], "cast": [CHILD, HOME1, HOME2], "scene": "{name}, {home1} and {home2} hug"}, PARTS[1]])
+    code, out = join(root, [both, two], art, "--force")
+    check("somebody drawn from two different pictures of them in two parts is refused", code and "embedded graph is not the one" in out
+          and set(earlier(root)) == {was}, out[-300:])
+    code, out = join(root, [both, new], art, "--force")
+    check("and from the same one in both is fine; the earlier picture goes with the last page drawn from it", not code
+          and not earlier(root) and f"{MAN}'s earlier picture {was[:12]} is not kept any more" in out
+          and not run(root, "selftest")[0], out[-300:])
+    parted(root)
+    code, out = join(root, [one, two], art, "--force")
+    check("a drawing from a picture that isn't kept can't be locked", code and "part 2: its embedded graph is not the one" in out, out[-300:])
+
+    code, out = join(root, [one, new], art, "--force")
+    assert not code, out
+    commanded(root, ("book-page", FAMILY_STORY, "kennedi", 4))
+    for name, data in {"one.png": one, "two.png": new, "done.png": dotted_bytes(one, (4, 4))}.items():
+        (root / name).write_bytes(data)
+    page, folders = ("lock-book-page", FAMILY_STORY, "kennedi", 4), {"pages": family_folder("kennedi", "locked")}
+    stopped_everywhere(root, "one drawing over a joined page", (*page, "--seed", 72, "--force"), folders)
+    code, out = run(root, *page, "--seed", 72, "--force")
+    assert not code, out
+    stopped_everywhere(root, "a joined page over one drawing", (
+        *page, "--drawing", root / "one.png", "--drawing", root / "two.png", "--touched", root / "done.png", "--note", "x",
+        "--force"), folders)
 
 
 def case_earlier_pictures(root):
@@ -5775,6 +6157,7 @@ def main():
              case_make_book_reads_under_the_lock, case_grownup_sheets, case_family_files, case_family_story_check,
              case_family_pages, case_family_book, case_shared_pictures, case_shared_pages, case_shared_book,
              case_touched_grownups, case_touched_people, case_touched_nothing_else, case_touched_pages, case_touched_book_pages,
+             case_page_parts_check, case_joined_pages, case_joined_page_people,
              case_earlier_pictures, case_earlier_choice, case_earlier_kept_whole, case_earlier_checks,
              case_earlier_reshapes, case_earlier_stops, case_lock_in_one_step,
              case_family_relative, case_page_looks, case_page_own_looks,
