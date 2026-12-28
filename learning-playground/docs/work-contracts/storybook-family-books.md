@@ -1120,3 +1120,34 @@ One pull request, under 1,000 lines with tests. The page is locked after it is m
 - Drawing one part with `book-page`. Both drawings for this page exist. It can be added
   when another page needs it.
 - A part with nobody in it, such as an empty room. Rooms have their own contract.
+
+### Cold Diff Audit, Amendment 7
+
+Read against `origin/main` (af06e05) on 2026-12-28.
+
+- change without contract trace: the last steps of every lock are now one function that a
+  joined page's lock uses too, and the check of a story's page and of a part is one
+  function. A page's own words are now said only of the people in what is drawn. For a
+  plain page that is everybody they can name, so nothing it records changes.
+- contract requirement not delivered: the real page is locked in the private folder after
+  this is merged. A rehearsal on a throwaway copy is below.
+- protected surface touched: none. The tool on main and this one build the same bytes for
+  651 recipes: every page of every story here and in the private folder, on each template
+  and each way of drawing. `selftest` finds 0 problems in the private folder with both.
+
+Where it is, in `storybook/tools/story-recipe.py`: `page_entries` turns a page and its
+parts into what is drawn, and nothing else reads the parts; `part_cast_problems` says who
+is left out or extra; `joined_problems` checks a joined page, through the same
+`record_problems`, `render_problems` and `touched_problems` as any other;
+`commit_joined_page` locks one, and `refuse_taken` and `put_lock` are the steps it shares
+with `commit_lock`.
+
+Evidence: 96 cases, 1,853 checks, all passing. On the tool on main the new cases pass 4 of
+the 60 checks they reach. The drawings in the tests are made as the real ones were: on
+another copy, where the part is a page of its own. 47 single changes to the new code, all
+caught; four got through at first and needed a sharper test, which is there now. A joined
+page put over a plain one, and a plain one over a joined one, were each stopped after
+every one of their writes, 36 stops in all: the lock was always the old one or the new
+one, and running the command again finished the job. A rehearsal with the approved picture
+and its two drawings: its bytes are kept, `selftest` finds 0 problems, and only that
+page's files and its words changed.
