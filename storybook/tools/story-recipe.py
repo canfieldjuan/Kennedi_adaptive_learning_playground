@@ -51,12 +51,15 @@ stack.
       Lock a page the story gives in parts: that finished picture, joined by hand from one drawing for each part, in the
       parts' order, with the drawings beside it (page-04-source-1.png, page-04-source-2.png). The seed is read from each
       drawing. What drew it is kept too if <drawing>-recipe.json is beside it and names that picture.
+  python3 storybook/tools/story-recipe.py book-page <story> <child> cover     (then lock-book-page ... cover ...)
+      The same for the cover of a story that has one of its own, as cover.png.
   python3 storybook/tools/story-recipe.py side-by-side meeting-pippa kennedi --output <new file>.png
       Show each person's approved picture beside the locked pages they are on, as one picture for checking the book by
       eye while it is being made, and print which pages aren't locked yet. No ComfyUI needed.
   python3 storybook/tools/story-recipe.py make-book meeting-pippa kennedi --cover 2 --output <new file>.pdf
       Put the story's locked pages together as one PDF: the title over page 2's picture, then each page's picture
-      with its paragraph under it. Needs ReportLab. No ComfyUI needed.
+      with its paragraph under it. Without --cover, the title goes over the story's own cover. Needs ReportLab. No
+      ComfyUI needed.
   python3 storybook/tools/story-recipe.py selftest
       Check every story's page plan, every child and friend profile and personal story, that no two characters
       share a name, and that every lock rebuilds from its recipe, the current canon, story, profiles, houses and
@@ -82,9 +85,9 @@ canon character. A family story is a personal story with "kind": "family": it ca
 page_skin, the words its pages use for the child's skin when the profile's draw it wrong there, and for page_looks, what
 one page says of anyone on it) and nobody else, and a page of it can be a finished picture with nobody in it
 (design-source/shared/) instead of one drawn for the child. A personal story's page that can't be drawn in one go may also
-have "parts", what each of two or more drawings shows. This repository
-is public, so a family's files live only in a private copy of the storybook (--storybook). Renders need a running
-ComfyUI (--server, default http://127.0.0.1:8188) that can see the allowlisted models. Needs Pillow. One operator
+have "parts", what each of two or more drawings shows, and the story may have a "cover", written as a page is. This
+repository is public, so a family's files live only in a private copy of the storybook (--storybook). Renders need a
+running ComfyUI (--server, default http://127.0.0.1:8188) that can see the allowlisted models. Needs Pillow. One operator
 on one machine: the tool takes one lock on the storybook folder while it commits, and hardening against
 concurrent or adversarial use beyond that is out of scope.
 """
@@ -224,6 +227,7 @@ def page_roles(render_version):
     lora = PAGE_RENDERS[render_version].get("lora")
     return PAGE_ROLES + ((lora,) if lora else ())
 PAGE_KEYS = {"cast", "place", "time", "scene"}
+COVER = "cover"     # a personal story's picture for the front of its book, and its name where a page has a number
 # A personal story's page may also be in parts, two or more, when it is joined by hand from a drawing of each: who is in
 # it, where and doing what. The page itself still says what the finished picture shows, and a part has the page's time.
 PARTS, PART_KEYS = "parts", PAGE_KEYS - {"time"}
@@ -249,7 +253,7 @@ MEMBERS = (*HOMES, RELATIVE)
 PAGE_SKIN = "page_skin"     # a family's own words for the child's skin on its pages, when the sheet's words draw it wrong
 PAGE_LOOKS = "page_looks"   # a family's own words for the people on one page: {story: {page number: {who: words}}}
 LOOKS_CHILD = "child"       # who the child is there; a grown-up is who they are in the family (MEMBERS)
-LOOKS_PAGE = re.compile(r"[1-9][0-9]?")    # a page's number as page_looks writes it, so that one page has one name
+LOOKS_PAGE = re.compile(rf"[1-9][0-9]?|{COVER}")    # a page as page_looks writes it, so that one page has one name
 MEMBER_SLOTS = {f"{{{role}}}": {role, role.upper()} for role in MEMBERS}     # a cast's name for them -> the slots they fill
 CHILD_SLOTS = SLOTS | {"NAME"}
 FAMILY_SLOTS = CHILD_SLOTS.union(*MEMBER_SLOTS.values())
@@ -590,6 +594,31 @@ def is_family(story):
     return story.get("kind") == FAMILY
 
 
+def book_pages(story):
+    """[(number, page)] for every picture in a personal story's book: its cover if it has one of its own, then its pages.
+    Whatever goes through a book's pictures goes through these."""
+    return ([(COVER, story[COVER])] if COVER in story else []) + list(enumerate(story["pages"], 1))
+
+
+def has_page(story, number):
+    """Whether number, from a recipe or a family's words, is a page of this personal story, or COVER and it has one."""
+    return COVER in story if number == COVER else type(number) is int and 1 <= number <= len(story["pages"])
+
+
+def story_page(story, number):
+    return story[COVER] if number == COVER else story["pages"][number - 1]
+
+
+def page_name(number):
+    return "the cover" if number == COVER else f"page {number}"
+
+
+def page_names(numbers, pages="pages"):
+    """These of a book's pages in one phrase: "the cover and pages 2, 4"."""
+    inside = [str(number) for number in numbers if number != COVER]
+    return " and ".join((["the cover"] if COVER in numbers else []) + ([f"{pages} {', '.join(inside)}"] if inside else []))
+
+
 def is_shared(page):
     """Whether a page of a story that passed its check is a people-free picture, not one drawn for the child."""
     return "shared" in page
@@ -608,9 +637,9 @@ def template_fits(version, family=False):
 def page_entries(number, page):
     """[(what to call it, its cast, place, time and scene)] for a page that isn't a people-free picture, then for each of
     its parts. The one place a page's parts become something to draw."""
-    whole = {key: value for key, value in page.items() if key != PARTS}
-    return [(f"page {number}", whole)] + [(f"page {number}'s part {n}", {**part, "time": page["time"]})
-                                          for n, part in enumerate(page.get(PARTS, []), 1)]
+    whole, name = {key: value for key, value in page.items() if key != PARTS}, page_name(number)
+    return [(name, whole)] + [(f"{name}'s part {n}", {**part, "time": page["time"]})
+                              for n, part in enumerate(page.get(PARTS, []), 1)]
 
 
 def part_cast_problems(number, page):
@@ -620,10 +649,10 @@ def part_cast_problems(number, page):
     if not all(isinstance(cast, list) for cast in casts):
         return []
     whole, *parts = [set(map(str, cast)) for cast in casts]
-    left_out = whole - set().union(*parts)
-    return [f"page {number}'s part {n} has {', '.join(sorted(part - whole))}, who is not on the page"
+    left_out, name = whole - set().union(*parts), page_name(number)
+    return [f"{name}'s part {n} has {', '.join(sorted(part - whole))}, who is not on the page"
             for n, part in enumerate(parts, 1) if part - whole] + (
-                [f"page {number} has {', '.join(sorted(left_out))}, who is in none of its parts"] if left_out else [])
+                [f"{name} has {', '.join(sorted(left_out))}, who is in none of its parts"] if left_out else [])
 
 
 def story_problems(story, canon, personal=False, friends=None):
@@ -637,8 +666,9 @@ def story_problems(story, canon, personal=False, friends=None):
     does (the child by a slot, or the whole cast by their PICTURES slots, which no other field and no daily story may
     use), and neither says "moon" (the picture model draws one); a page in parts passes all of this as a whole and part by
     part, and its parts show everybody on it and nobody else; its text has no [cue]; and an edition_of record is true
-    (edition_problems). A family story is a personal story that casts {child}, {home1}, {home2} and {relative} and
-    nobody else, may fill in all their names, has FAMILY_PAGES pages and no season, and mixes in no friend or animal."""
+    (edition_problems). Its cover, if it has one, is checked as a page is, and is not one of its pages. A family story is
+    a personal story that casts {child}, {home1}, {home2} and {relative} and nobody else, may fill in all their names,
+    has FAMILY_PAGES pages and no season, and mixes in no friend or animal."""
     source = story.get("source") if isinstance(story.get("source"), dict) else {}
     text = story.get("text")
     if not isinstance(text, str) or hashlib.sha256(text.encode()).hexdigest() != source.get("content_sha256"):
@@ -646,8 +676,8 @@ def story_problems(story, canon, personal=False, friends=None):
     if personal and "kind" in story and not is_family(story):
         return [f"its kind {story['kind']!r} is not {FAMILY!r}, the only kind a personal story may give"]
     family = personal and is_family(story)
-    if family and set(story) != FAMILY_KEYS:
-        return [f"it is not exactly {sorted(FAMILY_KEYS)}, as a family story is"]
+    if family and set(story) - {COVER} != FAMILY_KEYS:
+        return [f"it is not exactly {sorted(FAMILY_KEYS)}, as a family story is, with or without a {COVER}"]
     canon_names = [c["name"] for c in canon["characters"]]
     friend_names = [profile["name"] for profile in (friends or {}).values()] if personal else []
     problems, names = [], canon_names + ([CHILD, *friend_names] if personal else [])
@@ -664,20 +694,20 @@ def story_problems(story, canon, personal=False, friends=None):
         problems.append(f"it plans {len(pages)} pages for {len(paragraphs(text))} paragraphs; a page plan has one "
                         f"page per paragraph")
     entries = []
-    for number, page in enumerate(pages, 1):
+    for number, page in book_pages({**story, "pages": pages}) if personal else enumerate(pages, 1):
         if family and isinstance(page, dict) and set(page) == SHARED_KEYS:
             if not (isinstance(page["shared"], str) and STORY_NAME.fullmatch(page["shared"])):
-                problems.append(f"page {number}'s shared {page['shared']!r} is not a picture's name (lowercase words "
+                problems.append(f"{page_name(number)}'s shared {page['shared']!r} is not a picture's name (lowercase words "
                                 f"joined by hyphens)")
             continue
         parted = personal and isinstance(page, dict) and PARTS in page
         if not isinstance(page, dict) or set(page) != PAGE_KEYS | ({PARTS} if parted else set()):
-            problems.append(f"page {number} is not exactly {sorted(PAGE_KEYS)}"
+            problems.append(f"{page_name(number)} is not exactly {sorted(PAGE_KEYS)}"
                             + (f", or {sorted(SHARED_KEYS)} alone" if family else ""))
             continue
         if parted and not (isinstance(page[PARTS], list) and len(page[PARTS]) > 1 and all(
                 isinstance(part, dict) and set(part) == PART_KEYS for part in page[PARTS])):
-            problems.append(f"page {number}'s parts are not two or more, each exactly {sorted(PART_KEYS)}")
+            problems.append(f"{page_name(number)}'s parts are not two or more, each exactly {sorted(PART_KEYS)}")
             page = {key: page[key] for key in PAGE_KEYS}
         elif parted:
             problems += part_cast_problems(number, page)
@@ -823,14 +853,22 @@ def fill(text, profile, cast=(), homes=()):
                             **{slot.capitalize(): word.capitalize() for slot, word in words.items()}})
 
 
+def page_or_cover(text):
+    """A book page as a command takes it: its number, or COVER."""
+    return text if text == COVER else int(text)
+
+
 def page_number(name, story, number):
-    if not 1 <= number <= len(story["pages"]):
+    if number == COVER:
+        if COVER not in story:
+            sys.exit(f"{name} has no {COVER} of its own in its file, so there is none to draw or lock")
+    elif not 1 <= number <= len(story["pages"]):
         sys.exit(f"{name} has pages 1 to {len(story['pages'])}; there is no page {number}")
     return number
 
 
 def page_stem(number):
-    return f"page-{number:02d}"
+    return COVER if number == COVER else f"page-{number:02d}"
 
 
 def page_folder(name, kind):
@@ -845,7 +883,7 @@ def page_render_target(args, drafts):
 
 
 def report_page_set(args, number, drafts, lock_command):
-    print(f"wrote page {number}'s candidates, contact sheet and recipe to {drafts}")
+    print(f"wrote {page_name(number)}'s candidates, contact sheet and recipe to {drafts}")
     if args.render_version:
         print("comparison candidates only; normal drafts and locks were not replaced")
     else:
@@ -1141,6 +1179,11 @@ def family_problems(family, profile, grownups):
             + (page_looks_problems(family[PAGE_LOOKS], {LOOKS_CHILD, *roles}) if PAGE_LOOKS in family else []))
 
 
+def looks_page(number):
+    """What a message about a family's words calls a page of theirs."""
+    return COVER if number == COVER else f"page {number}"
+
+
 def page_looks_problems(looks, people):
     """Why a family's page_looks isn't words for people it has (people) on numbered pages of named stories; an empty list
     when it is. Whether a page is there, and who is on it, is the story's to say (page_looks_clash)."""
@@ -1152,9 +1195,9 @@ def page_looks_problems(looks, people):
             problems.append(f"its {PAGE_LOOKS} for {name!r} are not {{page number: {{who: words}}}} under a story's name")
             continue
         for number, page in pages.items():
-            where = f"{PAGE_LOOKS} for {name} page {number}"
+            where = f"{PAGE_LOOKS} for {name} {looks_page(number)}"
             if not LOOKS_PAGE.fullmatch(number) or not isinstance(page, dict) or not page:
-                problems.append(f"its {where} are not {{who: words}} under a plain page number, like \"7\"")
+                problems.append(f"its {where} are not {{who: words}} under a plain page number, like \"7\", or \"{COVER}\"")
                 continue
             for who, words in page.items():
                 if who not in people:
@@ -1169,15 +1212,16 @@ def page_looks_problems(looks, people):
 def page_looks_clash(name, story, words):
     """Why a family's words (family_roster's) for this story's pages would do nothing: the story has no such page, it is
     a people-free picture, or that person isn't on it. An empty list when every one of them is used."""
-    problems, pages = [], story["pages"]
+    problems = []
     for number, looks in words.get(PAGE_LOOKS, {}).get(name, {}).items():
-        where = f"its {PAGE_LOOKS} for {name} page {number}"
-        if int(number) > len(pages):
-            problems.append(f"{where} are for no page; {name} has {len(pages)}")
-        elif is_shared(pages[int(number) - 1]):
+        where, number = f"its {PAGE_LOOKS} for {name} {looks_page(number)}", page_or_cover(number)
+        if not has_page(story, number):
+            problems.append(f"{where} are for no {COVER}; {name} has none of its own" if number == COVER
+                            else f"{where} are for no page; {name} has {len(story['pages'])}")
+        elif is_shared(story_page(story, number)):
             problems.append(f"{where} are for a people-free picture")
         else:
-            cast = set(map(looks_name, pages[int(number) - 1]["cast"]))
+            cast = set(map(looks_name, story_page(story, number)["cast"]))
             problems += [f"{where} describe {who!r}, who is not on it" for who in looks if who not in cast]
     return problems
 
@@ -1677,7 +1721,7 @@ def has_relative(story):
     """Whether a family story that passed its check has a relative in it, on a page or in its words."""
     member = f"{{{RELATIVE}}}"
     words = slots(story["title"], "", FAMILY_SLOTS)[0] | slots(story["text"], "", FAMILY_SLOTS)[0]
-    return bool(words & MEMBER_SLOTS[member]) or any(member in page.get("cast", ()) for page in story["pages"])
+    return bool(words & MEMBER_SLOTS[member]) or any(member in page.get("cast", ()) for _, page in book_pages(story))
 
 
 def name_clash(story, profile, friends):
@@ -1694,10 +1738,10 @@ def name_clash(story, profile, friends):
             return [f"it has a relative in it, and this child's file in {FAMILIES}/ gives none"]
         names = [profile["name"], *homes.values()]
         return [f"{where}'s {key} says {name} by name; it uses their slot, which is how the page knows whose "
-                f"picture to draw from" for number, whole in enumerate(story["pages"], 1) if not is_shared(whole)
+                f"picture to draw from" for number, whole in book_pages(story) if not is_shared(whole)
                 for where, page in page_entries(number, whole) for key in PAGE_TEXT
                 for name in names if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", page[key])]
-    cast = {member.lower() for page in story["pages"] for member in page["cast"] if member != CHILD}
+    cast = {member.lower() for _, page in book_pages(story) for member in page["cast"] if member != CHILD}
     if profile["name"].lower() in cast:
         return [f"the child is called {profile['name']}, as a character in the story is"]
     return []
@@ -1738,7 +1782,7 @@ def book_page_manifest(name, child_id, number, template_version, render_version,
     a profile or the story, or re-locking an animal, fails the page locks drawn from what was there. A page keeps the
     picture of a person it was drawn from: re-locking them keeps that lock in earlier/ (keep_earlier).
     """
-    page = page_entries(number, story["pages"][number - 1])[part][1]
+    page = page_entries(number, story_page(story, number))[part][1]
     references = book_references(page, child_id, friends)
     # A friend, like the child, is "the girl" or "the boy" in their picture.
     cast = [(profile["name"], profile["child"]) if kind == "child"
@@ -1781,7 +1825,7 @@ def part_record(manifest, seed):
 def joined_page_manifest(name, child_id, number, story, sheets, friends, parts):
     """Everything a joined page's recipe records before it is locked: the page as the story gives it, everybody's picture
     (sheets, by (kind, id)), and each part's record."""
-    page = story["pages"][number - 1]
+    page = story_page(story, number)
     return {"kind": "book-page", "story": name, "child": child_id, "page": number,
             "story_sha256": story["source"]["content_sha256"], "entry": page,
             "references": [{"kind": kind, "name": ref, "sha256": sheets.get((kind, ref))}
@@ -1909,14 +1953,14 @@ def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, f
     name, child_id, number = manifest.get("story"), manifest.get("child"), manifest.get("page")
     story = stories.get(name) if isinstance(name, str) else None
     profile = profiles.get(child_id) if isinstance(child_id, str) else None
-    if (story is None or profile is None or type(number) is not int or not 1 <= number <= len(story["pages"])
+    if (story is None or profile is None or not has_page(story, number)
             or not records or not all(template_fits(record.get("template_version"), is_family(story))
                                       and record.get("render_version") in PAGE_RENDERS for record in records)):
         return problems + ["its story, child, page, template_version or render_version is not one the tool knows"]
     problems += name_clash(story, profile, friends)
     if is_family(story) and has_relative(story) and RELATIVE not in home_names(friends):
         return problems
-    page = story["pages"][number - 1]
+    page = story_page(story, number)
     if is_shared(page):
         return problems + ["its page is a people-free picture in the story now, so nothing is drawn for it"]
     if PARTS in manifest and len(records) != len(page.get(PARTS, [])):
@@ -1947,8 +1991,8 @@ def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, f
 
 def book_identity(manifest, name, child_id, stem):
     number = manifest.get("page")
-    if (manifest.get("story") == name and manifest.get("child") == child_id and type(number) is int
-            and page_stem(number) == stem):
+    if (manifest.get("story") == name and manifest.get("child") == child_id
+            and (number == COVER or type(number) is int) and page_stem(number) == stem):
         return []
     return [f"it is {manifest.get('story')!r} page {number!r} for {manifest.get('child')!r}'s recipe under "
             f"{name}/{child_id}/{stem}"]
@@ -2694,8 +2738,8 @@ def book_inputs(args, whole=False):
     if clash:
         sys.exit(f"{args.child} can't be the hero of {args.story}: " + "; ".join(clash))
     number = None if whole else page_number(args.story, story, args.number)
-    if number and is_shared(story["pages"][number - 1]):
-        sys.exit(f"page {number} of {args.story} is the people-free picture {story['pages'][number - 1]['shared']!r}; "
+    if number and is_shared(story_page(story, number)):
+        sys.exit(f"{page_name(number)} of {args.story} is the people-free picture {story_page(story, number)['shared']!r}; "
                  f"nothing is drawn or locked for it")
     return canon, story, profile, friends, own_words, number
 
@@ -2819,7 +2863,7 @@ def cmd_lock_shared(args):
 def cmd_book_ready(args):
     canon, story, profile, friends, *_ = book_inputs(args, whole=True)
     pages, shared = {}, {}
-    for number, page in enumerate(story["pages"], 1):
+    for number, page in book_pages(story):
         for reference in book_references(page, args.child, friends):
             pages.setdefault(reference, []).append(number)
         if is_shared(page):
@@ -2843,7 +2887,7 @@ def cmd_book_page(args):
     canon, story, profile, friends, own_words, number = book_inputs(args)
     stem = page_stem(number)
     render_version, drafts = page_render_target(args, book_folder(args.story, args.child, "drafts"))
-    references = book_references(story["pages"][number - 1], args.child, friends)
+    references = book_references(story_page(story, number), args.child, friends)
     real_folder(drafts)
     with art_lock():
         # Each sheet is read once, under the lock, after its lock checks out: the bytes checked are the bytes
@@ -2964,7 +3008,7 @@ def write_book_proof(args, output, recipes, references, sheets, profile, number,
 
 def cmd_lock_book_page(args):
     canon, story, profile, friends, own_words, number = book_inputs(args)
-    stem, locked, page = page_stem(number), book_folder(args.story, args.child, "locked"), story["pages"][number - 1]
+    stem, locked, page = page_stem(number), book_folder(args.story, args.child, "locked"), story_page(story, number)
     replaced, touched = STORYBOOK / locked / f"{stem}.recipe.json", touched_input(args)
 
     def earlier():
@@ -2999,8 +3043,8 @@ def cmd_lock_book_page(args):
         return
     parts = len(page.get(PARTS, []))
     if len(args.drawing) != parts:
-        sys.exit(f"page {number} of {args.story} is in {parts} parts, so it takes {parts} drawings, in the parts' order"
-                 if parts else f"page {number} of {args.story} is not in parts, so it takes --seed and not --drawing")
+        sys.exit(f"{page_name(number)} of {args.story} is in {parts} parts, so it takes {parts} drawings, in the parts' order"
+                 if parts else f"{page_name(number)} of {args.story} is not in parts, so it takes --seed and not --drawing")
     if touched is None:
         sys.exit("--drawing needs --touched and --note too: no one drawing is the finished page")
     commit_joined_page(locked, stem, args.drawing, touched, args.force, joined, check)
@@ -3052,8 +3096,9 @@ def set_words(texts, style, string_width):
 
 
 def book_pdf(title, words, pictures, cover):
-    """The book's bytes: the title over pictures[cover - 1], then each picture with its words under it. pictures are
-    locked pages' PNG bytes. Exits when the words can't be set."""
+    """The book's bytes: the title over the cover's picture, then each of pictures with its words under it. pictures are
+    locked pages' PNG bytes, and cover is the number of one of them, or the PNG bytes of a cover's own. Exits when the
+    words can't be set."""
     canvas, image_reader, metrics = reportlab()
     unknown = [f"{where} has {', '.join(map(repr, letters))}" for where, text, style in
                [("the title", title, TITLE_TYPE), *((f"page {n}", text, WORDS_TYPE) for n, text in enumerate(words, 1))]
@@ -3066,12 +3111,15 @@ def book_pdf(title, words, pictures, cover):
         long = (["the title"] if title_size is None else []) + (
             [f"page {n}" for n, text in enumerate(words, 1) if text in lines] if size is None else [])
         sys.exit(f"the words don't fit beside the picture at {WORDS_TYPE['sizes'][-1]} points: {', '.join(long)}")
-    jpegs = []
-    for data in pictures:
+
+    def printed(data):
         jpeg, image = io.BytesIO(), Image.open(io.BytesIO(data)).convert("RGB")
         image.info = {}    # a locked PNG carries its whole recipe, and a JPEG would keep some of what it carries
         image.save(jpeg, "JPEG", quality=92, subsampling=0)
-        jpegs.append(image_reader(jpeg))
+        return image_reader(jpeg)
+
+    jpegs = [printed(data) for data in pictures]
+    front = printed(cover) if isinstance(cover, bytes) else jpegs[cover - 1]
     out, band = io.BytesIO(), BOOK_HEIGHT - BOOK_WIDTH
     # invariant: no clock and no random id in the file, so the same book is the same bytes.
     pdf = canvas(out, pagesize=(BOOK_WIDTH, BOOK_HEIGHT), invariant=1, initialFontName=WORDS_TYPE["font"])
@@ -3095,7 +3143,7 @@ def book_pdf(title, words, pictures, cover):
             y -= leading
         pdf.showPage()
 
-    page(jpegs[cover - 1], 0, BOOK_WIDTH, TITLE_TYPE, title_size, title_lines[0], True)
+    page(front, 0, BOOK_WIDTH, TITLE_TYPE, title_size, title_lines[0], True)
     for picture, text_lines in zip(jpegs, lines):
         page(picture, band, 0, WORDS_TYPE, size, text_lines, False)
     pdf.save()
@@ -3129,16 +3177,17 @@ def write_new(output, data):
         raise
 
 
-def book_pictures(args, canon, story, profile, friends, own_words, unfinished=False):
-    """{page number: its picture} for a child's book: every locked page and people-free picture, each passing its checks,
-    or exit. An unfinished book's are the ones there are so far. Caller holds art_lock."""
+def book_pictures(args, canon, story, profile, friends, own_words, pages, unfinished=False):
+    """{page number: its picture} for these pages (as book_pages gives them) of a child's book: every locked page and
+    people-free picture, each passing its checks, or exit. An unfinished book's are the ones there are so far. Caller
+    holds art_lock."""
     problems = book_lock_problems(args.story, args.child, canon, {args.story: story}, {args.child: profile}, friends,
                                   own_words)
     if problems:
         sys.exit("the locked pages fail their checks (run `selftest`): "
                  + "; ".join(f"{path.name}: {why}" for path, why in problems))
     locked, pictures = STORYBOOK / book_folder(args.story, args.child, "locked"), {}
-    for number, page in enumerate(story["pages"], 1):
+    for number, page in pages:
         stem = page_stem(number)
         folder, kept_as = (STORYBOOK / SHARED, page["shared"]) if is_shared(page) else (locked, stem)
         if unfinished and not any(folder.glob(f"{kept_as}.*")):
@@ -3146,7 +3195,7 @@ def book_pictures(args, canon, story, profile, friends, own_words, unfinished=Fa
         if is_shared(page):
             data, whys = shared_picture(page["shared"])
             if whys:
-                sys.exit(f"page {number}'s people-free picture can't be used: " + "; ".join(whys))
+                sys.exit(f"{page_name(number)}'s people-free picture can't be used: " + "; ".join(whys))
         else:
             data = (locked / f"{stem}.png").read_bytes()
             recorded = json.loads((locked / f"{stem}.recipe.json").read_text())["files"][f"{stem}.png"]
@@ -3158,20 +3207,27 @@ def book_pictures(args, canon, story, profile, friends, own_words, unfinished=Fa
 
 def cmd_make_book(args):
     canon, story, profile, friends, own_words, _ = book_inputs(args, whole=True)
-    page_number(args.story, story, args.cover)
+    if args.cover is not None:
+        page_number(args.story, story, args.cover)
+    elif COVER not in story:
+        sys.exit(f"{args.story} has no {COVER} of its own: give it one in its file, or say whose picture goes on the front "
+                 f"with --cover <page number>")
     output = book_output(args.output)
     locked = STORYBOOK / book_folder(args.story, args.child, "locked")
+    pages = [(number, page) for number, page in book_pages(story) if number != COVER or args.cover is None]
     with art_lock():
-        missing = [n for n, page in enumerate(story["pages"], 1)
-                   if not is_shared(page) and not (locked / f"{page_stem(n)}.png").is_file()]
+        missing = [n for n, page in pages if not is_shared(page) and not (locked / f"{page_stem(n)}.png").is_file()]
         if missing:
-            sys.exit(f"{args.story} for {args.child} is missing locked pages {', '.join(map(str, missing))}; draw each "
+            sys.exit(f"{args.story} for {args.child} is missing {page_names(missing, 'locked pages')}; draw each "
                      f"with `book-page` and lock your pick with `lock-book-page`")
-        pictures = list(book_pictures(args, canon, story, profile, friends, own_words).values())
+        pictures = book_pictures(args, canon, story, profile, friends, own_words, pages)
         notes = earlier_notes(f"{args.story}/{args.child}")
+    if COVER in story and args.cover is not None:
+        notes.append(f"the front has page {args.cover}'s picture, not the story's own {COVER}")
+    cover = pictures.pop(COVER, args.cover)
     homes = home_names(friends)
     data = book_pdf(fill(story["title"], profile, homes=homes), paragraphs(fill(story["text"], profile, homes=homes)),
-                    pictures, args.cover)
+                    list(pictures.values()), cover)
     write_new(output, data)
     print(f"made {output}: a cover and {len(pictures)} pages")
     for note in notes:
@@ -3209,28 +3265,28 @@ def cmd_side_by_side(args):
     canon, story, profile, friends, own_words, _ = book_inputs(args, whole=True)
     output = book_output(args.output)
     people = {}    # (kind, id) -> (their name, the numbers of the pages they are on), in story order
-    for number, page in enumerate(story["pages"], 1):
+    for number, page in book_pages(story):
         for member, (kind, ref) in zip(page.get("cast", ()), book_references(page, args.child, friends)):
             name = {"child": profile, "character": {"name": member}}.get(kind) or friends[ref]
             people.setdefault((kind, ref), (name["name"], []))[1].append(number)
     with art_lock():
-        pictures = book_pictures(args, canon, story, profile, friends, own_words, unfinished=True)
+        pictures = book_pictures(args, canon, story, profile, friends, own_words, book_pages(story), unfinished=True)
         approved = [(kind, ref) for kind, ref in people if any((STORYBOOK / SHEET_KINDS[kind][0]).glob(f"{ref}.*"))]
         sheets, issues = book_sheets(canon, args.child, profile, friends, approved)
     if issues:
         sys.exit("; ".join(f"{people[reference][0]}'s approved picture fails its check: {'; '.join(whys)}"
                            for reference, whys in issues.items()))
-    shown = lambda numbers: [(f"page {number}", pictures[number]) for number in numbers if number in pictures]
+    shown = lambda numbers: [(page_name(number), pictures[number]) for number in numbers if number in pictures]
     rows = [(name, ("approved picture", sheets[reference]) if reference in sheets else ("no approved picture yet", None),
              shown(numbers)) for reference, (name, numbers) in people.items()]
-    nobody = shown(number for number, page in enumerate(story["pages"], 1) if is_shared(page))
+    nobody = shown(number for number, page in book_pages(story) if is_shared(page))
     write_new(output, side_by_side(rows + ([("Nobody in the picture", None, nobody)] if nobody else [])))
     print(f"wrote {output}")
     waiting = [name for reference, (name, _) in people.items() if reference not in sheets]
     if waiting:
         print(f"no approved picture yet: {', '.join(waiting)}")
-    missing = [str(number) for number in range(1, len(story["pages"]) + 1) if number not in pictures]
-    print(f"not locked yet: pages {', '.join(missing)}" if missing else "every page is locked")
+    missing = [number for number, _ in book_pages(story) if number not in pictures]
+    print(f"not locked yet: {page_names(missing)}" if missing else "every page is locked")
 
 
 def lock_folder_problems(folder, kind, recipe_problems, owns=lambda manifest, png: {png.name}):
@@ -3577,7 +3633,7 @@ def main():
         bp = sub.add_parser(command)
         bp.add_argument("story")
         bp.add_argument("child")
-        bp.add_argument("number", type=int)
+        bp.add_argument("number", type=page_or_cover, help=f"the page's number, or {COVER} for the story's own")
         if command == "book-page":
             bp.add_argument("--render-version", choices=tuple(PAGE_RENDERS),
                             help="render an isolated comparison set at this version, leaving normal drafts unchanged")
@@ -3609,7 +3665,7 @@ def main():
     book = sub.add_parser("make-book", help="put a story's locked pages together as one PDF, outside the repository")
     book.add_argument("story")
     book.add_argument("child")
-    book.add_argument("--cover", type=int, required=True, help="the page whose picture goes on the cover")
+    book.add_argument("--cover", type=int, help="the page whose picture goes on the front; without it, the story's own cover")
     book.add_argument("--output", type=Path, required=True, help="the PDF to write; it must not exist yet")
     beside = sub.add_parser("side-by-side", help="show each person's approved picture beside the locked pages they are on, "
                                                  "as one picture outside the repository")
