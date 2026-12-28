@@ -220,7 +220,7 @@ online.
 
 ### Amendment 2: A Cover With Its Own Picture
 
-**Status: PROPOSED, 2026-12-28.** The operator approved the idea of a separate front cover
+**Status: ACCEPTED by the operator, 2026-12-28 ("Yes").** The operator approved the idea of a separate front cover
 on 2026-12-27: the child in front, a grown-up on each side looking at the child, and two
 welcoming homes behind them. The finished picture still needs the operator's own yes.
 
