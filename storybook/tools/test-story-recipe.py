@@ -8,6 +8,7 @@ art. ComfyUI is the external boundary and the only thing faked: no GPU, no model
 """
 import concurrent.futures
 import contextlib
+import errno
 import hashlib
 import http.server
 import importlib.util
@@ -1265,6 +1266,7 @@ def case_v1_locks_still_hold(root):
     code, out = run(root, "selftest")
     check("and a book page drawn from it (and Maya's v2 sheet) locks and checks out",
           not code and "1 book page locks" in out, out.strip()[-200:])
+    v1_lock = folder_state(locked)
     comfy = FakeComfy()
     try:
         run(root, "--server", comfy.url, "child", "leo")
@@ -1272,9 +1274,9 @@ def case_v1_locks_still_hold(root):
         comfy.close()
     code, out = run(root, "lock-child", "leo", "--seed", 61, "--force")
     code2, out2 = run(root, "selftest")
-    check("re-locking Leo under v2 locks his text render too, and fails the page drawn from his v1 sheet",
+    check("re-locking Leo under v2 locks his text render too, and keeps the v1 lock his page was drawn from",
           not code and sorted(p.name for p in locked.iterdir()) == ["leo-render.png", "leo.png", "leo.recipe.json"]
-          and code2 and "page-03.recipe.json: its recorded references" in out2, (out + out2).strip()[-200:])
+          and not code2 and list(earlier(root, "child").values()) == [v1_lock], (out + out2).strip()[-200:])
     source.write_text(current.replace('CHILD_TEMPLATE = "v2"', 'CHILD_TEMPLATE = "v1"'))
     comfy = FakeComfy()
     try:
@@ -1842,9 +1844,6 @@ def case_book_lock_follows_its_inputs(root):
             ("editing her profile", lambda: edited(profile_path, lambda p: p.__setitem__("age", 5)),
              ["page-02.recipe.json: its recorded profile", "kennedi.recipe.json: its recorded profile"],
              lambda: profile_path.write_text(profile)),
-            ("re-locking her sheet", lambda: run(root, "lock-child", "kennedi", "--seed", 94, "--force"),
-             ["page-02.recipe.json: its recorded references"],
-             lambda: run(root, "lock-child", "kennedi", "--seed", 72, "--force")),
             ("editing the story text", lambda: edited(story_path, new_text),
              ["page-02.recipe.json: its recorded story_sha256"], lambda: story_path.write_text(story)),
             ("editing the page's entry",
@@ -2089,8 +2088,8 @@ def case_mixing_rule(root):
 
 
 def case_book_lock_follows_friends(root):
-    """A book page draws on a friend's locked sheet: re-locking the friend or editing their profile fails the page
-    lock, and a friend with no sound sheet is refused before rendering."""
+    """A book page draws on a friend's locked sheet: editing their profile fails the page lock, and a friend with no
+    sound sheet is refused before rendering. (Re-locking them is case_earlier_pictures'.)"""
     drawn(root, "pippa")
     child_drawn(root, "kennedi")
     code, out = run(root, "--server", "http://127.0.0.1:9", "book-page", BOOK, "kennedi", 3)
@@ -2116,19 +2115,13 @@ def case_book_lock_follows_friends(root):
         data["appearance"]["outfit"] = "a red raincoat over a teal dress, and red rain boots"
         profile_path.write_text(json.dumps(data))
 
-    for label, change, whys, restore in [
-            ("re-locking Maya", lambda: run(root, "lock-friend", "maya", "--seed", 94, "--force"),
-             ["page-03.recipe.json: its recorded references"],
-             lambda: run(root, "lock-friend", "maya", "--seed", 72, "--force")),
-            ("editing Maya's profile", edit_maya,
-             ["page-03.recipe.json: its recorded friends", "maya.recipe.json: its recorded profile"],
-             lambda: profile_path.write_text(profile))]:
-        change()
-        code, out = run(root, "selftest")
-        check(f"{label} fails the book page lock", code and all(why in out for why in whys), out.strip()[-300:])
-        restore()
-        code, out = run(root, "selftest")
-        check("and putting it back makes it check out again", not code, out.strip()[-160:])
+    edit_maya()
+    code, out = run(root, "selftest")
+    check("editing Maya's profile fails the book page lock", code and "page-03.recipe.json: its recorded friends" in out
+          and "maya.recipe.json: its recorded profile" in out, out.strip()[-300:])
+    profile_path.write_text(profile)
+    code, out = run(root, "selftest")
+    check("and putting it back makes it check out again", not code, out.strip()[-160:])
     sheet = root / FRIEND_LOCKED / "maya.png"
     Image.open(sheet).convert("RGB").save(sheet)          # same pixels, graph dropped: the lock no longer holds
     comfy = FakeComfy()
@@ -2621,7 +2614,7 @@ def case_actor_scene_proof(root):
               and graph["6"]["inputs"]["prompt"] == bound["prompt"])
         check("experimental recipe cannot rebuild as a normal book-page lock",
               bool(module.book_page_embedded_problems(dest / proof["file"], bound, 72, canon,
-                   {BOOK: story}, {"kennedi": profile}, friends, page_skin)))
+                   {BOOK: story}, {"kennedi": profile}, friends, page_skin, set())))
         sent = len(comfy.sent)
         comfy.uploads.clear()
         for contents in ("{", "null", "false", '""', json.dumps([parts[0], {"picture": 2}])):
@@ -2831,6 +2824,12 @@ def repixelled(data, at=(300, 300)):
     out = io.BytesIO()
     image.save(out, "PNG", pnginfo=meta)
     return out.getvalue()
+
+
+def earlier(root, kind="grownup"):
+    """{the picture's SHA-256 its folder is named by: {file: bytes}} for the earlier locks kept of this kind."""
+    folder = root / {"child": CHILD_LOCKED, "friend": FRIEND_LOCKED, "grownup": GROWNUP_LOCKED}[kind] / "../earlier"
+    return {entry.name: folder_state(entry) for entry in folder.resolve().iterdir()} if folder.resolve().is_dir() else {}
 
 
 def folder_state(folder):
@@ -3764,8 +3763,11 @@ def case_family_pages(root):
     story_path = root / "personal-stories" / f"{FAMILY_STORY}.json"
     saved = {path: path.read_text() for path in (ben, families, story_path)}
     code, out = run(root, "lock-grownup", "ben", "--seed", 94, "--force")
-    check("re-locking one grown-up undoes the pages they are on and no others", undone() == ["page-03", "page-04"], undone())
+    code2, out2 = run(root, "selftest")
+    check("re-locking one grown-up undoes no page, and names the ones they are on", not undone() and re.findall(
+        r"kennedi (page-\d+) is drawn from ben's earlier picture", out2) == ["page-03", "page-04"], out2[-300:])
     run(root, "lock-grownup", "ben", "--seed", 72, "--force")
+    check("going back to that picture leaves nothing in earlier/", not undone() and not earlier(root), earlier(root).keys())
     ben.write_text(json.dumps(grownup("Papa Ben", "man", outfit="a red coat")))
     check("so does changing their profile", undone() == ["page-03", "page-04"], undone())
     ben.write_text(saved[ben])
@@ -4464,8 +4466,8 @@ def case_touched_pages(root):
         check("and make a book", not code and (Path(tmp) / "book.pdf").is_file(), out)
         code, out = run(root, "lock-grownup", "ben", "--seed", 72, "--force")
         code, out = run(root, "selftest")
-        check("going back to the plain drawing undoes the pages he is on and no others", code and sorted(set(
-            re.findall(r"locked/(page-\d+)\.recipe\.json", out))) == ["page-03", "page-04"], out[-300:])
+        check("going back to the plain drawing leaves the pages he is on, and names them and no others", not code and re.findall(
+            r"kennedi (page-\d+) is drawn from ben's earlier picture", out) == ["page-03", "page-04"], out[-300:])
 
 
 def case_touched_book_pages(root):
@@ -4590,12 +4592,14 @@ def case_touched_book_pages(root):
         code, out = lock_touched(root, "ana", dotted(root / GROWNUP_DRAFTS / "ana-candidate-72.png", (5, 5)), "--force")
         assert not code, out
         code, out = run(root, "selftest")
-        check("a grown-up's sheet changed since undoes the touched-up page as it does a plain one", code and sorted(set(
-            re.findall(r"locked/(page-\d+)\.recipe\.json", out))) == ["page-02", "page-04"], out[-300:])
-        code, out, output = book("refused.pdf")
-        check("and no book is made from it", code and not output.exists(), out[-200:])
+        check("a grown-up's sheet changed since undoes neither the touched-up page nor a plain one", not code and re.findall(
+            r"kennedi (page-\d+) is drawn from ana's earlier picture", out) == ["page-02", "page-04"], out[-300:])
+        code, out, output = book("later.pdf")
+        check("a book is still made from it, and says so", not code and output.exists() and re.findall(
+            r"kennedi (page-\d+) is drawn from ana's earlier picture", out) == ["page-02", "page-04"], out[-300:])
         code, out = lock(art, "--force")
-        check("nor can it be locked again until the page is drawn again", code and folder_state(folder) == held, out[-200:])
+        check("and it can be locked again as it was drawn", not code and folder_state(folder) == held
+              and not run(root, "selftest")[0], out[-200:])
         code, out = run(root, "lock-grownup", "ana", "--seed", 72, "--force")
         assert not code, out
 
@@ -4626,6 +4630,443 @@ def case_touched_book_pages(root):
     path.write_text(json.dumps({**json.loads(path.read_text()), "touched": touch}))
     code, out = run(root, "selftest")
     check("a public story's page can't claim a touch-up", code and "it records touched, which the tool does not" in out, out[-200:])
+
+
+def case_earlier_pictures(root):
+    """A friend's picture touched up after a page was drawn from it: the page and the old lock stay, whole and unchanged,
+    and everything new is drawn from the new picture."""
+    drawn(root, "pippa")
+    child_drawn(root, "kennedi")
+    sheets_drawn(root, ("friend", "maya"))
+    lock, folder, pages = ("lock-friend", "maya"), root / FRIEND_LOCKED, root / book_folder("kennedi", "locked")
+    code, out = run(root, *lock, "--seed", 72)
+    assert not code, out
+    reshape = reshaping(root, "friend", "maya")
+    code, out = run(root, "reshape-friend", "maya")
+    assert not code, out
+    code, out = run(root, *lock, "--seed", 61, "--force")
+    check("a picture no page was drawn from is replaced as before, and nothing is kept", not code
+          and not (folder.parent / "earlier").exists(), out)
+    book_paged(root, "kennedi", 3)
+    old, page = folder_state(folder), folder_state(pages)
+    code, out = run(root, *lock, "--seed", 61, "--force")
+    check("locking the same picture again keeps nothing either", not code and folder_state(folder) == old
+          and not earlier(root, "friend"), out)
+    code, out = run(root, *lock, "--seed", 61, "--touched", root / FRIEND_DRAFTS / "maya-reshaped-61.png", "--note", " ", "--force")
+    check("nor does a lock that is refused", code and folder_state(folder) == old and not earlier(root, "friend"), out)
+
+    art = dotted(root / FRIEND_DRAFTS / "maya-reshaped-61.png", (700, 3))
+    code, out = touched_up(root, lock, art, "--force", seed=61)
+    was = sha(old["maya.png"])
+    check("touched up, her old lock is kept whole under its picture's SHA-256", not code and earlier(root, "friend") == {was: old}
+          and folder_state(folder)["maya.png"] == art, out)
+    code, out = run(root, "selftest")
+    check("the finished page is untouched and still checks out, and selftest names it", not code and "; 0 problems" in out
+          and folder_state(pages) == page
+          and out.count("note: ") == 1 and f"{BOOK}/kennedi page-03 is drawn from maya's earlier picture {was[:12]}" in out, out[-400:])
+    numbers = reshape.read_text()
+    reshaping(root, "friend", "maya", blend=23)
+    code, out = run(root, "selftest")
+    check("a reshape file edited since fails her lock and not the earlier one, which has its own numbers", code
+          and "locked/maya.recipe.json: its recorded reshape" in out and "earlier/" not in out and "page-03.recipe" not in out, out[-300:])
+    reshape.write_text(numbers)
+
+    book_paged(root, "kennedi", 2)
+    comfy = commanded(root, ("book-page", BOOK, "kennedi", 3))
+    sent = {sha(data) for data in comfy.uploads.values()}
+    check("a page drawn now is given the new picture and not the earlier one", sha(art) in sent and was not in sent, sent)
+    code, out = run(root, "lock-book-page", BOOK, "kennedi", 3, "--seed", 72, "--force")
+    check("when the last page drawn from it is replaced, the earlier lock goes, and it says so", not code
+          and not earlier(root, "friend") and f"maya's earlier picture {was[:12]} is not kept any more: no finished page" in out, out)
+    code, out = run(root, "selftest")
+    check("and selftest has nothing left to name", not code and "note: " not in out and "; 0 problems" in out, out[-200:])
+
+    # The same for the child, whose sheet has a text render.
+    kept = folder_state(root / CHILD_LOCKED)
+    code, out = run(root, "lock-child", "kennedi", "--seed", 94, "--force")
+    check("a child's old lock is kept too, with its text render", not code and earlier(root, "child") == {
+        sha(kept["kennedi.png"]): kept} and "kennedi-render.png" in kept and not run(root, "selftest")[0], out)
+    code, out = run(root, "lock", "pippa", "--seed", 94, "--force")
+    check("an animal's is not: its pages are undone, as they were before", not code
+          and not (root / "design-source/characters/earlier").exists() and run(root, "selftest")[0], out)
+    run(root, "lock", "pippa", "--seed", 72, "--force")
+    profile = root / "children/kennedi.json"
+    profile.write_text(json.dumps({**json.loads(profile.read_text()), "age": 5}))
+    code, out = run(root, "selftest")
+    check("editing a profile undoes the earlier lock with everything else drawn from it", code
+          and f"earlier/{sha(kept['kennedi.png'])}/kennedi.recipe.json: its recorded profile" in out
+          and "page-02.recipe.json: its recorded profile" in out, out[-300:])
+
+
+def case_earlier_choice(root):
+    """Which pages may use an earlier picture: only one that already does, and only the picture it already has."""
+    family_in(root)
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    pages, folder = root / family_folder("kennedi", "locked"), root / GROWNUP_LOCKED
+    lock_ben = lambda seed: run(root, "lock-grownup", MAN, "--seed", seed, "--force")
+    lock_page = lambda number, *more: run(root, "lock-book-page", FAMILY_STORY, "kennedi", number, "--seed", 72, *more)
+    first = sha((folder / "ben.png").read_bytes())
+    commanded(root, ("book-page", FAMILY_STORY, "kennedi", 3), ("book-page", FAMILY_STORY, "kennedi", 4))
+    code, out = lock_page(3)
+    assert not code, out
+    lock_ben(94)
+    second = sha((folder / "ben.png").read_bytes())
+    code, out = lock_page(4)
+    check("a page drawn from the old picture and never locked can't be locked now", code
+          and "its recorded references" in out and not (pages / "page-04.png").exists(), out[-200:])
+    code, out = lock_page(3, "--force")
+    check("one that is locked with it can be locked again", not code and list(earlier(root)) == [first], out[-200:])
+    commanded(root, ("book-page", FAMILY_STORY, "kennedi", 4))
+    code, out = lock_page(4)
+    assert not code, out
+    commanded(root, ("book-page", FAMILY_STORY, "kennedi", 3))
+    lock_ben(83)
+    code, out = run(root, "selftest")
+    check("two pages can each keep a different earlier picture", not code and set(earlier(root)) == {first, second}
+          and len(re.findall("note: ", out)) == 2, out[-300:])
+    code, out = lock_page(3, "--force")
+    check("a page can't move to an earlier picture that only another page has", code and "its recorded references" in out
+          and set(earlier(root)) == {first, second}, out[-200:])
+    recipe = pages / "page-03.recipe.json"
+    whole = recipe.read_text()
+    for label, text in [("isn't JSON", "{"), ("is a list", "[]"), ("has no references", "{}"),
+                        ("has a reference that is only text", '{"references": ["ben"]}'),
+                        ("has a list for a name", '{"references": [{"kind": "grownup", "name": [], "sha256": ""}]}')]:
+        recipe.write_text(text)
+        code, out = lock_ben(83)
+        code2, out2 = run(root, "selftest")
+        check(f"while a page's recipe {label}, no earlier lock is removed", not code and set(earlier(root)) == {first, second}
+              and code2 and "Traceback" not in out + out2 and "no finished page is drawn" not in out2, (out + out2)[-300:])
+    recipe.write_text(whole)
+    code, out = lock_ben(94)
+    check("going back to an earlier picture makes it the current one, and only its copy goes", not code
+          and list(earlier(root)) == [first] and "it is the current one again" in out
+          and sha((folder / "ben.png").read_bytes()) == second, out)
+    code, out = run(root, "selftest")
+    check("so only the other page is named", not code and re.findall(r"note: .*(page-\d+) is", out) == ["page-03"], out[-300:])
+    changed = json.loads((root / "grownups/ben.json").read_text())
+    (root / "grownups/ben.json").write_text(json.dumps({**changed, "appearance": {**changed["appearance"], "outfit": "a red coat"}}))
+    commanded(root, ("grownup", MAN))
+    code, out = lock_ben(72)
+    check("a lock that fails its own check, here for an edited profile, is replaced and not kept", not code
+          and "ben's earlier lock is not kept" in out and "its recorded profile" in out and list(earlier(root)) == [first]
+          and not list(root.glob("design-source/grownups/.staging-*")), out[-300:])
+
+
+def case_earlier_kept_whole(root):
+    """The lock kept is the one that was there, whole, even when a page can't say it uses it or something is in the way;
+    and a book names only its own pages."""
+    family_in(root)
+    drawn(root, "pippa")
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    family_pages(root, "kennedi", 1, 2, 3, 4)
+    book_paged(root, "kennedi", 2)
+    lock_ben = lambda seed: run(root, "lock-grownup", MAN, "--seed", seed, "--force")
+    was = {name: data for name, data in folder_state(root / GROWNUP_LOCKED).items() if name.startswith("ben")}
+    first, pages = sha(was["ben.png"]), root / family_folder("kennedi", "locked")
+    recipes = {path: path.read_text() for path in (pages / "page-03.recipe.json", pages / "page-04.recipe.json")}
+    for path in recipes:
+        path.write_text("{")
+    code, out = lock_ben(94)
+    check("when the pages' recipes can't be read, the picture they may be drawn from is kept", not code
+          and earlier(root) == {first: was}, out)
+    for path, text in recipes.items():
+        path.write_text(text)
+    code, out = run(root, "selftest")
+    check("so once they can be read again, they check out", not code and re.findall(
+        r"kennedi (page-\d+) is drawn from ben's earlier picture", out) == ["page-03", "page-04"], out[-300:])
+    lock_ben(72)
+    damaged = (root / GROWNUP_LOCKED).parent / "earlier" / first
+    damaged.mkdir()
+    (damaged / "ben.png").write_bytes(was["ben.png"])
+    (damaged / "ben.recipe.json").write_text("{")
+    code, out = lock_ben(94)
+    check("a damaged folder already there is replaced by the whole lock", not code and earlier(root) == {first: was}
+          and not run(root, "selftest")[0], out)
+    run(root, "lock-child", "kennedi", "--seed", 94, "--force")
+    named = lambda out: re.findall(r"note: (\S+)/kennedi (page-\d+) is drawn from kennedi's earlier", out)
+    code, out = run(root, "selftest")
+    check("selftest names the pages of every book", not code and named(out) == [
+        (BOOK, "page-02"), *((FAMILY_STORY, f"page-0{number}") for number in (1, 2, 3, 4))], out[-600:])
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        code, out = run(root, "make-book", FAMILY_STORY, "kennedi", "--cover", 1, "--output", Path(tmp) / "book.pdf")
+    check("and make-book only the pages of the book it makes", not code and named(out) == [
+        (FAMILY_STORY, f"page-0{number}") for number in (1, 2, 3, 4)], out[-600:])
+
+
+def case_earlier_checks(root):
+    """An earlier lock is checked as strictly as a current one: every file, its record, its folder's name and its use."""
+    family_in(root)
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    drawing = root / GROWNUP_DRAFTS / "ben-candidate-72.png"
+    code, out = lock_touched(root, MAN, dotted(drawing, (700, 3)), "--force")
+    assert not code, out
+    family_pages(root, "kennedi", 1, 2, 3, 4)
+    pages, kept_in = root / family_folder("kennedi", "locked"), (root / GROWNUP_LOCKED).parent / "earlier"
+    current, elsewhere = folder_state(root / GROWNUP_LOCKED), root / "elsewhere"
+    elsewhere.mkdir()
+    kept_in.symlink_to(elsewhere)
+    code, out = run(root, "selftest")
+    check("selftest catches earlier/ as a symlink even to an empty folder", code and "goes through a symlink" in out, out[-200:])
+    code, out = lock_touched(root, MAN, dotted(drawing, (5, 5)), "--force")
+    check("nothing is kept through a symlink: the lock is refused and nothing changes", code and "goes through a symlink" in out
+          and folder_state(root / GROWNUP_LOCKED) == current and not list(elsewhere.iterdir()), out[-200:])
+    kept_in.unlink()
+    code, out = lock_touched(root, MAN, dotted(drawing, (5, 5)), "--force")
+    assert not code, out
+    [(was, held)] = earlier(root).items()
+    folder, plain = kept_in / was, run(root, "selftest")
+    assert not plain[0], plain[1]
+
+    def put_back():
+        for entry in list(kept_in.iterdir()) if not kept_in.is_symlink() else []:
+            entry.unlink() if entry.is_symlink() or entry.is_file() else shutil.rmtree(entry)
+        folder.mkdir()
+        for name, data in held.items():
+            (folder / name).write_bytes(data)
+
+    def caught(label, *whys):
+        code, out = run(root, "selftest")
+        check(f"selftest catches {label}", code and all(why in out for why in whys) and "Traceback" not in out, out[-400:])
+        put_back()
+        code, out = run(root, "selftest")
+        check(f"and passes with it put back ({label})", (code, out) == plain, out[-200:])
+
+    for name in held:
+        (folder / name).write_bytes(held[name][:-1] + bytes([held[name][-1] ^ 1]))
+        caught(f"one byte changed in {name}", f"earlier/{was}")
+        (folder / name).unlink()
+        caught(f"{name} missing", f"earlier/{was}")
+        (folder / name).unlink()
+        elsewhere = root / f"elsewhere-{name}"
+        elsewhere.write_bytes(held[name])
+        (folder / name).symlink_to(elsewhere)
+        caught(f"{name} as a symlink", "is not a regular file")
+    (folder / "ben.png").write_bytes((root / GROWNUP_LOCKED / "ben.png").read_bytes())
+    caught("another picture under its name", "page-03.recipe.json: its recorded references", "does not hold one person's lock")
+    (folder / "extra.txt").write_text("x")
+    caught("a file nobody recorded", "extra.txt: no recipe owns it")
+    folder.rename(kept_in / ("0" * 64))
+    caught("a folder with another picture's name", "does not hold one person's lock", "page-03.recipe.json: its recorded references")
+    folder.rename(kept_in / was.upper())
+    caught("a folder name in capitals", "is not a folder named by a picture's SHA-256")
+    (kept_in / "notes.txt").write_text("x")
+    caught("a stray file", "notes.txt: is not a folder named")
+    folder.rename(root / "moved")
+    folder.symlink_to(root / "moved")
+    caught("a folder that is a symlink", "is not a folder named", "page-03.recipe.json: its recorded references")
+    kept_in.rename(root / "all-moved")
+    kept_in.symlink_to(root / "all-moved")
+    code, out = run(root, "selftest")
+    check("selftest catches earlier/ itself as a symlink", code and "goes through a symlink" in out
+          and "page-03.recipe.json: its recorded references" in out, out[-300:])
+    kept_in.unlink()
+    (root / "all-moved").rename(kept_in)
+
+    recipe = json.loads(held["ben.recipe.json"])
+    sound = {**json.loads((STORYBOOK / "friends/reshapes/maya.json").read_text()), "seed": 72}
+    for label, why, changes in [
+            ("a changed note", "its note has changed", {"touched": {**recipe["touched"], "note": "x"}}),
+            ("another person's name", "recipe under another grownup's name", {"grownup": WOMAN}),
+            ("a reshape, which a grown-up never has", "it records reshape, which the tool does not", {"reshape": sound}),
+            ("another draft as its source", "its recorded source is not the draft", {"source": "x"})]:
+        (folder / "ben.recipe.json").write_text(json.dumps({**recipe, **changes}))
+        caught(label, why)
+    current = kept_in / sha((root / GROWNUP_LOCKED / "ben.png").read_bytes())
+    shutil.copytree(root / GROWNUP_LOCKED, current)
+    for path in current.glob("ana*"):
+        path.unlink()
+    caught("a copy of the current picture", f"{current.name}: is the current picture too")
+    saved = folder_state(pages)
+    for name in saved:
+        if name.startswith(("page-03", "page-04")):
+            (pages / name).unlink()
+    code, out = run(root, "selftest")
+    check("selftest catches an earlier lock no finished page uses", code and "no finished page is drawn from it" in out, out[-300:])
+    for name, data in saved.items():
+        (pages / name).write_bytes(data)
+    page = json.loads(saved["page-03.recipe.json"])
+    page["references"][1]["sha256"] = "f" * 64
+    (pages / "page-03.recipe.json").write_text(json.dumps(page))
+    code, out = run(root, "selftest")
+    check("a page naming a picture that is neither current nor kept fails", code and "page-03.recipe.json: its recorded references" in out
+          and "page-04.recipe" not in out, out[-300:])
+
+
+def case_earlier_reshapes(root):
+    """The numbers an earlier lock was reshaped with are its own recipe's: they must be sound, and draw its picture."""
+    drawn(root, "pippa")
+    child_drawn(root, "kennedi")
+    sheets_drawn(root, ("friend", "maya"))
+    reshaping(root, "friend", "maya")
+    for step in (("reshape-friend", "maya"), ("lock-friend", "maya", "--seed", 61)):
+        code, out = run(root, *step)
+        assert not code, out
+    book_paged(root, "kennedi", 3)
+    (root / "friends/reshapes/maya.json").unlink()
+    code, out = run(root, "lock-friend", "maya", "--seed", 72, "--force")
+    [(was, held)] = earlier(root, "friend").items()
+    folder = (root / FRIEND_LOCKED).parent / "earlier" / was
+    check("a reshaped lock is kept when its reshape file is gone", not code and "maya-source.png" in held
+          and not run(root, "selftest")[0], out)
+    recipe = json.loads(held["maya.recipe.json"])
+    for label, reshape, why in [
+            ("another number", {**recipe["reshape"], "centre": recipe["reshape"]["centre"] + 1}, "maya.png is not what the reshape file draws"),
+            ("another seed", {**recipe["reshape"], "seed": 72}, "its reshape file is for seed 72, not 61"),
+            ("a number that isn't whole", {**recipe["reshape"], "centre": 1.5}, "its recorded reshape: its centre 1.5"),
+            ("only text", "x", "its recorded reshape: it is not exactly"), ("nothing in it", None, "its recorded reshape: it is not exactly")]:
+        (folder / "maya.recipe.json").write_text(json.dumps({**recipe, "reshape": reshape}))
+        code, out = run(root, "selftest")
+        check(f"selftest catches an earlier recipe with {label}", code and why in out and "Traceback" not in out, out[-300:])
+    (folder / "maya.recipe.json").write_text(json.dumps({key: value for key, value in recipe.items() if key != "reshape"}))
+    code, out = run(root, "selftest")
+    check("and one with no record of its reshape", code and f"earlier/{was}/maya.recipe.json" in out, out[-300:])
+    (folder / "maya.recipe.json").write_bytes(held["maya.recipe.json"])
+    check("and passes with it put back", not run(root, "selftest")[0])
+
+
+# Runs the tool's command line, and stops it dead (no cleanup) at the write after the first n.
+STOPPED = """
+import importlib.util, os, shutil, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("story_recipe", sys.argv[2])
+tool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tool)
+left = int(sys.argv[1])
+def counted(write):
+    def step(*args, **how):
+        global left
+        if not left:
+            os._exit(9)
+        left -= 1
+        return write(*args, **how)
+    return step
+for owner, name in ((os, "link"), (os, "rename"), (os, "replace"), (os, "mkdir"), (os, "unlink"), (os, "rmdir"),
+                    (shutil, "copy2"), (shutil, "copymode"), (Path, "write_bytes"), (Path, "write_text"), (tool, "swap_folders")):
+    setattr(owner, name, counted(getattr(owner, name)))
+sys.argv = sys.argv[2:]
+tool.main()
+"""
+
+
+def stopped_everywhere(root, label, command, finished):
+    """Stop command after each of its writes in turn, each time on a fresh copy of root, and run it again."""
+    before = {kind: folder_state(root / where) for kind, where in finished.items()}
+    def one(n):
+        with tempfile.TemporaryDirectory(prefix="story-stop-") as tmp:
+            copy = Path(tmp) / "storybook"
+            shutil.copytree(root, copy)
+            steps = [str(part).replace(str(root), str(copy)) for part in command]
+            done = subprocess.run([sys.executable, "-B", "-c", STOPPED, str(n), str(copy / "tools/story-recipe.py"),
+                                   "--storybook", str(copy), *steps], capture_output=True, text=True)
+            middle = {kind: folder_state(copy / where) for kind, where in finished.items()}
+            if done.returncode != 9:
+                return done.returncode, middle, None, None, done.stdout + done.stderr
+            code, out = run(copy, *steps)
+            again = {kind: folder_state(copy / where) for kind, where in finished.items()}
+            left = [path.name for path in (copy / "design-source").rglob(".staging-*")]
+            code2, out2 = run(copy, "selftest")
+            return 9, middle, (code, code2, left), (again, kept_state(copy)), out + out2
+    def kept_state(copy):
+        return {kind: earlier(copy, kind) for kind in ("child", "friend", "grownup")}
+    runs = []
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        while not runs or runs[-1][0] == 9:
+            runs += pool.map(one, range(len(runs), len(runs) + 4))
+    ends = next(n for n, (code, *_) in enumerate(runs) if code != 9)
+    code, after, _, _, out = runs[ends]
+    check(f"{label}: it finishes when nothing stops it", not code and after != before, out[-300:])
+    check(f"{label}: stopped after any of its {ends} writes, each lock is the old one or the new one, never a mix", ends > 5 and all(
+        middle[kind] in (before[kind], after[kind]) for _, middle, *_ in runs[:ends] for kind in finished))
+    check(f"{label}: it is the new one after some, and the old one after others", {
+        middle == before for _, middle, *_ in runs[:ends]} == {True, False})
+    ended = [state for *_, state, _ in runs[:ends]]
+    check(f"{label}: run again, it always finishes the job, with nothing left over", all(
+        codes == (0, 0, []) for _, _, codes, *_ in runs[:ends]) and all(
+        state[0] == after and state[1] == ended[0][1] for state in ended),
+        next((out[-300:] for _, _, codes, _, out in runs[:ends] if codes != (0, 0, [])), ""))
+
+
+def case_earlier_stops(root):
+    """A lock stopped at any point leaves the old lock or the new one, never a mix, and running it again finishes it."""
+    family_in(root)
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    family_pages(root, "kennedi", 3)
+    folders = {"people": GROWNUP_LOCKED, "pages": family_folder("kennedi", "locked")}
+    stopped_everywhere(root, "a new picture", ("lock-grownup", MAN, "--seed", 94, "--force"), folders)
+    run(root, "lock-grownup", MAN, "--seed", 94, "--force")
+    assert len(earlier(root)) == 1
+    stopped_everywhere(root, "back to the earlier picture", ("lock-grownup", MAN, "--seed", 72, "--force"), folders)
+    commanded(root, ("book-page", FAMILY_STORY, "kennedi", 3))
+    stopped_everywhere(root, "the last page drawn from it", (
+        "lock-book-page", FAMILY_STORY, "kennedi", 3, "--seed", 72, "--force"), folders)
+
+
+def case_lock_in_one_step(root):
+    """A lock changes its own files and nothing else in the folder; where the folders can't be swapped, nothing changes."""
+    family_in(root)
+    child_drawn(root, "kennedi")
+    grownups_drawn(root)
+    family_pages(root, "kennedi", 3)
+    folder = root / GROWNUP_LOCKED
+    (folder / "notes.txt").write_text("mine")
+    (folder / "papers").mkdir()
+    (folder / "papers/one.txt").write_text("one")
+    (folder / "papers/link").symlink_to("one.txt")
+    (folder / "away").symlink_to(root / "nowhere")
+    (folder / ".staging-old").mkdir()
+    (folder / ".staging-old/half.png").write_bytes(b"half")
+    beside = folder.parent / ".staging-left"
+    beside.mkdir()
+    (beside / "half.png").write_bytes(b"half")
+    folder.chmod(0o750)
+    seen = lambda: {path.relative_to(folder).as_posix(): os.readlink(path) if path.is_symlink() else path.read_bytes()
+                    for path in folder.rglob("*") if path.is_symlink() or path.is_file()}
+    before = seen()
+    module = tool(root)
+
+    def locked_by(swap, seed):
+        argv, module.swap_folders = sys.argv, swap
+        sys.argv = ["story-recipe.py", "--storybook", str(root), "lock-grownup", MAN, "--seed", str(seed), "--force"]
+        try:
+            module.main()
+        except SystemExit as stop:
+            return str(stop.code)
+        finally:
+            sys.argv = argv
+
+    def cannot(one, two):
+        raise OSError(22, "Invalid argument")
+    said = locked_by(cannot, 94)
+    check("where the disk can't swap folders, it says so, and nothing is changed or left over", "so nothing was changed" in str(said)
+          and seen() == before and not earlier(root) and not list(folder.parent.glob(".staging-*")), said)
+    code, out = run(root, "lock-grownup", MAN, "--seed", 94, "--force")
+    after = seen()
+    others = lambda state: {name: data for name, data in state.items() if not name.startswith(("ben", ".staging"))}
+    check("a lock leaves everything else in the folder as it is", not code and others(after) == others(before)
+          and {name for name in after if name.startswith("ben")} == {"ben.png", "ben.recipe.json"}
+          and after["ben.png"] != before["ben.png"], out)
+    check("and the folder's permissions", folder.stat().st_mode & 0o777 == 0o750, oct(folder.stat().st_mode))
+    check("what a stopped run left is cleared", not list(folder.parent.rglob(".staging-*")), list(folder.parent.rglob(".staging-*")))
+
+    module = tool(root)
+
+    def refused(one, two):
+        try:
+            module.swap_folders(one, two)
+        except OSError as error:
+            return error.errno
+    check("a swap the system refuses is an error, and moves nothing", refused(folder, folder.parent / "nowhere") == errno.ENOENT
+          and seen() == after)
+    system, module.ctypes = module.ctypes, SimpleNamespace(CDLL=lambda *_, **__: object())
+    try:
+        check("so is a system that has no way to swap folders", refused(folder, folder.parent) == errno.ENOSYS and seen() == after)
+    finally:
+        module.ctypes = system
 
 
 def case_shared_pages(root):
@@ -5334,6 +5775,8 @@ def main():
              case_make_book_reads_under_the_lock, case_grownup_sheets, case_family_files, case_family_story_check,
              case_family_pages, case_family_book, case_shared_pictures, case_shared_pages, case_shared_book,
              case_touched_grownups, case_touched_people, case_touched_nothing_else, case_touched_pages, case_touched_book_pages,
+             case_earlier_pictures, case_earlier_choice, case_earlier_kept_whole, case_earlier_checks,
+             case_earlier_reshapes, case_earlier_stops, case_lock_in_one_step,
              case_family_relative, case_page_looks, case_page_own_looks,
              case_page_own_looks_refusals, case_room_pictures, case_touched_rooms, case_house_files, case_house_changes,
              case_side_by_side, case_side_by_side_friends, case_side_by_side_layout, case_side_by_side_refusals,

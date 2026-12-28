@@ -62,6 +62,11 @@ stack.
 ComfyUI lost mid-set keeps the seeds that finished, and running the same command again renders only the missing ones
 (for the same recipe and ComfyUI version).
 
+When a child's, friend's or grown-up's sheet is locked again, the finished book pages drawn from the old one stand: its
+whole lock is kept in earlier/<its picture's SHA-256>/, beside locked/, until no page uses it. `selftest` checks those
+as it does the current ones, and it and `make-book` name each page that is drawn from one. New pages use the current
+sheet.
+
 The canon is storybook/canon/moon-berry-forest.json, a snapshot of bedtime_broadcast's WORLD_BIBLE; the stories
 in storybook/stories/ are snapshots of its published stories, each with a page plan. A child (storybook/children/)
 is the answers a parent gives -- a boy or a girl, an age and a look -- and is never a canon character; a friend
@@ -80,6 +85,8 @@ concurrent or adversarial use beyond that is out of scope.
 import argparse
 import bisect
 import contextlib
+import ctypes
+import errno
 import fcntl
 import hashlib
 import http.client
@@ -87,6 +94,7 @@ import io
 import json
 import os
 import re
+import shutil
 import string
 import sys
 import tempfile
@@ -326,6 +334,10 @@ NEVER_RESHAPED = {"grownup": "a grown-up's sheet is never reshaped", "room": "a 
 # What a recipe records of a touched-up picture, under "touched"; the picture's and drawing's SHA-256 are in files. A
 # person's, a room's or a book page's lock may be one; an animal's or a public story page's may not.
 TOUCHED_KEYS = {"note", "note_sha256"}
+# When a person's picture is replaced and a finished book page was drawn from it, its whole lock is kept beside locked/,
+# in a folder named by the picture's SHA-256. Animals and rooms have none.
+EARLIER, EARLIER_KINDS = "earlier", ("child", "friend", "grownup")
+DIGEST = re.compile(r"[0-9a-f]{64}")
 RESHAPE_KEYS, BAND_KEYS = {"seed", "centre", "blend", "bands", "round", "clear"}, {"to", "tall", "wide"}
 RESHAPE_SCALES, RESHAPE_BLENDS = range(500, 5001), range(1, 101)      # thousandths; rows either side of a band's edge
 
@@ -1635,8 +1647,8 @@ def book_page_manifest(name, child_id, number, template_version, render_version,
     gives none, and what this page says of anyone in particular.
 
     `book-page` writes what this returns; `lock-book-page` and `selftest` rebuild it and compare every key, so editing
-    a profile or the story, or re-locking the child, a friend or an animal, fails the page locks drawn from what was
-    there.
+    a profile or the story, or re-locking an animal, fails the page locks drawn from what was there. A page keeps the
+    picture of a person it was drawn from: re-locking them keeps that lock in earlier/ (keep_earlier).
     """
     page = story["pages"][number - 1]
     references = book_references(page, child_id, friends)
@@ -1722,12 +1734,54 @@ def actor_scene_manifest(base, parts):
     return manifest
 
 
-def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, friends, own_words):
+def earlier_folder(kind):
+    return (STORYBOOK / PEOPLE[kind]["locked"]).with_name(EARLIER)
+
+
+def earlier_sheets():
+    """{(kind, id, their picture's SHA-256)} for the earlier locks whose picture has the bytes its folder is named
+    by."""
+    found = set()
+    for kind in EARLIER_KINDS:
+        folder = earlier_folder(kind)
+        for entry in folder.iterdir() if folder.is_dir() and folder.resolve() == folder else []:
+            if not entry.is_symlink():
+                found |= {(kind, png.stem, entry.name) for png in entry.glob("*.png")
+                          if png.is_file() and sha256(png) == entry.name}
+    return found
+
+
+def pages_drawn_from():
+    """({(kind, id, their picture's SHA-256): [the recipe of each locked book page drawn from it]}, the page recipes
+    that don't say)."""
+    used, unread = {}, []
+    for recipe in sorted((STORYBOOK / BOOKS).glob("*/*/locked/*.recipe.json")):
+        try:
+            for reference in json.loads(recipe.read_text())["references"]:
+                used.setdefault((reference["kind"], reference["name"], reference["sha256"]), []).append(recipe)
+        except (OSError, ValueError, KeyError, TypeError):
+            unread.append(recipe)
+    return used, unread
+
+
+def page_sheet_digests(references, manifest, earlier):
+    """book_sheet_digests, but for each picture that this page's recipe says is one of these earlier ones, that
+    one's."""
+    digests = book_sheet_digests(references)
+    recorded = manifest.get("references") if isinstance(manifest.get("references"), list) else []
+    for kind, ref, digest in earlier:
+        if (kind, ref) in digests and {"kind": kind, "name": ref, "sha256": digest} in recorded:
+            digests[(kind, ref)] = digest
+    return digests
+
+
+def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, friends, own_words, earlier):
     """Why png is not the book page its recipe describes at this seed, from the personal story (stories: name -> a
     story that passes its check), the child's profile (profiles: id -> a profile that passes its check), the friends
-    (id -> profile, the roster, or the child's family, with its own_words) and the cast's current locked sheets;
-    an empty list when it is. A touched-up page's drawing is checked just as a plain page is, and the page must be a
-    finished picture that differs from it."""
+    (id -> profile, the roster, or the child's family, with its own_words) and the cast's current locked sheets, or
+    whichever of these earlier sheets (as earlier_sheets gives them) its recipe names; an empty list when it is. A
+    touched-up page's drawing is checked just as a plain page is, and the page must be a finished picture that differs
+    from it."""
     problems = allowlist_problems(manifest)
     name, child_id, number = manifest.get("story"), manifest.get("child"), manifest.get("page")
     story = stories.get(name) if isinstance(name, str) else None
@@ -1742,7 +1796,7 @@ def book_page_embedded_problems(png, manifest, seed, canon, stories, profiles, f
     if is_shared(story["pages"][number - 1]):
         return problems + ["its page is a people-free picture in the story now, so nothing is drawn for it"]
     references = book_references(story["pages"][number - 1], child_id, friends)
-    sheets = book_sheet_digests(references)
+    sheets = page_sheet_digests(references, manifest, earlier)
     problems += [f"{ref} has no locked sheet, and this page is drawn from it" for kind, ref in references
                  if sheets[(kind, ref)] is None]
     expected = book_page_manifest(name, child_id, number, manifest["template_version"], manifest["render_version"],
@@ -2112,13 +2166,101 @@ def cmd_page(args):
     report_page_set(args, number, drafts, f"lock-page {args.story} {number}")
 
 
-def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, reshape=None, touched=None):
+def swap_folders(one, two):
+    """Make two folders trade places in one step (Linux's renameat2, RENAME_EXCHANGE), or raise OSError."""
+    here, exchange = -100, 2
+    try:
+        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError:
+        raise OSError(errno.ENOSYS, "this system can't swap two folders") from None
+    if renameat2(here, os.fsencode(one), here, os.fsencode(two), exchange):
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+
+
+@contextlib.contextmanager
+def staging(folder):
+    """A new folder beside folder, to make ready what goes there; whatever a stopped run left of its own is cleared
+    first. Caller holds art_lock."""
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    for left in folder.parent.glob(".staging-*"):
+        if left.is_dir() and not left.is_symlink():
+            shutil.rmtree(left)
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".staging-") as space:
+        yield Path(space)
+
+
+def replace_lock(locked, new, mine, beside):
+    """Put the files in new into the locked folder in place of the ones it has by these names (mine), in one step:
+    everything else in it goes, as it is, into a folder made ready at beside, and the two trade places."""
+    beside.mkdir()
+    for path in new.iterdir():
+        os.replace(path, beside / path.name)
+    if not os.path.lexists(locked):
+        os.rename(beside, locked)
+        return
+    shutil.copymode(locked, beside)
+    for entry in locked.iterdir():
+        if entry.name in mine or entry.name.startswith(".staging-"):
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.copytree(entry, beside / entry.name, symlinks=True)
+        else:
+            os.link(entry, beside / entry.name, follow_symlinks=False)
+    swap_folders(beside, locked)
+
+
+def keep_earlier(kind, person_id, profile, space, digest):
+    """Before a person's picture is replaced by the one with this digest, keep the lock it has now, whole, in earlier/
+    if a finished page was drawn from it. space is the staging folder. Caller holds art_lock."""
+    locked = STORYBOOK / PEOPLE[kind]["locked"]
+    png, recipe = locked / f"{person_id}.png", locked / f"{person_id}.recipe.json"
+    if not png.is_file() or not recipe.is_file() or sha256(png) == digest:
+        return
+    used, unread = pages_drawn_from()
+    if (kind, person_id, sha256(png)) not in used and not unread:
+        return
+    copy, kept = space / EARLIER, real_folder(earlier_folder(kind).relative_to(STORYBOOK)) / sha256(png)
+    copy.mkdir()
+    for path in (png, recipe, *owned_extras(locked, person_id)):
+        shutil.copy2(path, copy / path.name)
+    problems = person_folder_problems(kind, {person_id: profile}, copy, recorded_reshape)
+    if problems:
+        print(f"{person_id}'s earlier lock is not kept, and neither are the pages drawn from it: "
+              + "; ".join(why for _, why in problems))
+        return
+    kept.parent.mkdir(exist_ok=True)
+    if os.path.lexists(kept):
+        swap_folders(copy, kept)
+    else:
+        os.rename(copy, kept)
+
+
+def drop_earlier(space):
+    """Take out each earlier lock that no finished page is drawn from any more, or that is the current one again. If
+    a page's recipe doesn't say what it is drawn from, they all stay. space is the staging folder. Caller holds
+    art_lock."""
+    used, unread = pages_drawn_from()
+    for kind, person_id, digest in sorted(earlier_sheets()) if not unread else []:
+        if (kind, person_id, digest) not in used or is_current(kind, person_id, digest):
+            os.rename(earlier_folder(kind) / digest, space / f"{kind}-{digest}")
+            print(f"{person_id}'s earlier picture {digest[:12]} is not kept any more: "
+                  + ("no finished page is drawn from it" if (kind, person_id, digest) not in used
+                     else "it is the current one again"))
+
+
+def is_current(kind, person_id, digest):
+    png = STORYBOOK / PEOPLE[kind]["locked"] / f"{person_id}.png"
+    return png.is_file() and sha256(png) == digest
+
+
+def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, reshape=None, touched=None, keep=None):
     """Lock the draft candidate at seed as locked_rel/<stem>.png with its recipe, once check(staged png, recipe)
     finds nothing wrong with the staged copy; a two-stage sheet locks its text render beside it, as
     <stem>-render.png. With a reshape, the reshaped draft is the sheet, the candidate is locked beside it as
     <stem>-source.png, and the recipe records the reshape. With touched, a finished picture's bytes and its note, that
     picture is the sheet, and the candidate it was made from is locked beside it the same way; with both, it was made
-    from the reshaped draft, which check draws again. command is what renders the drafts, for the messages."""
+    from the reshaped draft, which check draws again. command is what renders the drafts, for the messages. keep(the
+    staging folder, the new picture's SHA-256) runs before anything is replaced."""
     drafts, locked = real_folder(drafts_rel), real_folder(locked_rel)
     with art_lock():
         # The draft set is read under the lock, so the recipe and the candidate come from one committed set.
@@ -2144,36 +2286,40 @@ def commit_lock(drafts_rel, locked_rel, stem, seed, force, command, check, resha
             sys.exit(f"{stem} is already locked (use --force to replace it)")
         if any(t.is_symlink() for t in targets):
             sys.exit(f"{stem}'s lock is a symlink; a lock writes only real files")
-        stale = [path for path in owned_extras(locked, stem) if path not in targets]
         manifest.update(chosen_seed=seed, source=f"{drafts_rel}/{candidate.name}",
                         **({"reshape": reshape} if reshape else {}),
                         **({"touched": touched_record(touched[1])} if touched else {}))
-        locked.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=locked, prefix=".staging-") as tmp:
+        with staging(locked) as space:
+            tmp = space / "lock"
+            tmp.mkdir()
             # Each draft is read once, into staging, and the staged copy is what gets validated and committed.
             for draft, name, record in files:
-                (Path(tmp) / name).write_bytes(draft.read_bytes())
+                (tmp / name).write_bytes(draft.read_bytes())
                 if record is None:
                     continue
                 recorded = manifest.get(record) if isinstance(manifest.get(record), dict) else {}
-                if recorded.get(draft.name) is None or sha256(Path(tmp) / name) != recorded[draft.name]:
+                if recorded.get(draft.name) is None or sha256(tmp / name) != recorded[draft.name]:
                     sys.exit(f"{draft.name} is not the bytes `{command.split()[0]}` rendered (edited since, or a "
                              f"draft from before candidates were recorded) -- re-run `{command}`")
             if touched:
-                (Path(tmp) / f"{stem}.png").write_bytes(touched[0])
-            problems = check(Path(tmp) / f"{stem}.png", manifest)
+                (tmp / f"{stem}.png").write_bytes(touched[0])
+            problems = check(tmp / f"{stem}.png", manifest)
             if problems:
                 sys.exit((f"the touched-up picture can't be locked over {candidate.name}: " if touched else
                           f"{candidate.name} is not the render its recipe describes: ") + "; ".join(problems))
-            changed = (pixels_changed((Path(tmp) / locked_source(stem)).read_bytes(), touched[0], reshape) if touched
+            changed = (pixels_changed((tmp / locked_source(stem)).read_bytes(), touched[0], reshape) if touched
                        else None)
-            manifest["files"] = {name: sha256(Path(tmp) / name) for name in names}
-            (Path(tmp) / f"{stem}.recipe.json").write_text(json.dumps(manifest, indent=1))
-            for path in sorted(Path(tmp).iterdir()):
-                os.replace(path, locked / path.name)
-            for path in stale:
-                # The earlier lock's text render or source, when this lock has none: it has no owner now.
-                path.unlink()
+            manifest["files"] = {name: sha256(tmp / name) for name in names}
+            (tmp / f"{stem}.recipe.json").write_text(json.dumps(manifest, indent=1))
+            if keep:
+                keep(space, manifest["files"][f"{stem}.png"])
+            mine = {path.name for path in targets + owned_extras(locked, stem)}
+            try:
+                replace_lock(locked, tmp, mine, space / "locked")
+            except OSError as error:
+                sys.exit(f"{locked_rel} can't be replaced in one step here, so nothing was changed ({error})")
+            finally:
+                drop_earlier(space)
     print(f"locked {locked_rel}/{stem}.png" + "".join(f" + {name}" for name in names if name != f"{stem}.png")
           + " + .recipe.json")
     if changed:
@@ -2240,7 +2386,9 @@ def lock_person(args, kind, person_id, profile, touched=None):
     commit_lock(PEOPLE[kind]["drafts"], PEOPLE[kind]["locked"], person_id, args.seed, args.force,
                 f"{kind} {typed(kind, person_id)}",
                 lambda staged, manifest: person_embedded_problems(kind, staged, manifest, args.seed,
-                                                                  {person_id: profile}, reshape), reshape, touched)
+                                                                  {person_id: profile}, reshape), reshape, touched,
+                (lambda space, digest: keep_earlier(kind, person_id, profile, space, digest)) if kind in EARLIER_KINDS
+                else None)
 
 
 def reshape_person(kind, person_id):
@@ -2621,11 +2769,18 @@ def write_book_proof(args, output, recipes, references, sheets, profile, number,
 def cmd_lock_book_page(args):
     canon, story, profile, friends, own_words, number = book_inputs(args)
     stem = page_stem(number)
+    replaced = STORYBOOK / book_folder(args.story, args.child, "locked") / f"{stem}.recipe.json"
+
+    def earlier():
+        # Only what the page this replaces was drawn from: a new page is drawn from the current pictures.
+        used, _ = pages_drawn_from()
+        return {sheet for sheet in earlier_sheets() if replaced in used.get(sheet, ())}
     commit_lock(book_folder(args.story, args.child, "drafts"), book_folder(args.story, args.child, "locked"), stem,
                 args.seed, args.force, f"book-page {args.story} {args.child} {number}",
                 lambda staged, manifest: book_identity(manifest, args.story, args.child, stem)
                 + book_page_embedded_problems(staged, manifest, args.seed, canon, {args.story: story},
-                                              {args.child: profile}, friends, own_words), touched=touched_input(args))
+                                              {args.child: profile}, friends, own_words, earlier()),
+                touched=touched_input(args))
 
 
 def reportlab():
@@ -2790,11 +2945,14 @@ def cmd_make_book(args):
             sys.exit(f"{args.story} for {args.child} is missing locked pages {', '.join(map(str, missing))}; draw each "
                      f"with `book-page` and lock your pick with `lock-book-page`")
         pictures = list(book_pictures(args, canon, story, profile, friends, own_words).values())
+        notes = earlier_notes(f"{args.story}/{args.child}")
     homes = home_names(friends)
     data = book_pdf(fill(story["title"], profile, homes=homes), paragraphs(fill(story["text"], profile, homes=homes)),
                     pictures, args.cover)
     write_new(output, data)
     print(f"made {output}: a cover and {len(pictures)} pages")
+    for note in notes:
+        print(f"note: {note}")
 
 
 def side_by_side(rows):
@@ -2966,19 +3124,27 @@ def sound_files(folder, check):
     return problems, sound
 
 
-def person_locked_problems(kind, profiles):
-    """[(path, why)] for everything wrong with the children's or the friends' (kind) reshape files and locks, from
-    their profiles (profiles: id -> a profile that passes its check)."""
+def recorded_reshape(kind, manifest, stem):
+    """(the reshape an earlier lock's own recipe records, or None, why it can't be drawn from)."""
+    if kind in NEVER_RESHAPED or "reshape" not in manifest:
+        return None, []
+    whys = [f"its recorded reshape: {why}" for why in reshape_problems(manifest["reshape"])]
+    return (None if whys else manifest["reshape"]), whys
+
+
+def person_folder_problems(kind, profiles, folder, reshape_of):
+    """[(path, why)] for everything wrong with the children's, friends', grown-ups' or rooms' (kind) locks in this
+    folder. reshape_of(kind, recipe, id) is (the reshape that sheet was made with, or None, what is wrong with it)."""
     drafts = PEOPLE[kind]["drafts"]
-    problems, reshapes = reshape_files(kind)
 
     def person_lock(recipe, manifest, png):
         whys = []
         if manifest.get(kind) != recipe.name.removesuffix(".recipe.json"):
             whys.append(f"it is {manifest.get(kind)!r}'s recipe under another {kind}'s name")
+        reshape, wrong = reshape_of(kind, manifest, png.stem)
+        whys += wrong
         if png.is_file():
-            whys += person_embedded_problems(kind, png, manifest, manifest.get("chosen_seed"), profiles,
-                                             reshapes.get(png.stem))
+            whys += person_embedded_problems(kind, png, manifest, manifest.get("chosen_seed"), profiles, reshape)
             if manifest.get("source") != f"{drafts}/{manifest.get(kind)}-candidate-{manifest.get('chosen_seed')}.png":
                 whys.append("its recorded source is not the draft lock copies for it")
         return whys
@@ -2988,19 +3154,63 @@ def person_locked_problems(kind, profiles):
         # sheet's source.
         version = manifest.get("template_version")
         two_stage = isinstance(version, str) and "cleanup" in PEOPLE[kind]["templates"].get(version, {})
+        reshaped = reshape_of(kind, manifest, png.stem) != (None, [])
         return ({png.name} | ({locked_render(png.stem)} if two_stage else set())
-                | ({locked_source(png.stem)} if png.stem in reshapes or "touched" in manifest else set()))
-    return problems + lock_folder_problems(STORYBOOK / PEOPLE[kind]["locked"], kind, person_lock, person_files)
+                | ({locked_source(png.stem)} if reshaped or "touched" in manifest else set()))
+    return lock_folder_problems(folder, kind, person_lock, person_files)
+
+
+def person_locked_problems(kind, profiles):
+    """[(path, why)] for everything wrong with the children's or the friends' (kind) reshape files and locks, from
+    their profiles (profiles: id -> a profile that passes its check)."""
+    problems, reshapes = reshape_files(kind)
+    return problems + person_folder_problems(kind, profiles, STORYBOOK / PEOPLE[kind]["locked"],
+                                             lambda kind, manifest, stem: (reshapes.get(stem), []))
+
+
+def earlier_problems(kind, profiles):
+    """[(path, why)] for everything wrong in this kind's earlier/ folder: each lock in it must pass every check that a
+    current one does, with the reshape its own recipe records, and a finished page must be drawn from it."""
+    folder, problems = earlier_folder(kind), []
+    if folder.resolve() != folder:
+        return [(folder, f"goes through a symlink to {folder.resolve()}; locks live only in the storybook")]
+    sheets, (used, unread) = earlier_sheets(), pages_drawn_from()
+    for entry in sorted(folder.iterdir()) if folder.is_dir() else []:
+        if entry.is_symlink() or not entry.is_dir() or not DIGEST.fullmatch(entry.name):
+            problems.append((entry, "is not a folder named by a picture's SHA-256; earlier locks live in those"))
+            continue
+        problems += person_folder_problems(kind, profiles, entry, recorded_reshape)
+        held = [sheet for sheet in sheets if sheet[0] == kind and sheet[2] == entry.name]
+        if len(held) != 1:
+            problems.append((entry, "does not hold one person's lock whose picture has the SHA-256 it is named by"))
+        elif is_current(*held[0]):
+            problems.append((entry, "is the current picture too; the next lock clears it"))
+        elif held[0] not in used and not unread:
+            problems.append((entry, "no finished page is drawn from it; the next lock clears it"))
+    return problems
+
+
+def earlier_notes(books="*/*"):
+    """What to tell the operator about the finished pages (of these books) that were drawn from an earlier picture."""
+    folders = {path / "locked" for path in (STORYBOOK / BOOKS).glob(books)}
+    sheets = {sheet for sheet in earlier_sheets() if not is_current(*sheet)}
+    page = lambda recipe: (f"{recipe.parent.parent.relative_to(STORYBOOK / BOOKS).as_posix()} "
+                           f"{recipe.name.removesuffix('.recipe.json')}")
+    return [f"{page(recipe)} is drawn from {person_id}'s earlier picture {digest[:12]}, not the current one"
+            for (kind, person_id, digest), recipes in sorted(pages_drawn_from()[0].items(), key=lambda item: item[1])
+            if (kind, person_id, digest) in sheets for recipe in recipes if recipe.parent in folders]
 
 
 def book_lock_problems(name, child_id, canon, stories, profiles, friends, own_words):
     """[(path, why)] for everything wrong with one child's locked pages of one personal story."""
+    earlier = earlier_sheets()
+
     def book_lock(recipe, manifest, png):
         stem = recipe.name.removesuffix(".recipe.json")
         whys = book_identity(manifest, name, child_id, stem)
         if png.is_file():
             whys += book_page_embedded_problems(png, manifest, manifest.get("chosen_seed"), canon, stories, profiles,
-                                                friends, own_words)
+                                                friends, own_words, earlier)
             drafted = f"{book_folder(name, child_id, 'drafts')}/{stem}-candidate-{manifest.get('chosen_seed')}.png"
             if manifest.get("source") != drafted:
                 whys.append("its recorded source is not the draft lock copies for it")
@@ -3028,7 +3238,8 @@ def child_and_book_problems(canon):
             problems += [(path, why) for why in whys]
     problems += (friend_whys + story_whys + family_whys + shared_problems() + person_locked_problems("child", profiles)
                  + person_locked_problems("friend", friends) + person_locked_problems("grownup", grownups)
-                 + house_whys + person_locked_problems("room", rooms))
+                 + house_whys + person_locked_problems("room", rooms) + earlier_problems("child", profiles)
+                 + earlier_problems("friend", friends) + earlier_problems("grownup", grownups))
     books = STORYBOOK / BOOKS
     for story_folder in sorted(books.iterdir()) if books.is_dir() else []:
         for child_folder in sorted(story_folder.iterdir()) if story_folder.is_dir() else []:
@@ -3067,9 +3278,12 @@ def cmd_selftest(args):
         problems = locked_problems(canon)
         story_problems_found, stories = story_and_page_problems(canon)
         child_problems_found, counts = child_and_book_problems(canon)
+        notes = earlier_notes()
     problems += story_problems_found + child_problems_found
     for path, why in problems:
         print(f"FAIL {path.relative_to(STORYBOOK)}: {why}")
+    for note in notes:
+        print(f"note: {note}")
     locks = sorted((STORYBOOK / LOCKED).glob("*.recipe.json")) if (STORYBOOK / LOCKED).is_dir() else []
     page_locks = sorted((STORYBOOK / PAGES).glob("*/locked/*.recipe.json")) if (STORYBOOK / PAGES).is_dir() else []
     print(f"{len(locks)} character locks, {stories} stories and {len(page_locks)} page locks checked against "
