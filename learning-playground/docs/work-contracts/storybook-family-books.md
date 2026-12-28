@@ -641,9 +641,9 @@ Evidence: 74 cases, 1,299 checks, all passing. The new cases fail on the old too
 18 single changes to the new code, all caught. A trial lock of the two real pages kept
 the approved bytes and passed `selftest`, beside every page and sheet locked before.
 
-## Amendment 5: A Page's Own Words for the People on It (PROPOSED 2026-12-27)
+## Amendment 5: A Page's Own Words for the People on It (accepted 2026-12-27)
 
-**Not accepted yet. No code is written until the operator accepts it.**
+Accepted by the operator on 2026-12-27: "yes, I accept the rule change, build it".
 
 It replaces one line of Amendment 2: "The grown-ups and the relative are not described.
 Nothing has shown they need it." Something has now.
