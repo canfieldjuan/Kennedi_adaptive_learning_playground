@@ -1075,6 +1075,8 @@ an option:
 - **How a drawing may be made.** The normal way pages are drawn, on the page template of
   today or an earlier one that fits the story, so a finished page can still be touched up
   after the template changes. A faster comparison drawing is refused, as it is today.
+- **One drawing of a page in parts records no parts.** A plain lock is drawn from the page's
+  own words, so giving a page parts later doesn't undo it.
 
 **Concurrency and privacy:** as in Amendment 6. Every file is read once, into staging,
 under `art_lock`, and the new lock trades places with the old one in one step. Private
