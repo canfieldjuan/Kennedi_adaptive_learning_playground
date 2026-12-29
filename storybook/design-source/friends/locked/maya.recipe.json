@@ -274,9 +274,13 @@
   "round": [],
   "clear": []
  },
+ "touched": {
+  "note": "Eyes only, by hand and no AI: white with a big dark brown iris and curved lashes, no sparkle. The operator, asked \"Make these Maya's official eyes?\" on 2026-12-28: \"Yes, make them official\". And on 2026-12-29: \"yes, keep the December 28 eyes for Maya\"",
+  "note_sha256": "31ac8e83b7738c0567db57a8aa9a8398dac17dc6de22416e42f003a016891ad2"
+ },
  "files": {
   "maya-source.png": "317b05a5bb7be15fc83c6e0ff6d3744430b6fcb79c0d0aa760b8435af67e85b2",
-  "maya.png": "b5144f51bdbe31d1ce0086064886cc7f370b922c23fe6b26e9f0d16621204f68",
-  "maya-render.png": "c6b472d22df1130cddc02dfd26fb604bb097686c09b05a06e3e8e4fb5f2ab286"
+  "maya-render.png": "c6b472d22df1130cddc02dfd26fb604bb097686c09b05a06e3e8e4fb5f2ab286",
+  "maya.png": "74583f3a4496ab700451e804702fad2a03b9c8a65f5679a860941e97fd5fc966"
  }
 }
