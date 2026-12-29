@@ -959,6 +959,22 @@ picture: its bytes are kept, `selftest` finds 0 problems and names the one finis
 drawn from the earlier picture, and no other file in the folder changed, that page
 included.
 
+### The Friend's Picture in This Repository (2026-12-29)
+
+The approved picture was locked in the private folder on 2026-12-28, but this repository
+kept the earlier one, `b5144f51...`, whose eyes are plain dots. Two later test drawings
+were made from that earlier picture, so their eyes were dots too. There is now one Maya.
+
+- The operator, 2026-12-28: "Yes, make them official". Shown both sets of eyes on
+  2026-12-29: "yes, keep the December 28 eyes for Maya".
+- Written by `lock-friend maya --seed 61 --touched --note`, as this amendment allows.
+  `maya.png` is `74583f3a...`, the same bytes as in the private folder. `maya-source.png`
+  and `maya-render.png` are unchanged.
+- 3,977 of 1,763,584 pixels differ from the earlier picture, all of them at the eyes. No
+  page in this repository was drawn from it, so no earlier lock is kept.
+- No tool, profile, prompt or other picture changed. Her profile still says "dark brown
+  eyes", which does not rule dots out; new words for eyes need their own amendment.
+
 ## Amendment 7: A Page Joined From More Than One Drawing (accepted 2026-12-28)
 
 Accepted by the operator on 2026-12-28: "Yes I accept". Base: `origin/main` (af06e05).
