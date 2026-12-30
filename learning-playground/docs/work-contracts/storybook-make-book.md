@@ -317,3 +317,54 @@ A made-up 24-page book with its own cover passed the independent layout test: 25
 different pictures, all 24 inside pages in place. Made twice, it is the same bytes. On a
 throwaway copy of the private folder, giving a finished book's story a cover left all of its
 locks sound, and `make-book` said only the cover was missing.
+
+### Amendment 3: A Title Breaks After Its Comma
+
+**Status: PROPOSED, 2026-12-30.** The operator asked for the result on one finished book, from a trial copy: the first
+line ends at the comma. That book is made with a private script until this is accepted and built.
+
+**Root cause.** `broken_lines` fills each line with as many words as fit. A title like "Two Homes, One {name}" comes
+out as "Two Homes, One" and then the name alone, so the line ends in the middle of a phrase.
+
+**Behaviour**
+
+- A title that has exactly one comma, with words on both sides of it, and doesn't fit on one line at the largest size,
+  is set on two lines. The first line ends with the comma.
+- It is set at the largest size at which both lines fit the page's width and the band. A long name can make the title
+  smaller; it never breaks the second line.
+- If no size fits it on two lines, the title is set as it is today.
+- The PDF's own title and the story's words don't change.
+
+At today's largest size, 44:
+
+| Name | Today | With this rule |
+|---|---|---|
+| Lily, Mateo, Christopher, Maximiliana | 44 | 44 |
+| Mary-Elizabeth | 44 | 41 |
+| Maria Guadalupe, Anna-Magdalena | 44 | 37 |
+| Wolfgang-Maximilian | 37 | 31 |
+
+**Must not change**
+
+- Every title with no comma, with two or more, or that fits on one line: the same book, byte for byte.
+- The words under the pictures, their size and their line breaks, commas included.
+- Every recipe and every lock, and every stop `make-book` makes today.
+
+**Correct fix must touch:** `set_words`' caller for the title in `story-recipe.py`, `test-story-recipe.py` and this
+contract. `broken_lines` stays as it is, because the words under the pictures use it too.
+
+**Failure cases:** none new. A title that can't be set still stops with today's reason, and leaves no file behind.
+
+**Concurrency:** no change. The title is laid out from words already read under the art lock.
+
+**Settling evidence**
+
+- Fail-first, then both sides of each rule: one comma, none and two; a comma at the start or the end; a title that just
+  fits on one line and one that just doesn't; a second line that just fits at a size and one that just doesn't; a name
+  too long for any size.
+- The four titles in this repository make the same bytes with the old tool and the new one.
+- A paragraph with one comma under a picture breaks where it does today.
+- The private book made by the script and by the new `make-book` are the same bytes.
+- Mutation: each new condition removed in turn is caught. Full suite, `selftest` and the contract check.
+
+**Out of scope:** choosing a break in a title without a comma, and the size or place of the title.
