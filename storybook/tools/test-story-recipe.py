@@ -3357,6 +3357,64 @@ def case_make_book_words(root):
         check("a write that fails leaves nothing behind", failed and folder_state(Path(tmp)) == before)
 
 
+def case_make_book_title(root):
+    """A title with one comma breaks after it when it needs a second line, and every other title is set as it was."""
+    module = tool(root)
+    _, _, metrics = module.reportlab()
+    art = io.BytesIO()
+    Image.new("RGB", (64, 64), "red").save(art, "PNG")
+    printed = "Two pillows are here, and one more thing is over there"
+    with tempfile.TemporaryDirectory(prefix="story-books-") as tmp:
+        made = Path(tmp) / "book.pdf"
+        module.write_new(made, module.book_pdf("Two Homes, One Lily", ["Two Homes, One Lily", printed], [art.getvalue()] * 2, 1))
+        pages = [page.splitlines() for page in poppler("pdftotext", "-raw", made, "-").decode().split("\f")]
+        check("the cover's first line ends at the comma", pages[0] == ["Two Homes,", "One Lily"], pages[0])
+        check("the same words under a picture stay on their one line", pages[1] == ["Two Homes, One Lily"], pages[1])
+        size = module.set_words(["Two Homes, One Lily", printed], module.WORDS_TYPE, metrics.stringWidth)[0]
+        as_before = module.broken_lines(printed, module.BOOK_WIDTH - 2 * module.BOOK_SIDE,
+                                        lambda line: metrics.stringWidth(line, module.WORDS_TYPE["font"], size))
+        check("a paragraph's one comma doesn't break its lines", pages[2] == as_before and len(as_before) == 2
+              and not as_before[0].endswith(","), pages[2])
+        check("the file's own title is one line", "Title:           Two Homes, One Lily\n" in poppler("pdfinfo", made).decode())
+    # 364 points wide and 144 high, and a letter as wide as its size: 36 letters fit on a line at 10, and 45 at 8.
+    style = {"font": "none", "sizes": range(10, 5, -1), "leading": 1.1}
+    wide = lambda text, font, size: len(text) * size
+    def title(text, **changed):
+        return module.set_title(text, {**style, **changed}, wide)
+    def before(text, **changed):
+        size, lines = module.set_words([text], {**style, **changed}, wide)
+        return size, lines[0]
+    a, b = "a" * 17, "b" * 17
+    check("36 letters fit on one line, and stay on it", title(f"{a}, {b}") == (10, [f"{a}, {b}"]), title(f"{a}, {b}"))
+    check("37 letters don't, and break after the comma", title(f"{a}, b{b}") == (10, [f"{a},", f"b{b}"]), title(f"{a}, b{b}"))
+    check("words the first line has room for go to the second", title(f"{a}, b {b}") == (10, [f"{a},", f"b {b}"])
+          and before(f"{a}, b {b}") == (10, [f"{a}, b", b]), title(f"{a}, b {b}"))
+    check("a second line of 36 letters keeps the size", title(f"a, {b} {b}b") == (10, ["a,", f"{b} {b}b"]))
+    check("one of 37 is set smaller, not broken", title(f"a, {b} {b}bb") == (9, ["a,", f"{b} {b}bb"]), title(f"a, {b} {b}bb"))
+    check("and so is a first line of 37", title(f"{a} {a}a, b") == (9, [f"{a} {a}a,", "b"]), title(f"{a} {a}a, b"))
+    exact = {"sizes": range(7, 5, -1)}    # 52 letters at 7 are exactly 364 points
+    check("a title exactly as wide as the page stays on one line", title("a, " + "b" * 49, **exact) == (7, ["a, " + "b" * 49]))
+    check("a line exactly as wide as the page keeps the size", title("a, " + "b" * 52, **exact) == (7, ["a,", "b" * 52])
+          and title("a, b " + "b" * 50, **exact) == (7, ["a,", "b " + "b" * 50])
+          and title("a, b " + "b" * 51, **exact) == (6, ["a,", "b " + "b" * 51]))
+    check("the smallest size may be used", title("a, " + " ".join(["b" * 19] * 3)) == (6, ["a,", " ".join(["b" * 19] * 3)]))
+    far = "a, " + " ".join(["b" * 19] * 3) + " b"
+    check("a line too long for every size leaves the title as it was", title(far) == before(far) and len(title(far)[1]) == 3, title(far))
+    check("two lines too high for the page are set smaller", title(f"{a}, b{b}", leading=7.5) == (9, [f"{a},", f"b{b}"])
+          and title(f"{a}, b{b}", leading=7.2)[0] == 10, title(f"{a}, b{b}", leading=7.5))
+    for what, text in (("no comma", f"{a} b {b}"), ("two commas", f"{a}, b, {b}"), ("a comma at the end", f"{a} b {b},"),
+                       ("a comma at the start", f", {a} b {b}"), ("a comma inside a number", f"{a} 1,000 b {b}"),
+                       ("a comma with no space after it", f"{a} b,b b {b}")):
+        check(f"{what}: the title is set as it was", title(text) == before(text) and len(title(text)[1]) > 1, title(text))
+    check("a title that can't be set still can't", title("a, " + "b" * 61) == (None, "a, " + "b" * 61), title("a, " + "b" * 61))
+    heroes = [json.loads(path.read_text()) for path in sorted((root / "children").glob("*.json"))]
+    stories = [json.loads(path.read_text())["title"] for path in sorted((root / "personal-stories").glob("*.json"))]
+    titles = [module.fill(text, hero) for text in stories for hero in heroes]
+    check("the titles here are set as they were", len(titles) >= 6 and not any("," in text for text in titles) and all(
+        module.set_title(text, module.TITLE_TYPE, metrics.stringWidth)
+        == (lambda set_: (set_[0], set_[1][0]))(module.set_words([text], module.TITLE_TYPE, metrics.stringWidth)) for text in titles), titles)
+
+
 def case_make_book_reads_under_the_lock(root):
     """The pages are checked and read under the art lock, and only the bytes that were checked are printed."""
     book_locked(root, "kennedi")
@@ -6433,7 +6491,7 @@ def main():
              case_book_ready_missing, case_book_ready_valid_and_invalid,
              case_runtime_record_and_resume, case_runtime_drift_and_validation, case_paired_proof, case_v1_step_comparison, case_actor_scene_proof, case_contact_sheet_reference_width, case_page_format_stability, case_page_format_boundaries,
              case_reshaped_sheets, case_reshape_refusals, case_reshape_lock_checks, case_reshape_file_check, case_reshape_circles,
-             case_reshape_step, case_make_book, case_make_book_refusals, case_make_book_words,
+             case_reshape_step, case_make_book, case_make_book_refusals, case_make_book_words, case_make_book_title,
              case_make_book_reads_under_the_lock, case_grownup_sheets, case_family_files, case_family_story_check,
              case_family_pages, case_family_book, case_shared_pictures, case_shared_pages, case_shared_book,
              case_touched_grownups, case_touched_people, case_touched_nothing_else, case_touched_pages, case_touched_book_pages,
