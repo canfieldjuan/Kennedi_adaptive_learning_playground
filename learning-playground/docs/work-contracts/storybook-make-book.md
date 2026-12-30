@@ -320,8 +320,8 @@ locks sound, and `make-book` said only the cover was missing.
 
 ### Amendment 3: A Title Breaks After Its Comma
 
-**Status: PROPOSED, 2026-12-30.** The operator asked for the result on one finished book, from a trial copy: the first
-line ends at the comma. That book is made with a private script until this is accepted and built.
+**Status: ACCEPTED by the operator, 2026-12-30 ("Yes, I accept").** The operator had asked for the result on one finished
+book, from a trial copy: the first line ends at the comma. That book was made with a private script until this was built.
 
 **Root cause.** `broken_lines` fills each line with as many words as fit. A title like "Two Homes, One {name}" comes
 out as "Two Homes, One" and then the name alone, so the line ends in the middle of a phrase.
