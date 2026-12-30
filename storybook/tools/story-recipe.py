@@ -3095,6 +3095,23 @@ def set_words(texts, style, string_width):
     return None, long
 
 
+def set_title(title, style, string_width):
+    """(size, the title's lines) as set_words sets them, except that a title with one comma that needs more than one line
+    at the largest size breaks after the comma, at the largest size at which both lines fit whole. When no size does
+    that, it is set as set_words sets it. (None, the title) when that can't set it either."""
+    width, words = BOOK_WIDTH - 2 * BOOK_SIDE, title.split()
+    first = next((n for n, word in enumerate(words, 1) if word.endswith(",")), len(words))
+    lines = [" ".join(words[:first]), " ".join(words[first:])]
+    if (title.count(",") == 1 and lines[0] != "," and lines[1]
+            and string_width(" ".join(words), style["font"], style["sizes"][0]) > width):
+        for size in style["sizes"]:
+            if (all(string_width(line, style["font"], size) <= width for line in lines)
+                    and len(lines) * size * style["leading"] <= BOOK_HEIGHT - BOOK_WIDTH - 2 * BOOK_EDGE):
+                return size, lines
+    size, (lines,) = set_words([title], style, string_width)
+    return size, lines
+
+
 def book_pdf(title, words, pictures, cover):
     """The book's bytes: the title over the cover's picture, then each of pictures with its words under it. pictures are
     locked pages' PNG bytes, and cover is the number of one of them, or the PNG bytes of a cover's own. Exits when the
@@ -3105,7 +3122,7 @@ def book_pdf(title, words, pictures, cover):
                for letters in [missing_letters(text, metrics.getFont(style["font"]))] if letters]
     if unknown:
         sys.exit("the book's fonts can't draw every letter: " + "; ".join(unknown))
-    title_size, title_lines = set_words([title], TITLE_TYPE, metrics.stringWidth)
+    title_size, title_lines = set_title(title, TITLE_TYPE, metrics.stringWidth)
     size, lines = set_words(words, WORDS_TYPE, metrics.stringWidth)
     if title_size is None or size is None:
         long = (["the title"] if title_size is None else []) + (
@@ -3143,7 +3160,7 @@ def book_pdf(title, words, pictures, cover):
             y -= leading
         pdf.showPage()
 
-    page(front, 0, BOOK_WIDTH, TITLE_TYPE, title_size, title_lines[0], True)
+    page(front, 0, BOOK_WIDTH, TITLE_TYPE, title_size, title_lines, True)
     for picture, text_lines in zip(jpegs, lines):
         page(picture, band, 0, WORDS_TYPE, size, text_lines, False)
     pdf.save()

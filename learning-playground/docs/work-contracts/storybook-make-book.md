@@ -370,3 +370,17 @@ contract. `broken_lines` stays as it is, because the words under the pictures us
 - Mutation: each new condition removed in turn is caught. Full suite, `selftest` and the contract check.
 
 **Out of scope:** choosing a break in a title without a comma, and the size or place of the title.
+
+**Cold diff audit,** read against `origin/main` (fbe9267) on 2026-12-30.
+
+- change without contract trace: none. `set_title` is new, and `book_pdf` calls it for the title instead of `set_words`.
+- contract requirement not delivered: none.
+- protected surface touched: none. `broken_lines` and `set_words` are unchanged, and the words under the pictures still
+  go through them.
+- Noted: a comma with no space after it isn't between words, so a title with one is set as before.
+
+Evidence: 100 cases, 1,958 checks, all passing. On the tool on main the new case fails at the cover's first line. 23
+single changes to the new code, all caught; four got through at first, and the tests for the exact width, a comma inside
+a word and a paragraph with one comma are sharper now. On the operator's private folder, `selftest` finds 0 problems, the
+new `make-book` makes the same bytes as the private script, and a book whose title has no comma is the same bytes from
+the old tool and the new one.
