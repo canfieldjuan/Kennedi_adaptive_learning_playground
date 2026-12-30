@@ -329,7 +329,8 @@ out as "Two Homes, One" and then the name alone, so the line ends in the middle 
 **Behaviour**
 
 - A title that has exactly one comma, with words on both sides of it, and doesn't fit on one line at the largest size,
-  is set on two lines. The first line ends with the comma.
+  is set on two lines. The first line ends with the comma. Lines break only between words, so a comma inside one, as in
+  "1,000", isn't one to break at.
 - It is set at the largest size at which both lines fit the page's width and the band. A long name can make the title
   smaller; it never breaks the second line.
 - If no size fits it on two lines, the title is set as it is today.
@@ -359,7 +360,8 @@ contract. `broken_lines` stays as it is, because the words under the pictures us
 
 **Settling evidence**
 
-- Fail-first, then both sides of each rule: one comma, none and two; a comma at the start or the end; a title that just
+- Fail-first, then both sides of each rule: one comma, none and two; a comma at the start, at the end or
+  inside a number; a title that just
   fits on one line and one that just doesn't; a second line that just fits at a size and one that just doesn't; a name
   too long for any size.
 - The four titles in this repository make the same bytes with the old tool and the new one.
